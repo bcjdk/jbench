@@ -205,6 +205,12 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
     return str(result)
 
 
+def render_warnings(result: Result) -> list[str]:
+    """Warning lines for results that carry them outside their main output (stderr / console)."""
+    ws = result.warnings if isinstance(result, (IssueList, ProjectList)) else []
+    return [f"warning: {sanitize(w)}" for w in ws]
+
+
 def render_error(err: JbenchError, as_json: bool) -> str:
     if as_json:
         return json.dumps({"error": {"code": int(err.code), "category": err.category,

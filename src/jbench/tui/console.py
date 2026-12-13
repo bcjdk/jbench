@@ -9,7 +9,7 @@ from textual.widgets import Input, RichLog
 from textual.worker import Worker
 
 from ..cli.commands import parse_line, split_line
-from ..cli.render import render, render_error
+from ..cli.render import render, render_error, render_target, render_warnings
 from ..errors import Cancelled, JbenchError
 from ..executor import Executor
 from ..links import sanitize
@@ -74,7 +74,11 @@ class Console(Widget):
                 self.log_line(parsed.help.text)
                 return
             result = await self.executor.run(parsed.request, TuiUi(self.app))
-            self.log_line(render(result, parsed.output, None, links=False))
+            # Same site resolution as the CLI; the console never emits OSC 8 inside Textual.
+            site, _ = render_target(self.executor.ctx, parsed.links, parsed.output, False)
+            self.log_line(render(result, parsed.output, site, links=False))
+            for w in render_warnings(result):
+                self.log_line(w)
         except Cancelled:
             self._fail("cancelled")
         except JbenchError as e:

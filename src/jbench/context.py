@@ -49,6 +49,10 @@ class AppContext:
         self._loaded = self._pruned = False
         self._config = self._adapter = self._actionlog = None
 
+    def set_config(self, cfg: "Config") -> None:
+        """Replace the cached config (after a capability change was learned)."""
+        self._config, self._loaded = cfg, True
+
     def config_or_none(self) -> "Config | None":
         if not self._loaded:
             self._config = self._config_loader()

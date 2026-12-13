@@ -14,10 +14,13 @@ class IssueList(BaseModel):
     truncated: bool = False
     title: str
     capabilities_changed: dict[str, bool] = {}
+    warnings: list[str] = []
 
 
 class ProjectList(BaseModel):
     projects: list[Project]
+    capabilities_changed: dict[str, bool] = {}
+    warnings: list[str] = []
 
 
 class Opened(BaseModel):

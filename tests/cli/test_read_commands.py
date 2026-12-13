@@ -115,3 +115,50 @@ def test_structured_output_never_links_even_when_forced(monkeypatch, capsys):
     for out in ("--json", "--csv"):
         assert main(["list", out, "--links", "always"], mkctx(f), True, True) == 0
     assert seen == [("json", False), ("csv", False)]
+
+
+def _reject_done_window(f):
+    orig = f.search
+
+    async def search(jql, page_token=None, max_results=100):
+        if "statusCategoryChangedDate" in jql:
+            raise JbenchError(ExitCode.REJECTED, "rejected", "statusCategoryChangedDate bad")
+        return await orig(jql, page_token, max_results)
+
+    f.search = search
+
+
+def test_projects_relevant_mode_persists_fallback(monkeypatch, capsys):
+    saved = []
+    monkeypatch.setattr("jbench.config.save_config", lambda c: saved.append(c))
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    _reject_done_window(f)
+    assert main(["projects"], mkctx(f)) == 0
+    assert "DEMO" in capsys.readouterr().out
+    assert [c.capabilities for c in saved] == [{"done_window_field": False}]
+    # the second (created) query already uses the fallback
+    assert all("statusCategoryChangedDate" not in c[1] for c in f.calls)
+
+
+def test_capability_save_failure_still_prints(monkeypatch, capsys):
+    def fail(c):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("jbench.config.save_config", fail)
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    _reject_done_window(f)
+    assert main(["list"], mkctx(f)) == 0
+    out = capsys.readouterr()
+    assert "DEMO-1" in out.out and out.err.startswith("warning: ")
+
+
+async def test_capability_fallback_updates_cached_config(monkeypatch):
+    from jbench.executor import default_executor
+    from jbench.requests import ListRequest
+    from jbench.ui import TtyUi
+    monkeypatch.setattr("jbench.config.save_config", lambda c: None)
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    _reject_done_window(f)
+    ctx = mkctx(f)()
+    await default_executor(ctx).run(ListRequest(), TtyUi(False))
+    assert ctx.config_or_none().capabilities == {"done_window_field": False}

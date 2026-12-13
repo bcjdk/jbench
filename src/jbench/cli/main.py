@@ -4,14 +4,13 @@ import os
 import sys
 from collections.abc import Callable
 
-from .. import config as config_mod
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import default_executor
 from ..results import DoctorReport, IssueList
 from ..ui import TtyUi
 from .commands import parse_line, wants_json
-from .render import render, render_error, render_target
+from .render import render, render_error, render_target, render_warnings
 
 
 def _exit_code(result) -> int:
@@ -43,11 +42,9 @@ def main(argv: list[str] | None = None,
         ctx = (ctx_factory or AppContext)()
         result = asyncio.run(default_executor(ctx).run(parsed.request, TtyUi(interactive)))
         site, links = render_target(ctx, parsed.links, parsed.output, stdout_tty)
-        if isinstance(result, IssueList) and result.capabilities_changed:
-            cfg = ctx.require_config()
-            config_mod.save_config(cfg.model_copy(update={
-                "capabilities": {**cfg.capabilities, **result.capabilities_changed}}))
         _out(render(result, parsed.output, site, links=links))
+        for w in render_warnings(result):
+            print(w, file=sys.stderr)
         return _exit_code(result)
     except JbenchError as e:
         print(render_error(e, as_json), file=sys.stderr)

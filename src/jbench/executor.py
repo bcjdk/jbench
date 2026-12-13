@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from . import __version__
+from . import config as config_mod
 from .context import AppContext
 from .errors import ExitCode, JbenchError
 from .requests import (
@@ -17,7 +18,7 @@ from .requests import (
     ShowRequest,
     VersionRequest,
 )
-from .results import LogLines, Message, Result
+from .results import IssueList, LogLines, Message, ProjectList, Result
 from .services.workload import WorkloadService
 from .ui import Ui
 
@@ -49,12 +50,27 @@ async def _svc(ctx: AppContext) -> WorkloadService:
     return WorkloadService(await ctx.adapter(), cfg.capabilities if cfg else None)
 
 
+async def _remember_capabilities[R: (IssueList, ProjectList)](ctx: AppContext, result: R) -> R:
+    """Best-effort: persist a learned site capability; a failed save is a warning, never a lost result."""
+    cfg = ctx.config_or_none()
+    if not result.capabilities_changed or cfg is None:
+        return result
+    cfg = cfg.model_copy(update={"capabilities": {**cfg.capabilities, **result.capabilities_changed}})
+    ctx.set_config(cfg)
+    try:
+        await asyncio.to_thread(config_mod.save_config, cfg)
+    except Exception:  # noqa: BLE001 - the capability is re-detected next run
+        result.warnings.append("could not save the detected site capability to the config file")
+    return result
+
+
 async def _show(req: ShowRequest, ctx: AppContext, ui: Ui) -> Result:
     return await (await _svc(ctx)).show(req.key)
 
 
 async def _list(req: ListRequest, ctx: AppContext, ui: Ui) -> Result:
-    return await (await _svc(ctx)).list_issues(req.created, req.projects)
+    return await _remember_capabilities(
+        ctx, await (await _svc(ctx)).list_issues(req.created, req.projects))
 
 
 async def _search(req: SearchRequest, ctx: AppContext, ui: Ui) -> Result:
@@ -62,7 +78,7 @@ async def _search(req: SearchRequest, ctx: AppContext, ui: Ui) -> Result:
 
 
 async def _projects(req: ProjectsRequest, ctx: AppContext, ui: Ui) -> Result:
-    return await (await _svc(ctx)).projects(req.all)
+    return await _remember_capabilities(ctx, await (await _svc(ctx)).projects(req.all))
 
 
 async def _open(req: OpenRequest, ctx: AppContext, ui: Ui) -> Result:

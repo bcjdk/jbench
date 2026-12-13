@@ -301,3 +301,12 @@ async def test_board_error_sanitized():
     async with app.run_test(size=SIZE) as pilot:
         await wait_for(pilot, lambda: "error: board: down[31m" in log_text(app))
         assert "\x1b" not in log_text(app)
+
+
+async def test_console_list_json_has_urls():
+    from tests.cli.test_read_commands import CFG
+    app = JbenchApp(AppContext.for_tests(FakeJira([mk(1, assignee=ME)], [DEMO]), config=CFG))
+    async with app.run_test(size=(400, 24)) as pilot:
+        await submit(pilot, "list --json")
+        await wait_for(pilot, lambda: '"key": "DEMO-1"' in log_text(app))
+        assert '"https://example.atlassian.net/browse/DEMO-1"' in log_text(app)

@@ -26,7 +26,7 @@ def board_jql(created: bool, projects: list[str], done_window: str) -> str:
 class WorkloadService:
     def __init__(self, adapter: JiraAdapter, capabilities: dict[str, bool] | None = None):
         self.adapter = adapter
-        self.capabilities = capabilities or {}
+        self.capabilities = dict(capabilities or {})  # updated when a fallback is learned
 
     async def show(self, key: str) -> IssueDetail:
         return IssueDetail(issue=await self.adapter.get_issue(key))
@@ -66,6 +66,7 @@ class WorkloadService:
             issues, complete = await self._collect(
                 board_jql(created, projects, DONE_WINDOW_FALLBACK))
             changed = {"done_window_field": False}
+            self.capabilities.update(changed)
         return IssueList(issues=issues, complete=complete, title=title,
                          capabilities_changed=changed)
 
@@ -96,12 +97,15 @@ class WorkloadService:
             return ProjectList(projects=out)
         counts: dict[str, int] = {}
         by_key: dict[str, Project] = {}
+        changed: dict[str, bool] = {}
         for created in (False, True):
-            for i in (await self.list_issues(created, [])).issues:
+            r = await self.list_issues(created, [])
+            changed.update(r.capabilities_changed)
+            for i in r.issues:
                 by_key.setdefault(i.project.key, i.project)
                 counts[i.project.key] = counts.get(i.project.key, 0) + 1
         keys = sorted(counts, key=lambda k: -counts[k])  # stable: ties keep first-seen order
-        return ProjectList(projects=[by_key[k] for k in keys])
+        return ProjectList(projects=[by_key[k] for k in keys], capabilities_changed=changed)
 
     async def open(self, ref: str, site: str) -> Opened:
         if ISSUE_RE.fullmatch(ref):
