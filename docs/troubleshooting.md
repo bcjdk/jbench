@@ -1,0 +1,51 @@
+# Troubleshooting
+
+Start with `jbench doctor`: it reports config, token source, connectivity,
+identity and file locations, never secrets.
+
+## OS keychain unavailable
+
+Error: `OS keychain unavailable; set JBENCH_API_TOKEN instead` (exit 4).
+Common on headless Linux or minimal containers. Provide the token through the
+environment instead:
+
+```sh
+export JBENCH_API_TOKEN=...   # your token
+jbench init --site https://example.atlassian.net --email user@example.com \
+  --token-env JBENCH_API_TOKEN --yes --no-input
+```
+
+Keep the variable set whenever you run jbench. Stray whitespace or newlines in
+the value are stripped.
+
+## Untrusted host refused
+
+jbench only accepts `https://<name>.atlassian.net`. Custom domains, `http://`,
+ports, user info and other hosts are refused before any credential is sent
+(exit 4 / 2). Custom-domain Jira Cloud sites and Data Center are not supported.
+
+## 401 / authentication failed
+
+The email or token is wrong, expired or revoked. Create a new API token in your
+Atlassian account, then run `jbench init`. For scoped tokens ensure scopes
+cover reading issues, projects and users. A failed authentication is recorded
+in the action log (`jbench log`).
+
+## Identity mismatch
+
+The token belongs to a different Atlassian account than the one jbench was set
+up for. Either use the matching token, or run `jbench init` to reconfigure for
+the new account (jbench keeps data separate per identity and offers to remove
+the old token).
+
+## Links are not clickable
+
+Not every terminal supports OSC 8 hyperlinks. Force them with
+`--links always` or `JBENCH_LINKS=always`, or disable with `never`. In pipes
+and with `--json`/`--csv` links are off by default. See the
+[support matrix](support-matrix.md) for what has been verified.
+
+## Output looks truncated
+
+Exit code 9 means a partial result (for example a failed page mid-search).
+Re-run; exit codes are listed in the README.
