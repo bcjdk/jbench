@@ -38,3 +38,14 @@ No row is `verified-live` yet.
 | V23 | Custom-domain Jira Cloud sites | unsupported-deferred | none | `trust` rejects non-`*.atlassian.net` hosts |
 | V24 | `--allow-host` for other hosts | unsupported-deferred | none | deferred from MVP |
 | V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | assumed | design section 9 | performance tests (not yet measured) |
+
+## Performance baseline
+
+Measured with `uv run python tests/perf/bench_cli.py`: 3 warm-ups, then 20 cold subprocess runs each; p95. Dataset M: 200 issues, 30 projects in `FakeJira` (no network). Machine: macOS 26 (Darwin 25), arm64, Python 3.13.1, developer laptop; one run, not a CI figure.
+
+| Case | p95 | Median | Target (V25) | Result |
+|---|---|---|---|---|
+| `jbench --help` | 105 ms | 88 ms | 500 ms | met |
+| `list` (fake adapter, dataset M) | 136 ms | 120 ms | 1.0 s | met |
+
+The echo (50 ms) and first-frame (1.5 s) targets belong to slice 2 and are not measured yet. The real REST path is not measured (no live Jira).

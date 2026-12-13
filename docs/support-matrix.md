@@ -34,3 +34,9 @@ synthetic fixtures and a fake adapter (see
 | Jira Cloud (`*.atlassian.net`) | not yet verified live |
 | Custom-domain Cloud sites | unsupported |
 | Data Center | unsupported / deferred |
+
+## Pending manual checks
+
+| Check | Command | Verify | Result |
+|---|---|---|---|
+| OSC 8 link click-through (slice 1) | `uv run python tests/perf/fake_launcher.py list --links always` | In a hyperlink-capable terminal, click one issue link and one project link; each opens the matching `https://example.atlassian.net/browse/<KEY>` page (issue key or project key). | pending |
