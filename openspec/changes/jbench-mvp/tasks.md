@@ -6,11 +6,11 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 
 ## 1. Slice 0 — Command engine proof of concept
 
-- [ ] 1.1 Project scaffold, exit codes and core models (plan Task 1) — verify `uv run pytest tests/test_errors.py tests/test_models.py` passes
-- [ ] 1.2 Requests, results, Ui port, Executor, minimal FakeJira (plan Task 2) — verify `tests/test_executor.py` and `tests/test_tty_ui.py` pass
-- [ ] 1.3 Click parse layer and standalone main (plan Task 3) — verify `tests/cli` passes incl. no-output help and exit 130 on interrupt
-- [ ] 1.4 Textual PoC: console dispatch, overlay prompt, cancellation, live navigation, literal rendering (plan Task 4) — verify `tests/tui/test_poc.py` passes
-- [ ] 1.5 Command-engine verdict recorded (plan Task 5) — verify `docs/decisions/0001-command-engine.md` exists; human informed if interfaces change
+- [x] 1.1 Project scaffold, exit codes and core models (plan Task 1) — verify `uv run pytest tests/test_errors.py tests/test_models.py` passes
+- [x] 1.2 Requests, results, Ui port, Executor, minimal FakeJira (plan Task 2) — verify `tests/test_executor.py` and `tests/test_tty_ui.py` pass
+- [x] 1.3 Click parse layer and standalone main (plan Task 3) — verify `tests/cli` passes incl. no-output help and exit 130 on interrupt
+- [x] 1.4 Textual PoC: console dispatch, overlay prompt, cancellation, live navigation, literal rendering (plan Task 4) — verify `tests/tui/test_poc.py` passes
+- [x] 1.5 Command-engine verdict recorded (plan Task 5) — verify `docs/decisions/0001-command-engine.md` exists; human informed if interfaces change
 
 ## 2. Slice 1 — Init and read-only cross-project CLI
 
