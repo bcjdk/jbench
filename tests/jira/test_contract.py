@@ -1,0 +1,98 @@
+"""One contract suite, run against RestJira (respx-mocked) and FakeJira."""
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from jbench.errors import ExitCode, JbenchError
+from jbench.jira.fake import FakeJira
+from jbench.jira.rest import RestJira, issue_from_json, project_from_json
+
+FIX = Path(__file__).parent.parent / "fixtures"
+BASE = "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-000000000001"
+ME = "557058:00000000-0000-0000-0000-0000000000aa"
+
+
+def load(n):
+    return json.loads((FIX / n).read_text())
+
+
+@pytest.fixture(params=["rest", "fake"])
+def adapter(request):
+    issues = [issue_from_json(load("issue_full.json")), issue_from_json(load("issue_sparse.json"))]
+    projects = [project_from_json(p) for p in load("projects_page1.json")["values"]]
+    if request.param == "fake":
+        yield FakeJira(issues, projects, account_id=ME, display_name="Example User", page_size=1)
+        return
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as r:
+        r.get(f"{BASE}/rest/api/3/myself").respond(200, json=load("myself.json"))
+        r.get(f"{BASE}/rest/api/3/issue/DEMO-1").respond(200, json=load("issue_full.json"))
+        r.get(f"{BASE}/rest/api/3/issue/NOPE-1").respond(404, json={"errorMessages": ["Issue does not exist"]})
+        r.get(f"{BASE}/rest/api/3/project/DEMO").respond(200, json=load("project.json"))
+        r.get(f"{BASE}/rest/api/3/project/NOPE").respond(404, json={"errorMessages": ["No project"]})
+        r.get(f"{BASE}/rest/api/3/project/search").respond(200, json=load("projects_page1.json"))
+        r.post(f"{BASE}/rest/api/3/search/jql").mock(side_effect=[
+            httpx.Response(200, json=load("search_page1.json")),
+            httpx.Response(200, json=load("search_page2.json"))])
+        yield RestJira(BASE, "user@example.com", "tok")
+
+
+async def test_myself(adapter):
+    assert await adapter.myself() == (ME, "Example User")
+
+
+async def test_get_issue(adapter):
+    i = await adapter.get_issue("DEMO-1")
+    assert i.key == "DEMO-1" and i.project.key == "DEMO" and i.status_category == "indeterminate"
+
+
+async def test_get_issue_not_found(adapter):
+    with pytest.raises(JbenchError) as e:
+        await adapter.get_issue("NOPE-1")
+    assert e.value.code == ExitCode.NOT_FOUND
+
+
+async def test_get_project(adapter):
+    p = await adapter.get_project("DEMO")
+    assert (p.id, p.key, p.name) == ("10000", "DEMO", "Demo Project")
+    with pytest.raises(JbenchError) as e:
+        await adapter.get_project("NOPE")
+    assert e.value.code == ExitCode.NOT_FOUND
+
+
+async def test_search_pages_until_last(adapter):
+    keys, tok = [], None
+    for _ in range(5):
+        page = await adapter.search("project = DEMO", page_token=tok)
+        keys += [i.key for i in page.issues]
+        if page.is_last:
+            assert page.next_page_token is None
+            break
+        assert page.next_page_token
+        tok = page.next_page_token
+    else:
+        pytest.fail("never reached last page")
+    assert keys == ["DEMO-1", "DEMO-10"]
+
+
+async def test_list_projects_is_last(adapter):
+    projects, last = await adapter.list_projects()
+    assert [p.key for p in projects][:1] == ["DEMO"] and isinstance(last, bool)
+    if isinstance(adapter, RestJira):
+        assert last is True and len(projects) == 2
+
+
+async def test_first_search_request_omits_next_page_token():
+    with respx.mock(assert_all_mocked=True) as r:
+        route = r.post(f"{BASE}/rest/api/3/search/jql").mock(side_effect=[
+            httpx.Response(200, json=load("search_page1.json")),
+            httpx.Response(200, json=load("search_page2.json"))])
+        c = RestJira(BASE, "u@example.com", "tok")
+        await c.search("project = DEMO", max_results=25)
+        await c.search("project = DEMO", page_token="tok-page-2", max_results=25)
+        first, second = (json.loads(call.request.content) for call in route.calls)
+    assert "nextPageToken" not in first and first["maxResults"] == 25 and first["jql"] == "project = DEMO"
+    assert first["fields"] == ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated"]
+    assert second["nextPageToken"] == "tok-page-2"

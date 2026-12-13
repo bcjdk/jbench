@@ -1,0 +1,38 @@
+{
+  "issues": [
+    {
+      "id": "10010",
+      "key": "DEMO-10",
+      "fields": {
+        "summary": "Sparse issue",
+        "status": {
+          "id": "3",
+          "name": "Mystery",
+          "statusCategory": {
+            "id": 2,
+            "key": "undefined",
+            "name": "Undefined"
+          }
+        },
+        "issuetype": {
+          "id": "10002",
+          "name": "Task"
+        },
+        "project": {
+          "id": "10000",
+          "key": "DEMO",
+          "name": "Demo Project",
+          "projectTypeKey": "software",
+          "self": "https://example.atlassian.net/rest/api/3/project/10000"
+        },
+        "parent": null,
+        "assignee": null,
+        "creator": null,
+        "updated": "2026-12-13T17:02:11+0000",
+        "subtasks": [],
+        "issuelinks": []
+      }
+    }
+  ],
+  "isLast": true
+}

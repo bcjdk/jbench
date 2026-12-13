@@ -46,8 +46,10 @@ def api_base(host: str, token_type: str, cloud_id: str) -> str:
 
 async def _get_json(client: httpx.AsyncClient, url: str) -> Any:
     try:
-        r = await client.get(url, follow_redirects=False)
-    except httpx.TransportError:
+        req = client.build_request("GET", url)
+        req.headers.pop("Authorization", None)
+        r = await client.send(req, auth=None, follow_redirects=False)
+    except httpx.RequestError:
         raise JbenchError(ExitCode.NETWORK, "network", "could not reach the Jira site") from None
     if r.status_code != 200:
         raise JbenchError(ExitCode.AUTH, "preflight_failed", f"unexpected HTTP {r.status_code} from site preflight")
@@ -63,6 +65,10 @@ async def preflight(host: str, client: httpx.AsyncClient) -> str:
     cloud_id = validate_cloud_id(tenant.get("cloudId") if isinstance(tenant, dict) else None)
     info = await _get_json(client, f"https://{host}/rest/api/3/serverInfo")
     base = info.get("baseUrl") if isinstance(info, dict) else None
-    if not isinstance(base, str) or httpx.URL(base).host != host:
+    try:
+        ok = isinstance(base, str) and httpx.URL(base).host == host
+    except (httpx.InvalidURL, ValueError):
+        ok = False
+    if not ok:
         raise JbenchError(ExitCode.AUTH, "preflight_failed", "site serverInfo baseUrl does not match host")
     return cloud_id

@@ -87,3 +87,21 @@ async def test_preflight_dns_failure_is_network():
             with pytest.raises(JbenchError) as e:
                 await preflight(H, c)
     assert e.value.code == ExitCode.NETWORK
+
+
+async def test_preflight_malformed_baseurl_is_preflight_failed():
+    with respx.mock(assert_all_mocked=True) as r:
+        _mock(r, server={"baseUrl": "http://[::1"})
+        async with httpx.AsyncClient() as c:
+            with pytest.raises(JbenchError) as e:
+                await preflight(H, c)
+    assert (e.value.code, e.value.category) == (ExitCode.AUTH, "preflight_failed")
+
+
+async def test_preflight_sends_no_credentials_even_if_client_has_auth():
+    with respx.mock(assert_all_mocked=True) as r:
+        _mock(r)
+        async with httpx.AsyncClient(auth=httpx.BasicAuth("u", "p"),
+                                     headers={"Authorization": "Bearer x"}) as c:
+            await preflight(H, c)
+        assert all("authorization" not in q.request.headers for q in r.calls)

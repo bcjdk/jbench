@@ -160,3 +160,58 @@ async def test_trust_overrides_rejected(kw):
         with pytest.raises(ValueError):
             await c._request("GET", "/p", idempotent=True, **kw)
         assert len(r.calls) == 0
+
+
+@pytest.mark.parametrize("value,expected", [("nan", 1.0), ("inf", 30.0), ("-inf", 0.0)])
+async def test_retry_after_non_finite_never_reaches_sleep(value, expected):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/p").mock(side_effect=[httpx.Response(429, headers={"Retry-After": value}),
+                                              httpx.Response(200, json={})])
+        c, sleeps = client()
+        await c._request("GET", "/p", idempotent=True)
+    assert sleeps == [expected]
+
+
+@pytest.mark.parametrize("idem,code", [(True, ExitCode.NETWORK), (False, ExitCode.ACKED_DETAILS_UNAVAILABLE)])
+async def test_2xx_invalid_json_is_jbench_error(idem, code):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.route(method="GET" if idem else "POST", url=f"{BASE}/p").respond(200, content=b"<html>")
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("GET" if idem else "POST", "/p", idempotent=idem)
+    assert (e.value.code, e.value.category) == (code, "bad_response")
+
+
+async def test_204_returns_none():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/p").respond(204)
+        c, _ = client()
+        assert await c._request("POST", "/p", idempotent=False) is None
+
+
+async def test_decoding_error_maps_like_transport_error():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/p").mock(side_effect=httpx.DecodingError("x"))
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("POST", "/p", idempotent=False)
+    assert e.value.code == ExitCode.UNKNOWN_OUTCOME
+
+
+@pytest.mark.parametrize("body", [{"errorMessages": 5}, {"errors": [1]}, [1, 2], "str", {"errorMessages": [None]}])
+async def test_detail_tolerates_odd_bodies(body):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/p").respond(400, json=body)
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("GET", "/p", idempotent=True)
+    assert e.value.code == ExitCode.REJECTED
+
+
+@pytest.mark.parametrize("headers", [{b"Authorization": b"x"}, [("Authorization", "x")], [(b"AUTHORIZATION", b"x")]])
+async def test_authorization_header_forms_rejected(headers):
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as r:
+        c, _ = client()
+        with pytest.raises(ValueError):
+            await c._request("GET", "/p", idempotent=True, headers=headers)
+        assert len(r.calls) == 0

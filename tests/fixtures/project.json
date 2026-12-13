@@ -1,0 +1,7 @@
+{
+  "id": "10000",
+  "key": "DEMO",
+  "name": "Demo Project",
+  "projectTypeKey": "software",
+  "self": "https://example.atlassian.net/rest/api/3/project/10000"
+}

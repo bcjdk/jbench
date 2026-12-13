@@ -1,0 +1,113 @@
+{
+  "id": "10001",
+  "key": "DEMO-1",
+  "self": "https://example.atlassian.net/rest/api/3/issue/10001",
+  "fields": {
+    "summary": "Investigate routing issue",
+    "status": {
+      "id": "3",
+      "name": "In Progress",
+      "statusCategory": {
+        "id": 2,
+        "key": "indeterminate",
+        "name": "In Progress"
+      }
+    },
+    "issuetype": {
+      "id": "10002",
+      "name": "Task",
+      "subtask": false,
+      "hierarchyLevel": 0
+    },
+    "project": {
+      "id": "10000",
+      "key": "DEMO",
+      "name": "Demo Project",
+      "projectTypeKey": "software",
+      "self": "https://example.atlassian.net/rest/api/3/project/10000"
+    },
+    "parent": {
+      "id": "10000",
+      "key": "DEMO-100",
+      "fields": {
+        "summary": "Routing epic",
+        "status": {
+          "id": "3",
+          "name": "To Do",
+          "statusCategory": {
+            "id": 2,
+            "key": "new",
+            "name": "To Do"
+          }
+        },
+        "issuetype": {
+          "name": "Epic",
+          "hierarchyLevel": 1
+        }
+      }
+    },
+    "assignee": {
+      "accountId": "557058:00000000-0000-0000-0000-0000000000aa",
+      "displayName": "Example User"
+    },
+    "creator": {
+      "accountId": "557058:00000000-0000-0000-0000-0000000000bb",
+      "displayName": "Other User"
+    },
+    "updated": "2026-12-13T17:02:11.123+0000",
+    "subtasks": [
+      {
+        "id": "10003",
+        "key": "DEMO-2",
+        "fields": {
+          "summary": "Verify return path",
+          "status": {
+            "id": "3",
+            "name": "To Do",
+            "statusCategory": {
+              "id": 2,
+              "key": "new",
+              "name": "To Do"
+            }
+          },
+          "issuetype": {
+            "name": "Sub-task",
+            "subtask": true
+          }
+        }
+      }
+    ],
+    "issuelinks": [
+      {
+        "id": "10100",
+        "type": {
+          "name": "Blocks",
+          "inward": "is blocked by",
+          "outward": "blocks"
+        },
+        "outwardIssue": {
+          "id": "10004",
+          "key": "DEMO-3",
+          "fields": {
+            "summary": "Deploy fix"
+          }
+        }
+      },
+      {
+        "id": "10101",
+        "type": {
+          "name": "Relates",
+          "inward": "relates to",
+          "outward": "relates to"
+        },
+        "inwardIssue": {
+          "id": "10005",
+          "key": "DEMO-4",
+          "fields": {
+            "summary": "Related note"
+          }
+        }
+      }
+    ]
+  }
+}
