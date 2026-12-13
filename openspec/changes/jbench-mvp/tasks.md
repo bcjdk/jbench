@@ -19,9 +19,9 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 - [x] 2.3 Config, identity paths, token storage (plan Task 8) — verify `tests/test_config.py tests/test_secrets.py` pass
 - [x] 2.4 Destination trust and REST client foundation (plan Task 9) — verify `tests/test_trust.py tests/jira/test_rest_client.py` pass
 - [x] 2.5 REST read endpoints and adapter contract (plan Task 10) — verify `tests/jira` passes for both adapters
-- [ ] 2.6 Workload service and read commands (plan Task 11) — verify `tests/services tests/cli` pass
-- [ ] 2.7 Action log and `log` command (plan Task 12) — verify `tests/test_actionlog.py` passes
-- [ ] 2.8 `jbench init` (plan Task 13) — verify `tests/services/test_init.py` passes
+- [x] 2.6 Workload service and read commands (plan Task 11) — verify `tests/services tests/cli` pass
+- [x] 2.7 Action log and `log` command (plan Task 12) — verify `tests/test_actionlog.py` passes
+- [x] 2.8 `jbench init` (plan Task 13) — verify `tests/services/test_init.py` passes
 - [ ] 2.9 `jbench doctor` and identity verification (plan Task 14) — verify `tests/services/test_doctor.py` passes
 - [ ] 2.10 License, README, verification register, support matrix, CI, hygiene test (plan Task 15) — verify `uv run pytest && uv run ruff check` pass
 - [ ] 2.11 Slice 1 acceptance (AC1–AC3) and CLI performance baseline (plan Task 16) — verify `tests/acceptance` passes and `openspec validate jbench-mvp` is valid
