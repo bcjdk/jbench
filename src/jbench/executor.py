@@ -2,8 +2,9 @@ from collections.abc import Awaitable, Callable
 
 from .context import AppContext
 from .errors import ExitCode, JbenchError
-from .requests import CommandRequest, ShowRequest
-from .results import Result
+from . import __version__
+from .requests import CommandRequest, ShowRequest, VersionRequest
+from .results import Message, Result
 from .services.workload import WorkloadService
 from .ui import Ui
 
@@ -34,7 +35,12 @@ async def _show(req: ShowRequest, ctx: AppContext, ui: Ui) -> Result:
     return await WorkloadService(await ctx.adapter()).show(req.key)
 
 
+async def _version(req, ctx, ui) -> Result:
+    return Message(text=f"jbench {__version__}")
+
+
 def default_executor(ctx: AppContext) -> Executor:
     ex = Executor(ctx)
     ex.register(ShowRequest, _show)
+    ex.register(VersionRequest, _version)
     return ex

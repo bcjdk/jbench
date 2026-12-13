@@ -1,0 +1,118 @@
+"""Click is confined to parsing: nothing here writes to stdout/stderr."""
+import functools
+import shlex
+from dataclasses import dataclass
+from typing import Literal
+
+import click
+
+from ..errors import ExitCode, JbenchError
+from ..requests import CommandRequest, ShowRequest, VersionRequest
+from ..results import HelpText
+
+
+@dataclass
+class Parsed:
+    request: CommandRequest | None = None
+    help: HelpText | None = None
+    output: Literal["human", "json", "csv"] = "human"
+    links: str | None = None
+    no_input: bool = False
+
+
+class _Early(Exception):
+    """Raised by eager options to short-circuit parsing with a result."""
+
+    def __init__(self, parsed: Parsed):
+        self.parsed = parsed
+
+
+def _help_cb(ctx: click.Context, param, value):
+    if value and not ctx.resilient_parsing:
+        raise _Early(Parsed(help=HelpText(text=ctx.get_help())))
+
+
+def _version_cb(ctx: click.Context, param, value):
+    if value and not ctx.resilient_parsing:
+        raise _Early(Parsed(request=VersionRequest()))
+
+
+def _help_option(f):
+    return click.option("--help", is_flag=True, is_eager=True, expose_value=False,
+                        callback=_help_cb, help="Show this message.")(f)
+
+
+def common_options(read: bool = False):
+    def deco(f):
+        @functools.wraps(f)
+        def wrapper(links, no_input, output=None, **kw):
+            return Parsed(request=f(**kw), output=output or "human", links=links,
+                          no_input=no_input)
+
+        wrapper = click.option("--no-input", is_flag=True, help="Never prompt.")(wrapper)
+        wrapper = click.option("--links", type=click.Choice(["auto", "always", "never"]),
+                               help="Hyperlink output mode.")(wrapper)
+        if read:
+            wrapper = click.option("--csv", "output", flag_value="csv")(wrapper)
+            wrapper = click.option("--json", "output", flag_value="json")(wrapper)
+        return _help_option(wrapper)
+
+    return deco
+
+
+@click.group(context_settings={"help_option_names": []}, invoke_without_command=True)
+@click.option("--version", is_flag=True, is_eager=True, expose_value=False,
+              callback=_version_cb, help="Show version.")
+@_help_option
+@click.pass_context
+def cli(ctx):
+    """jbench: personal work management backed by Jira."""
+    if ctx.invoked_subcommand is None:
+        raise _Early(Parsed(help=HelpText(text=ctx.get_help())))
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("command", required=False)
+@click.pass_context
+def help(ctx, command):
+    """Show help for a command."""
+    target = ctx.parent.command.get_command(ctx.parent, command) if command else None
+    if command and target is None:
+        raise click.UsageError(f"No such command '{command}'.")
+    sub = click.Context(target, info_name=command, parent=ctx.parent) if target else ctx.parent
+    raise _Early(Parsed(help=HelpText(text=sub.get_help())))
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("key")
+@common_options(read=True)
+def show(key):
+    """Show one issue."""
+    return ShowRequest(key=key)
+
+
+def parse_line(args: list[str]) -> Parsed:
+    try:
+        # standalone_mode=False: click raises instead of echoing/exiting.
+        result = cli.main(args=list(args), prog_name="jbench", standalone_mode=False)
+    except _Early as e:
+        return e.parsed
+    except click.exceptions.Exit:
+        return Parsed(help=HelpText(text=""))
+    except click.ClickException as e:
+        raise JbenchError(ExitCode.USAGE, "usage", e.format_message()) from None
+    except click.Abort:
+        raise JbenchError(ExitCode.USAGE, "usage", "aborted") from None
+    assert isinstance(result, Parsed)
+    return result
+
+
+def wants_json(args: list[str]) -> bool:
+    return "--json" in args
+
+
+def split_line(line: str) -> list[str]:
+    try:
+        return shlex.split(line)
+    except ValueError:
+        raise JbenchError(ExitCode.USAGE, "usage", "unbalanced quotes") from None
