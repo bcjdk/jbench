@@ -1,6 +1,6 @@
 import os
 import stat
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import respx
@@ -13,7 +13,7 @@ from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
 from tests.test_config import ACCT, CLOUD
 
-NOW = datetime(2026, 12, 13, 17, 2, 11, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 13, 17, 2, 11, tzinfo=UTC)
 CFG = Config(site_host="example.atlassian.net",
              api_base=f"https://api.atlassian.com/ex/jira/{CLOUD}", token_type="scoped",
              email="user@example.com", cloud_id=CLOUD, account_id=ACCT, display_name="Example User")
@@ -26,8 +26,8 @@ def mk(tmp_path, now=NOW, **kw):
 def test_append_format(tmp_path):
     log = mk(tmp_path)
     log.append("01JF7Q8M00", "create", "sent", project="DEMO", summary="Draft rollback steps")
-    assert log.lines(10) == ['2026-12-13T17:02:11Z op=01JF7Q8M00 action=create state=sent '
-                             'project=DEMO summary="Draft rollback steps"']
+    assert log.lines(10) == [('2026-12-13T17:02:11Z op=01JF7Q8M00 action=create state=sent '
+                             'project=DEMO summary="Draft rollback steps"')]
 
 
 def test_parse_roundtrip_quotes_and_backslashes(tmp_path):
@@ -183,7 +183,7 @@ def test_clear_serialized_with_append(tmp_path):
 
 def test_op_id_sortable_across_old_wrap():
     def at(ms):
-        return lambda: datetime.fromtimestamp(ms / 1000, timezone.utc)
+        return lambda: datetime.fromtimestamp(ms / 1000, UTC)
     assert new_op_id(at(2**30 - 1))[:9] < new_op_id(at(2**30))[:9]
 
 

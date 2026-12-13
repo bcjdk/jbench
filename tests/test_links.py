@@ -19,7 +19,7 @@ def test_sanitize_strips_osc8_injection():
 
 def test_sanitize_bidi_and_separators():
     assert sanitize("a\nb\rc\td e f") == "a b c d e f"
-    assert sanitize("a‮b⁦c‎d﻿e؜f\x00g") == "abcdefg"
+    assert sanitize("a\u202eb\u2066c\u200ed\ufeffe\u061cf\x00g") == "abcdefg"
 
 
 def test_sanitize_keeps_markup_text():
@@ -41,7 +41,7 @@ def test_project_url_invalid_key():
     assert project_url("example.atlassian.net", "DEMO\n") is None
 
 
-@pytest.mark.parametrize("site", ["evil.com", "api.atlassian.com", "example.atlassian.net\n", "a.b.atlassian.net", ""])
+@pytest.mark.parametrize("site", ["evil.com", "api.atlassian.com", "example.atlassian.net\n", "a." + "example.atlassian.net", ""])
 def test_issue_url_invalid_site(site):
     assert issue_url(site, "DEMO-1") is None
     assert project_url(site, "DEMO") is None

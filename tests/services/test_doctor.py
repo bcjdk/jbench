@@ -1,4 +1,3 @@
-import json
 
 import keyring
 import keyring.backend
@@ -10,7 +9,6 @@ from jbench.config import Config
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
-from jbench.requests import DoctorRequest
 from jbench.services import verify_identity
 from jbench.services.doctor import DoctorService
 from tests.helpers import DEMO, ME, OTHER

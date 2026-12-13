@@ -2,7 +2,7 @@ import csv
 import io
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from rich.cells import cell_len
 
@@ -19,7 +19,7 @@ def mk(key, summary="Do thing", proj=None, **kw):
     return Issue(
         id="1", key=key, summary=summary, status="In Progress", status_category="indeterminate",
         issue_type="Task", hierarchy_level=0, project=proj or Project(id="1", key=pk, name=f"{pk} Name"),
-        updated=datetime(2026, 1, 1, tzinfo=timezone.utc), **kw)
+        updated=datetime(2026, 1, 1, tzinfo=UTC), **kw)
 
 
 def lst(issues, complete=True, truncated=False):
@@ -74,7 +74,7 @@ def test_csv_header_no_escape_and_formula_guard():
     out = render(lst([mk("DEMO-1", '=HYPERLINK("x")')]), "csv", SITE, True)
     assert "\x1b" not in out
     rows = list(csv.reader(io.StringIO(out)))
-    assert rows[0] == "key,project,status,status_category,type,summary,url,parent,updated".split(",")
+    assert rows[0] == ["key", "project", "status", "status_category", "type", "summary", "url", "parent", "updated"]
     assert rows[1][5] == "'=HYPERLINK(\"x\")"
 
 

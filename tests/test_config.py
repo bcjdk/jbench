@@ -1,4 +1,3 @@
-import os
 import sys
 
 import pytest
@@ -13,9 +12,9 @@ ACCT = "557058:00000000-0000-0000-0000-0000000000aa"
 
 
 def make(**kw) -> Config:
-    base = dict(site_host="example.atlassian.net", api_base=f"https://api.atlassian.com/ex/jira/{CLOUD}",
-                token_type="scoped", email="user@example.com", cloud_id=CLOUD,
-                account_id=ACCT, display_name="Example User")
+    base = {"site_host": "example.atlassian.net", "api_base": f"https://api.atlassian.com/ex/jira/{CLOUD}",
+            "token_type": "scoped", "email": "user@example.com", "cloud_id": CLOUD,
+            "account_id": ACCT, "display_name": "Example User"}
     base.update(kw)
     return Config(**base)
 

@@ -77,7 +77,7 @@ def env_req(**kw):
 
 
 def previous_config():
-    old = Config(site_host="old.atlassian.net", api_base="https://old.atlassian.net",
+    old = Config(site_host="example-b.atlassian.net", api_base="https://example-b.atlassian.net",
                  token_type="classic", email="old@example.com",
                  cloud_id="00000000-0000-0000-0000-000000000002",
                  account_id="557058:00000000-0000-0000-0000-0000000000bb", display_name="Old")

@@ -1,6 +1,5 @@
 import os
 from collections.abc import Callable, Mapping
-from typing import TypeVar
 
 import keyring
 import keyring.errors
@@ -10,14 +9,13 @@ from .errors import ExitCode, JbenchError
 from .models import Identity
 
 SERVICE = "jbench"
-T = TypeVar("T")
 
 
 def _account(identity: Identity | Config) -> str:
     return f"{identity.cloud_id}:{identity.account_id}"
 
 
-def _keychain(op: Callable[[], T]) -> T:
+def _keychain[T](op: Callable[[], T]) -> T:
     try:
         return op()
     except keyring.errors.KeyringError:  # never echo the backend's message

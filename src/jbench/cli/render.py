@@ -10,8 +10,18 @@ from rich.cells import cell_len
 from ..errors import JbenchError
 from ..links import fit, issue_url, osc8, project_url, sanitize
 from ..models import Issue, IssueRef
-from ..results import (DoctorReport, HelpText, InitDone, IssueDetail, IssueList, LogLines,
-                       Message, Opened, ProjectList, Result)
+from ..results import (
+    DoctorReport,
+    HelpText,
+    InitDone,
+    IssueDetail,
+    IssueList,
+    LogLines,
+    Message,
+    Opened,
+    ProjectList,
+    Result,
+)
 
 SUMMARY_WIDTH = 60
 CSV_COLUMNS = ["key", "project", "status", "status_category", "type", "summary", "url",
@@ -117,11 +127,11 @@ def _human_ref(site, links, r: IssueRef) -> str:
 
 
 def _human_detail(i: Issue, site, links) -> str:
-    L = lambda k, t: _link(site, links, issue_url, k, sanitize(t))  # noqa: E731
+    L = lambda k, t: _link(site, links, issue_url, k, sanitize(t))
     out = [f"{L(i.key, i.key)}  {L(i.key, i.summary)}",
            f"Status:  {sanitize(i.status)}", f"Type:    {sanitize(i.issue_type)}",
-           f"Project: {_link(site, links, project_url, i.project.key, sanitize(i.project.key))}  "
-           f"{_link(site, links, project_url, i.project.key, sanitize(i.project.name))}"]
+           (f"Project: {_link(site, links, project_url, i.project.key, sanitize(i.project.key))}  "
+            f"{_link(site, links, project_url, i.project.key, sanitize(i.project.name))}")]
     if i.parent:
         out.append("Parent:" + _human_ref(site, links, i.parent))
     for title, refs in (("Subtasks:", i.subtasks), ("Links:", i.links)):

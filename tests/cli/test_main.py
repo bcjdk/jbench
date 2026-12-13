@@ -62,7 +62,7 @@ def test_help_to_stdout(capsys):
 
 def test_help_does_not_import_textual():
     r = subprocess.run([sys.executable, "-c",
-                        "import sys; from jbench.cli.main import main; main(['--help']); "
-                        "print('textual' in sys.modules)"],
-                       capture_output=True, text=True)
+                        ("import sys; from jbench.cli.main import main; main(['--help']); "
+                         "print('textual' in sys.modules)")],
+                       capture_output=True, text=True, check=False)
     assert r.stdout.strip().splitlines()[-1] == "False", r.stderr

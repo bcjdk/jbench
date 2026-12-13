@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import os
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
@@ -38,10 +39,10 @@ class AppContext:
         self._pruned = False
         self._actionlog_factory = actionlog_factory
         self.env = env
-        self._config: "Config | None" = None
+        self._config: Config | None = None
         self._loaded = False
         self._adapter: JiraAdapter | None = None
-        self._actionlog: "ActionLog | None" = None
+        self._actionlog: ActionLog | None = None
 
     def reset(self) -> None:
         """Forget loaded config, adapter and action log (after `init` changed them)."""
@@ -72,10 +73,8 @@ class AppContext:
         from .jira.rest import RestJira
 
         def on_auth_failure(status: int) -> None:
-            try:  # never mask the original 401
+            with contextlib.suppress(Exception):  # never mask the original 401
                 self.actionlog().append(new_op_id(), "auth", "failed", status=status)
-            except Exception:
-                pass
 
         return RestJira(config.api_base, config.email, token, on_auth_failure=on_auth_failure)
 

@@ -6,13 +6,13 @@ import secrets
 import sys
 import tempfile
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .errors import ExitCode, JbenchError
 from .links import sanitize
 
-_SECRET = re.compile(r"token|password|authorization|secret", re.I)
+_SECRET = re.compile(r"token|password|authorization|secret", re.IGNORECASE)
 _PAIR = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
 _B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford
 _KEY = re.compile(r"[a-z][a-z0-9_]*")
@@ -21,7 +21,7 @@ _OPEN = {"sent", "unknown"}
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def new_op_id(clock: Callable[[], datetime] = _utcnow) -> str:

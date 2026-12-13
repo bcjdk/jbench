@@ -7,8 +7,19 @@ from typing import Literal
 import click
 
 from ..errors import ExitCode, JbenchError
-from ..requests import (CommandRequest, DoctorRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
-                        SearchRequest, ShowRequest, VersionRequest)
+from ..requests import (
+    CommandRequest,
+    DoctorRequest,
+    InitRequest,
+    ListRequest,
+    LogClearRequest,
+    LogRequest,
+    OpenRequest,
+    ProjectsRequest,
+    SearchRequest,
+    ShowRequest,
+    VersionRequest,
+)
 from ..results import HelpText
 
 

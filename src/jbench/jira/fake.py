@@ -32,7 +32,7 @@ class FakeJira:
     async def _enter(self, method: str, *args) -> None:
         self.calls.append((method, *args))
         if self.blocking_delay:
-            time.sleep(self.blocking_delay)
+            time.sleep(self.blocking_delay)  # noqa: ASYNC251 - deliberately blocks the loop to test responsiveness
         if self.delay:
             await asyncio.sleep(self.delay)
         if err := self._fail.pop(method, None):

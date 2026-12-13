@@ -15,8 +15,8 @@ SITE_RE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
 ISSUE_RE = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+", re.ASCII)
 PROJECT_RE = re.compile(r"[A-Z][A-Z0-9_]+", re.ASCII)
 
-_TO_SPACE = {"\n", "\r", "\t", " ", " "}
-_DROP = {"﻿", "؜", "‎", "‏"} | {
+_TO_SPACE = {"\n", "\r", "\t", "\u2028", "\u2029"}
+_DROP = {"\ufeff", "\u061c", "\u200e", "\u200f"} | {
     chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))
 }
 

@@ -4,7 +4,12 @@ import pytest
 
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
-from jbench.services.workload import DONE_WINDOW, DONE_WINDOW_FALLBACK, WorkloadService, board_jql
+from jbench.services.workload import (
+    DONE_WINDOW,
+    DONE_WINDOW_FALLBACK,
+    WorkloadService,
+    board_jql,
+)
 from tests.helpers import DEMO, ME, OTHER, mk
 
 DW = DONE_WINDOW

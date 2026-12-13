@@ -1,11 +1,22 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
+from . import __version__
 from .context import AppContext
 from .errors import ExitCode, JbenchError
-from . import __version__
-from .requests import (CommandRequest, DoctorRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
-                       SearchRequest, ShowRequest, VersionRequest)
+from .requests import (
+    CommandRequest,
+    DoctorRequest,
+    InitRequest,
+    ListRequest,
+    LogClearRequest,
+    LogRequest,
+    OpenRequest,
+    ProjectsRequest,
+    SearchRequest,
+    ShowRequest,
+    VersionRequest,
+)
 from .results import LogLines, Message, Result
 from .services.workload import WorkloadService
 from .ui import Ui

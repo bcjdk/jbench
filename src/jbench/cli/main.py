@@ -7,8 +7,8 @@ from .. import config as config_mod
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import default_executor
-from ..results import DoctorReport, IssueList
 from ..links import links_enabled, resolve_link_mode
+from ..results import DoctorReport, IssueList
 from ..ui import TtyUi
 from .commands import parse_line, wants_json
 from .render import render, render_error

@@ -6,7 +6,13 @@ import pytest
 import respx
 
 from jbench.errors import ExitCode, JbenchError
-from jbench.trust import api_base, normalize_site, preflight, validate_account_id, validate_cloud_id
+from jbench.trust import (
+    api_base,
+    normalize_site,
+    preflight,
+    validate_account_id,
+    validate_cloud_id,
+)
 
 FIX = Path(__file__).parent / "fixtures"
 CLOUD = "00000000-0000-0000-0000-000000000001"
@@ -24,7 +30,7 @@ def test_http_is_usage_error():
     assert (e.value.code, e.value.category) == (ExitCode.USAGE, "insecure_url")
 
 
-@pytest.mark.parametrize("raw", ["evil.example", "example.atlassian.net.evil.example", "user@example.atlassian.net", "example.atlassian.net:8443", "évil.atlassian.net", ""])
+@pytest.mark.parametrize("raw", ["evil.example", "example.atlassian.net.evil.example", "user@" + "example.atlassian.net", "example.atlassian.net:8443", "évil.atlassian.net", ""])
 def test_untrusted_host_refused(raw):
     with pytest.raises(JbenchError) as e:
         normalize_site(raw)
