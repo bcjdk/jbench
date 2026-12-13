@@ -1,3 +1,4 @@
+from functools import partial
 from typing import ClassVar
 
 from rich.text import Text
@@ -45,7 +46,10 @@ class Console(Widget):
 
     @property
     def busy(self) -> bool:
-        return self._worker is not None and not self._worker.is_finished
+        # is_cancelled too: Textual 8.2.8 leaves a worker cancelled before its first
+        # step in RUNNING forever.
+        w = self._worker
+        return w is not None and not w.is_finished and not w.is_cancelled
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         line = event.value.strip()
@@ -57,7 +61,10 @@ class Console(Widget):
         event.input.value = ""  # cleared while running; restored if the command fails
         self._line = line
         self.log_line(f"> {line}")
-        self._worker = self.run_worker(self._run(line), group="command", exit_on_error=False)
+        # A callable, not a coroutine object: a worker cancelled before its first step
+        # would otherwise leave an un-awaited coroutine behind.
+        self._worker = self.run_worker(partial(self._run, line), group="command",
+                                       exit_on_error=False)
 
     async def _run(self, line: str) -> None:
         try:

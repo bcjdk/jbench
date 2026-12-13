@@ -3,7 +3,7 @@ import asyncio
 
 import click
 import pytest
-from textual.widgets import ListView, RichLog
+from textual.widgets import Input, ListView, RichLog
 
 from jbench.cli.commands import Parsed, cli
 from jbench.context import AppContext
@@ -11,6 +11,7 @@ from jbench.jira.fake import FakeJira
 from jbench.requests import CommandRequest, ShowRequest
 from jbench.results import IssueDetail, Message
 from jbench.tui.app import JbenchApp
+from jbench.tui.console import Console
 from tests.helpers import DEMO, ME, mk
 
 SIZE = (100, 24)
@@ -145,6 +146,35 @@ async def test_cancel_while_prompt_open(poc_prompt):
         assert "cancelled" in log_text(app)
         assert "picked" not in log_text(app)
         assert app.is_running
+        assert input_value(app) == "poc-prompt"
+
+
+async def test_cancel_before_worker_starts_then_next_command_runs():
+    # Textual 8.2.8: a worker cancelled before its first step stays RUNNING forever.
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        console = app.query_one(Console)
+        inp = app.query_one("#console-input", Input)
+        inp.value = "show DEMO-1"
+        console.on_input_submitted(Input.Submitted(inp, inp.value))
+        console.cancel()  # same tick: the worker task has not taken a step yet
+        assert not console.busy
+        assert "cancelled" in log_text(app)
+        await submit(pilot, "show DEMO-2")
+        await wait_for(pilot, lambda: "DEMO-2  s  [To Do]" in log_text(app))
+        assert BUSY not in log_text(app)
+
+
+async def test_typed_text_survives_cancel():
+    app, _ = make_app(delay=30)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        await pilot.press(*"note")
+        assert input_value(app) == "note"
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: "cancelled" in log_text(app) and not running(app))
+        assert input_value(app) == "note"
 
 
 async def test_cancel_running_command():
@@ -217,13 +247,13 @@ async def _assert_board_navigable_while_running(pilot, app) -> None:
 
 
 async def test_navigation_during_command():
-    app, _ = make_app(delay=2)
+    app, _ = make_app(delay=5)
     async with app.run_test(size=SIZE) as pilot:
         await _assert_board_navigable_while_running(pilot, app)
 
 
 async def test_navigation_during_blocking_adapter():
-    app, fake = make_app(blocking_delay=2)
+    app, fake = make_app(blocking_delay=5)
 
     async def show_via_thread(req, ctx, ui):
         # Blocking I/O inside async code goes through asyncio.to_thread (plan rule).
