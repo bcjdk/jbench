@@ -22,19 +22,14 @@ def _load_config() -> "Config | None":
     return load_config()
 
 
-def _get_token(config: "Config") -> str:
-    from .secrets import get_token
-    return get_token(config)
-
-
 class AppContext:
     def __init__(self, config_loader: Callable[[], "Config | None"] = _load_config,
-                 token_getter: Callable[["Config"], str] = _get_token,
+                 token_getter: Callable[["Config"], str] | None = None,
                  adapter_factory: "Callable[[Config, str], JiraAdapter] | None" = None,
                  env: Mapping[str, str] = os.environ,
                  actionlog_factory: "Callable[[], ActionLog] | None" = None):
         self._config_loader = config_loader
-        self._token_getter = token_getter
+        self._token_getter = token_getter or self._env_token
         self._adapter_factory = adapter_factory or self._default_adapter
         self._pruned = False
         self._actionlog_factory = actionlog_factory
@@ -43,11 +38,19 @@ class AppContext:
         self._loaded = False
         self._adapter: JiraAdapter | None = None
         self._actionlog: ActionLog | None = None
+        self._adapter_lock = asyncio.Lock()
 
-    def reset(self) -> None:
-        """Forget loaded config, adapter and action log (after `init` changed them)."""
+    async def reset(self) -> None:
+        """Close the adapter and forget config and action log (after `init` changed them)."""
+        await self.aclose()
         self._loaded = self._pruned = False
-        self._config = self._adapter = self._actionlog = None
+        self._config = self._actionlog = None
+
+    async def aclose(self) -> None:
+        """Close the adapter's connections; a later adapter() call builds a fresh one."""
+        adapter, self._adapter = self._adapter, None
+        if adapter is not None:
+            await adapter.aclose()
 
     def set_config(self, cfg: "Config") -> None:
         """Replace the cached config (after a capability change was learned)."""
@@ -67,10 +70,16 @@ class AppContext:
 
     async def adapter(self) -> JiraAdapter:
         if self._adapter is None:
-            cfg = self.require_config()
-            token = await asyncio.to_thread(self._token_getter, cfg)
-            self._adapter = self._adapter_factory(cfg, token)
+            async with self._adapter_lock:  # concurrent callers: one keychain read, one client
+                if self._adapter is None:
+                    cfg = self.require_config()
+                    token = await asyncio.to_thread(self._token_getter, cfg)
+                    self._adapter = self._adapter_factory(cfg, token)
         return self._adapter
+
+    def _env_token(self, config: "Config") -> str:
+        from .secrets import get_token
+        return get_token(config, self.env)
 
     def _default_adapter(self, config: "Config", token: str) -> JiraAdapter:
         from .actionlog import new_op_id

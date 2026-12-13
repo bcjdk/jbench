@@ -27,6 +27,9 @@ class JbenchApp(App):
         self.query_one("#console-input").focus()
         self.run_worker(self._load_board(), group="board", exit_on_error=False)
 
+    async def on_unmount(self) -> None:
+        await self.ctx.aclose()
+
     async def _load_board(self) -> None:
         try:
             page = await (await self.ctx.adapter()).search(_BOARD_JQL)

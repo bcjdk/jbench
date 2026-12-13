@@ -26,6 +26,13 @@ def _out(text: str) -> None:
     sys.stdout.flush()  # surface a closed pipe here, not at interpreter exit
 
 
+async def _execute(ctx: AppContext, request, ui: TtyUi):
+    try:
+        return await default_executor(ctx).run(request, ui)
+    finally:
+        await ctx.aclose()
+
+
 def main(argv: list[str] | None = None,
          ctx_factory: Callable[[], AppContext] | None = None,
          stdin_tty: bool | None = None, stdout_tty: bool | None = None) -> int:
@@ -40,7 +47,7 @@ def main(argv: list[str] | None = None,
         stdout_tty = sys.stdout.isatty() if stdout_tty is None else stdout_tty
         interactive = stdin_tty and stdout_tty and not parsed.no_input
         ctx = (ctx_factory or AppContext)()
-        result = asyncio.run(default_executor(ctx).run(parsed.request, TtyUi(interactive)))
+        result = asyncio.run(_execute(ctx, parsed.request, TtyUi(interactive)))
         site, links = render_target(ctx, parsed.links, parsed.output, stdout_tty)
         _out(render(result, parsed.output, site, links=links))
         for w in render_warnings(result):

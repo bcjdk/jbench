@@ -110,7 +110,7 @@ async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
     try:
         return await InitService(env=ctx.env).run(req, ui)
     finally:
-        ctx.reset()  # never keep using the previous identity's config, adapter or log
+        await ctx.reset()  # never keep using the previous identity's config, adapter or log
 
 
 def default_executor(ctx: AppContext) -> Executor:

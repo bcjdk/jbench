@@ -366,7 +366,11 @@ async def test_init_handler_resets_context_even_on_failure(monkeypatch):
     monkeypatch.setattr(Svc, "run", boom)
     ctx = AppContext(config_loader=lambda: None)
     calls = []
-    monkeypatch.setattr(ctx, "reset", lambda: calls.append(1))
+
+    async def reset():
+        calls.append(1)
+
+    monkeypatch.setattr(ctx, "reset", reset)
     with pytest.raises(JbenchError):
         await default_executor(ctx).run(InitRequest(), ScriptedUi(interactive=False))
     assert calls == [1]

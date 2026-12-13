@@ -22,6 +22,7 @@ class FakeJira:
         self.calls: list[tuple] = []
         self._fail: dict[str, Exception] = {}
         self._fail_page: dict[int, Exception] = {}
+        self.closed = False
 
     def fail_next(self, method: str, error: Exception) -> None:
         self._fail[method] = error
@@ -78,6 +79,9 @@ class FakeJira:
         last = end >= len(found)
         return SearchPage(issues=found[start:end],
                           next_page_token=None if last else f"tok{end}", is_last=last)
+
+    async def aclose(self) -> None:
+        self.closed = True
 
     async def list_projects(self, start_at: int = 0) -> tuple[list[Project], bool]:
         await self._enter("list_projects", start_at)
