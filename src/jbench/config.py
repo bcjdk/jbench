@@ -7,7 +7,7 @@ from typing import Literal
 
 import platformdirs
 import tomli_w
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
 from .errors import ExitCode, JbenchError
 from .links import SITE_RE
@@ -16,6 +16,8 @@ from .models import Identity
 # ASCII-only validation (fullmatch); ids become path components, so keep them strict.
 CLOUD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 ACCOUNT_RE = re.compile(r"[A-Za-z0-9:_-]{1,128}", re.ASCII)
+_ENV_RE = re.compile(r"[A-Z_][A-Z0-9_]*", re.ASCII)
+
 
 
 def _check(rx: re.Pattern[str], v: str, what: str) -> str:
@@ -50,6 +52,19 @@ class Config(BaseModel):
     @classmethod
     def _account(cls, v: str) -> str:
         return _check(ACCOUNT_RE, v, "account id")
+
+    @field_validator("token_env")
+    @classmethod
+    def _token_env(cls, v: str) -> str:
+        return _check(_ENV_RE, v, "token_env")
+
+    @model_validator(mode="after")
+    def _api_base(self):
+        from .trust import api_base  # deferred: trust imports this module's regexes
+
+        if self.api_base != api_base(self.site_host, self.token_type, self.cloud_id):
+            raise ValueError("api_base does not match site_host/token_type/cloud_id")
+        return self
 
     @property
     def identity(self) -> Identity:

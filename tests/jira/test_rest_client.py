@@ -1,0 +1,135 @@
+import httpx
+import pytest
+import respx
+
+from jbench.errors import ExitCode, JbenchError
+from jbench.jira.rest import RestJira
+
+BASE = "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-000000000001"
+TOKEN = "s3cr3t-token-value"
+
+
+def client(**kw):
+    sleeps = []
+
+    async def sleep(s):
+        sleeps.append(s)
+
+    return RestJira(BASE, "user@example.com", TOKEN, sleep=sleep, **kw), sleeps
+
+
+async def test_success_and_basic_auth():
+    with respx.mock(assert_all_mocked=True) as r:
+        route = r.get(f"{BASE}/rest/api/3/myself").respond(200, json={"ok": 1})
+        c, _ = client()
+        assert await c._request("GET", "/rest/api/3/myself", idempotent=True) == {"ok": 1}
+        assert route.calls[0].request.headers["authorization"].startswith("Basic ")
+
+
+async def test_redirect_not_followed():
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as r:
+        r.get(f"{BASE}/rest/api/3/x").respond(302, headers={"location": "https://evil.example/steal"})
+        evil = r.route(host="evil.example").respond(200)
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("GET", "/rest/api/3/x", idempotent=True)
+        assert (e.value.code, e.value.category) == (ExitCode.AUTH, "redirect_refused")
+        assert not evil.called
+
+
+@pytest.mark.parametrize("status,code", [
+    (401, ExitCode.AUTH), (403, ExitCode.PERMISSION), (404, ExitCode.NOT_FOUND),
+    (400, ExitCode.REJECTED), (409, ExitCode.CONFLICT)])
+async def test_status_mapping(status, code):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/p").respond(status, json={"errorMessages": ["bad \x1b[31mthing"], "errors": {"summary": "req"}})
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("POST", "/p", idempotent=False)
+    assert e.value.code == code
+    if status == 400:
+        assert "bad [31mthing" in e.value.message and "summary: req" in e.value.message
+    assert "\x1b" not in e.value.message
+
+
+async def test_5xx_by_idempotency():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/p").respond(503)
+        r.post(f"{BASE}/p").respond(503)
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("GET", "/p", idempotent=True)
+        assert e.value.code == ExitCode.NETWORK
+        with pytest.raises(JbenchError) as e:
+            await c._request("POST", "/p", idempotent=False)
+        assert (e.value.code, e.value.category) == (ExitCode.UNKNOWN_OUTCOME, "unknown_outcome")
+
+
+async def test_429_retry_only_when_idempotent():
+    with respx.mock(assert_all_mocked=True) as r:
+        g = r.get(f"{BASE}/p").mock(side_effect=[httpx.Response(429, headers={"Retry-After": "100"}),
+                                                  httpx.Response(429, headers={"Retry-After": "2"}),
+                                                  httpx.Response(200, json={"a": 1})])
+        c, sleeps = client()
+        assert await c._request("GET", "/p", idempotent=True) == {"a": 1}
+        assert sleeps == [30, 2] and g.call_count == 3
+
+        g.mock(side_effect=None)
+        g.respond(429, headers={"Retry-After": "1"})
+        g.reset()
+        c, sleeps = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("GET", "/p", idempotent=True)
+        assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "rate_limited")
+        assert g.call_count == 3
+
+        post = r.post(f"{BASE}/p").respond(429)
+        c, sleeps = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("POST", "/p", idempotent=False)
+        assert e.value.category == "rate_limited" and post.call_count == 1 and sleeps == []
+
+
+async def test_read_timeout_nonidempotent_is_unknown_outcome():
+    with respx.mock(assert_all_mocked=True) as r:
+        post = r.post(f"{BASE}/p").mock(side_effect=httpx.ReadTimeout("t"))
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("POST", "/p", idempotent=False)
+        assert e.value.code == ExitCode.UNKNOWN_OUTCOME and post.call_count == 1
+        r.get(f"{BASE}/p").mock(side_effect=httpx.ReadTimeout("t"))
+        with pytest.raises(JbenchError) as e:
+            await c._request("GET", "/p", idempotent=True)
+        assert e.value.code == ExitCode.NETWORK
+
+
+@pytest.mark.parametrize("exc", [httpx.ConnectError("x"), httpx.ConnectTimeout("x")])
+async def test_connect_error_is_network_not_sent(exc):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/p").mock(side_effect=exc)
+        c, _ = client()
+        with pytest.raises(JbenchError) as e:
+            await c._request("POST", "/p", idempotent=False)
+    assert e.value.code == ExitCode.NETWORK
+
+
+async def test_on_auth_failure_called():
+    seen = []
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/p").respond(401)
+        c, _ = client(on_auth_failure=seen.append)
+        with pytest.raises(JbenchError):
+            await c._request("GET", "/p", idempotent=True)
+    assert seen == [401]
+
+
+async def test_auth_header_never_in_error_message():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/p").respond(400, json={"errorMessages": ["nope"]})
+        r.get(f"{BASE}/q").mock(side_effect=httpx.ConnectError("boom"))
+        c, _ = client()
+        for path in ("/p", "/q"):
+            with pytest.raises(JbenchError) as e:
+                await c._request("GET", path, idempotent=True)
+            blob = f"{e.value} {e.value.message} {e.value.extra} {e.value.__cause__!r}"
+            assert TOKEN not in blob and "Basic" not in blob and "authorization" not in blob.lower()

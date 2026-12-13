@@ -13,7 +13,7 @@ ACCT = "557058:00000000-0000-0000-0000-0000000000aa"
 
 
 def make(**kw) -> Config:
-    base = dict(site_host="example.atlassian.net", api_base="https://api.atlassian.com/ex/jira/x",
+    base = dict(site_host="example.atlassian.net", api_base=f"https://api.atlassian.com/ex/jira/{CLOUD}",
                 token_type="scoped", email="user@example.com", cloud_id=CLOUD,
                 account_id=ACCT, display_name="Example User")
     base.update(kw)
@@ -80,3 +80,24 @@ def test_config_never_contains_token():
     assert "token" in text  # token_type / token_env names only
     assert "secret-token-value" not in text
     assert "api_token" not in text.replace("JBENCH_API_TOKEN", "")
+
+
+def test_api_base_must_match_trust():
+    with pytest.raises(ValidationError):
+        make(api_base="https://evil.example")
+    save_config(make())
+    p = config_path()
+    p.write_text(p.read_text().replace("api.atlassian.com", "evil.example"))
+    with pytest.raises(JbenchError) as e:
+        load_config()
+    assert e.value.code == ExitCode.USAGE and e.value.category == "config_invalid"
+
+
+def test_classic_api_base_is_site():
+    assert make(token_type="classic", api_base="https://example.atlassian.net").token_type == "classic"
+
+
+@pytest.mark.parametrize("name", ["lower", "1ABC", "A B", "HOME\n", ""])
+def test_token_env_rejected(name):
+    with pytest.raises(ValidationError):
+        make(token_env=name)
