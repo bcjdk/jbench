@@ -37,8 +37,14 @@ def main(argv: list[str] | None = None,
         interactive = stdin_tty and stdout_tty and not parsed.no_input
         ctx = (ctx_factory or AppContext)()
         result = asyncio.run(default_executor(ctx).run(parsed.request, TtyUi(interactive)))
-        cfg = ctx.config_or_none()
-        site, links = None, False
+        try:
+            cfg = ctx.config_or_none()
+        except JbenchError as e:
+            if e.category != "config_invalid":
+                raise
+            cfg = None  # render context only: `doctor` must still print its report
+        site = None
+        links = links_enabled(resolve_link_mode(parsed.links, ctx.env, None), stdout_tty, ctx.env)
         if cfg is not None:
             site = cfg.site_host
             links = links_enabled(resolve_link_mode(parsed.links, ctx.env, cfg.links),

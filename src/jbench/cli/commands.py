@@ -43,7 +43,7 @@ def _help_option(f):
                         callback=_help_cb, help="Show this message.")(f)
 
 
-def common_options(read: bool = False):
+def common_options(read: bool = False, csv: bool = True):
     def deco(f):
         @functools.wraps(f)
         def wrapper(links, no_input, output=None, **kw):
@@ -54,7 +54,8 @@ def common_options(read: bool = False):
         wrapper = click.option("--links", type=click.Choice(["auto", "always", "never"]),
                                help="Hyperlink output mode.")(wrapper)
         if read:
-            wrapper = click.option("--csv", "output", flag_value="csv")(wrapper)
+            if csv:
+                wrapper = click.option("--csv", "output", flag_value="csv")(wrapper)
             wrapper = click.option("--json", "output", flag_value="json")(wrapper)
         return _help_option(wrapper)
 
@@ -158,7 +159,7 @@ def init(site, email, token_env, scoped, yes, import_jira_cli):
 
 
 @cli.command(context_settings={"help_option_names": []})
-@common_options(read=True)
+@common_options(read=True, csv=False)
 def doctor():
     """Check configuration, token, connectivity and identity."""
     return DoctorRequest()

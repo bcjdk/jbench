@@ -100,3 +100,28 @@ def test_doctor_keychain_unavailable_exit4(capsys):
     assert main(["doctor"], factory(env={})) == 4
     out = capsys.readouterr().out
     assert "keychain" in out and "boom" not in out
+
+
+def _corrupt():
+    from jbench.config import config_path
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("not = [valid")
+    return p
+
+
+def test_doctor_invalid_config_prints_report_exit2(capsys):
+    p = _corrupt()
+    assert main(["doctor"], AppContext) == 2
+    out = capsys.readouterr().out
+    assert "config" in out and str(p) in out and "✗" in out
+
+
+def test_other_command_invalid_config_still_errors(capsys):
+    _corrupt()
+    assert main(["list"], AppContext) == 2
+    assert "invalid" in capsys.readouterr().err
+
+
+def test_doctor_csv_is_usage_error(capsys):
+    assert main(["doctor", "--csv"], factory()) == 2
