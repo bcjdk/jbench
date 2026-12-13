@@ -130,3 +130,8 @@ def test_render_error_sanitized():
     for as_json in (False, True):
         assert "\x1b" not in render_error(e, as_json)
     assert json.loads(render_error(e, True))["error"]["k"] == 1
+
+
+def test_empty_project_list_human():
+    from jbench.results import ProjectList
+    assert render(ProjectList(projects=[]), "human", None, False) == "No projects."

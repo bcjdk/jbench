@@ -12,8 +12,9 @@ from jbench.ui import TtyUi
 async def test_tty_ui_noninteractive_raises_needs_input():
     ui = TtyUi(interactive=False)
     for coro in (ui.choose("t", ["a"]), ui.ask_text("p"), ui.confirm("c")):
-        with pytest.raises(NeedsInput):
+        with pytest.raises(NeedsInput) as e:
             await coro
+        assert e.value.message.startswith("input required: ")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX pty and signals")

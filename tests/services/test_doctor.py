@@ -123,3 +123,14 @@ def test_other_command_invalid_config_still_errors(capsys):
 
 def test_doctor_csv_is_usage_error(capsys):
     assert main(["doctor", "--csv"], factory()) == 2
+
+
+async def test_doctor_oserror_is_failed_check(monkeypatch):
+    def denied(*a, **kw):
+        raise PermissionError("permission denied: data dir")
+
+    monkeypatch.setattr("jbench.services.doctor.identity_dir", denied)
+    r = await DoctorService(make_ctx()).run()
+    files = r.checks[-1]
+    assert files.name == "files" and not files.ok and "permission denied" in files.detail
+    assert r.exit_code == ExitCode.INTERNAL

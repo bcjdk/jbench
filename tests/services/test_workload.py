@@ -139,3 +139,15 @@ async def test_open_rejects_invalid_ref():
     with pytest.raises(JbenchError) as e:
         await WorkloadService(FakeJira([], [])).open("bad ref", "example.atlassian.net")
     assert e.value.code == ExitCode.USAGE
+
+
+async def test_lowercase_refs_match(monkeypatch):
+    urls = []
+    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+    f = FakeJira([mk(1, summary="zzz")], [DEMO])
+    s = WorkloadService(f)
+    assert [i.key for i in (await s.search("demo-1")).issues] == ["DEMO-1"]
+    await s.open("demo-1", "example.atlassian.net")
+    await s.open("demo", "example.atlassian.net")
+    assert urls == ["https://example.atlassian.net/browse/DEMO-1",
+                    "https://example.atlassian.net/browse/DEMO"]

@@ -80,6 +80,8 @@ def test_clear_refuses_with_unresolved(tmp_path):
     with pytest.raises(JbenchError) as e:
         log.clear(force=False)
     assert (e.value.code, e.value.category) == (ExitCode.USAGE, "unresolved_ops")
+    assert "1 unresolved operation" in e.value.message and "--force" in e.value.message
+    assert "log pending" not in e.value.message  # not implemented yet
     assert log.lines(10)
 
 

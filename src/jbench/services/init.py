@@ -2,7 +2,7 @@
 identity before anything is saved, and commit keychain → config → log in that order."""
 import asyncio
 import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
 from pathlib import Path
 
 import httpx
@@ -53,6 +53,14 @@ def _read_jira_cli(path: Path) -> tuple[str | None, str | None]:
             login if isinstance(login, str) else None)
 
 
+async def _ask[T](prompt: Awaitable[T], flag: str) -> T:
+    """Name the flag that supplies this value when it cannot be prompted for."""
+    try:
+        return await prompt
+    except NeedsInput as e:
+        raise NeedsInput(f"{e.message} (use {flag})") from None
+
+
 class InitService:
     def __init__(self, http_transport: httpx.AsyncBaseTransport | None = None,
                  env: Mapping[str, str] = os.environ, jira_cli_config: Path | None = None):
@@ -76,15 +84,16 @@ class InitService:
             site, email = site or server, email or login
         if req.token_env is not None and not TOKEN_ENV_RE.fullmatch(req.token_env):
             raise JbenchError(ExitCode.USAGE, "usage", "--token-env must be an environment variable name")
-        if previous is not None and not req.yes and not await ui.confirm(
+        if previous is not None and not req.yes and not await _ask(ui.confirm(
                 f"Replace the existing configuration for {previous.display_name} on "
-                f"{previous.site_host} (only after the new sign-in is verified)?"):
+                f"{previous.site_host} (only after the new sign-in is verified)?"), "--yes"):
             raise Cancelled()
 
         # 1–3: Cloud only; trust the destination before any request, then unauthenticated preflight.
         if not site:
-            site = await ui.ask_text("Jira Cloud site URL, e.g. https://<name>.atlassian.net "
-                                     "(Jira Cloud only; Data Center is not yet supported)")
+            site = await _ask(ui.ask_text("Jira Cloud site URL, e.g. https://<name>.atlassian.net "
+                                          "(Jira Cloud only; Data Center is not yet supported)"),
+                              "--site")
         host = normalize_site(site)
         async with httpx.AsyncClient(transport=self.transport, follow_redirects=False,
                                      timeout=20.0) as client:
@@ -92,7 +101,7 @@ class InitService:
 
         # 4: credentials, held in memory only.
         if not email:
-            email = await ui.ask_text("Atlassian account email")
+            email = await _ask(ui.ask_text("Atlassian account email"), "--email")
         email = email.strip()
         if req.scoped is None and ui.interactive:
             scoped = await ui.choose("API token type", [
@@ -105,7 +114,7 @@ class InitService:
             if not token:
                 raise NeedsInput(f"environment variable {req.token_env} is not set")
         else:
-            token = await ui.ask_text("API token", secret=True)
+            token = await _ask(ui.ask_text("API token", secret=True), "--token-env")
         token = token.strip()
         if not email or not token:
             raise NeedsInput("email and API token are required")
@@ -147,6 +156,9 @@ class InitService:
 
         warnings: list[str] = []
         notes: list[str] = []
+        if req.token_env is None and (self.env.get(DEFAULT_TOKEN_ENV) or "").strip():
+            warnings.append(f"{DEFAULT_TOKEN_ENV} is set; it takes precedence over the keychain "
+                            "token just stored. Unset it to use the keychain.")
         if previous is not None and _key(previous.identity) != _key(identity) and ui.interactive:
             try:  # config is already committed: a cancelled answer means "keep it"
                 remove = await ui.confirm(f"Remove the stored API token for the previous account "

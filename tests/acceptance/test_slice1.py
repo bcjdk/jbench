@@ -126,5 +126,8 @@ def test_ac3_same_site_two_accounts_isolated_log(monkeypatch, capsys):
 def test_ac3_wrong_account_token_exit4(monkeypatch, capsys):
     monkeypatch.setenv("JBENCH_TEST_TOKEN", TOKEN)
     do_init("example.atlassian.net", CLOUD_A, ME)
-    code, out = run(["doctor"], "example.atlassian.net", CLOUD_A, OTHER, capsys)
+    code, out = run(["doctor", "--json"], "example.atlassian.net", CLOUD_A, OTHER, capsys)
     assert code == 4 and TOKEN not in out
+    conn = next(c for c in json.loads(out)["checks"] if c["name"] == "connectivity")
+    assert (conn["ok"], conn["code"]) == (False, 4)
+    assert conn["detail"] == "token belongs to a different account — run `jbench init`"  # identity_mismatch

@@ -154,7 +154,8 @@ class ActionLog:
         with _lock(self.path):
             pending = self.unresolved_ops()
             if pending and not force:
+                n = len(pending)
                 raise JbenchError(ExitCode.USAGE, "unresolved_ops",
-                                  f"{len(pending)} unresolved operations; "
-                                  "see `jbench log pending` or use --force")
+                                  f"{n} unresolved operation{'' if n == 1 else 's'} in the action "
+                                  "log; use --force only if you are sure they are settled in Jira")
             self._rewrite([])

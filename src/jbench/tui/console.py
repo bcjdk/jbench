@@ -80,20 +80,20 @@ class Console(Widget):
             for w in render_warnings(result):
                 self.log_line(w)
         except Cancelled:
-            self._fail("cancelled")
+            self._fail("cancelled", line)
         except JbenchError as e:
-            self._fail(render_error(e, as_json=False))
+            self._fail(render_error(e, as_json=False), line)
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self._fail(f"error: {sanitize(str(e))}")
+            self._fail(f"error: {sanitize(str(e))}", line)
 
-    def _fail(self, message: str) -> None:
+    def _fail(self, message: str, line: str) -> None:
         """Log a failure and give the user back the line they submitted."""
         self.log_line(message)
         inp = self.query_one("#console-input", Input)
         if not inp.value:  # never clobber text typed while the command ran
-            inp.value = self._line
+            inp.value = line
 
     def cancel(self) -> None:
         if self.busy:
             self._worker.cancel()  # TuiUi.choose dismisses any open prompt
-            self._fail("cancelled")
+            self._fail("cancelled", self._line)

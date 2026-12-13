@@ -21,7 +21,7 @@ class TtyUi:
 
     async def _run(self, prompt: str, fn):
         if not self.interactive:
-            raise NeedsInput(prompt)
+            raise NeedsInput(f"input required: {prompt}")
         # Standalone CLI only: prompt on the main thread (blocking the loop is fine here) with
         # Python's default SIGINT handler, so Ctrl-C interrupts input() and getpass restores echo.
         # asyncio.run's own handler would only cancel the task and leave input() blocked.

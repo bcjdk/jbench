@@ -374,3 +374,28 @@ async def test_init_handler_resets_context_even_on_failure(monkeypatch):
     with pytest.raises(JbenchError):
         await default_executor(ctx).run(InitRequest(), ScriptedUi(interactive=False))
     assert calls == [1]
+
+
+async def test_init_keychain_mode_warns_when_env_token_set():
+    ui = ScriptedUi(texts=["user@example.com", TOKEN], choices=[1])
+    done = await service(router(base=GATEWAY), env={"JBENCH_API_TOKEN": "x"}).run(
+        InitRequest(site=SITE), ui)
+    assert any("JBENCH_API_TOKEN" in w and "precedence" in w for w in done.warnings)
+
+
+@pytest.mark.parametrize("req,flag", [
+    (InitRequest(email="user@example.com", token_env="JBENCH_TEST_TOKEN"), "--site"),
+    (InitRequest(site=SITE, token_env="JBENCH_TEST_TOKEN"), "--email"),
+    (InitRequest(site=SITE, email="user@example.com"), "--token-env"),
+])
+async def test_init_needs_input_names_flag(req, flag):
+    with pytest.raises(NeedsInput) as e:
+        await service(router()).run(req, ScriptedUi(interactive=False))
+    assert flag in e.value.message
+
+
+async def test_init_replace_needs_input_names_yes():
+    previous_config()
+    with pytest.raises(NeedsInput) as e:
+        await service(router()).run(env_req(yes=False), ScriptedUi(interactive=False))
+    assert "--yes" in e.value.message

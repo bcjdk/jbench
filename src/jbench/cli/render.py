@@ -186,6 +186,8 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
     if isinstance(result, IssueDetail):
         return _human_detail(result.issue, site, links)
     if isinstance(result, ProjectList):
+        if not result.projects:
+            return "No projects."
         return "\n".join(
             f"{_link(site, links, project_url, p.key, sanitize(p.key))}"
             f"{' ' * max(12 - cell_len(sanitize(p.key)), 0)}  "

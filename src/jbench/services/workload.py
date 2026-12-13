@@ -74,9 +74,10 @@ class WorkloadService:
         esc = text.replace("\\", "\\\\").replace('"', '\\"')
         page = await self.adapter.search(f'text ~ "{esc}" ORDER BY updated DESC', None, 50)
         issues = list(page.issues)
-        if ISSUE_RE.fullmatch(text):
+        key = text.strip().upper()
+        if ISSUE_RE.fullmatch(key):
             try:
-                hit = await self.adapter.get_issue(text)
+                hit = await self.adapter.get_issue(key)
                 issues = [hit] + [i for i in issues if i.id != hit.id]
             except JbenchError as e:
                 if e.code != ExitCode.NOT_FOUND:
@@ -108,12 +109,13 @@ class WorkloadService:
         return ProjectList(projects=[by_key[k] for k in keys], capabilities_changed=changed)
 
     async def open(self, ref: str, site: str) -> Opened:
-        if ISSUE_RE.fullmatch(ref):
-            await self.adapter.get_issue(ref)
-            url = issue_url(site, ref)
-        elif PROJECT_RE.fullmatch(ref):
-            await self.adapter.get_project(ref)
-            url = project_url(site, ref)
+        key = ref.strip().upper()
+        if ISSUE_RE.fullmatch(key):
+            await self.adapter.get_issue(key)
+            url = issue_url(site, key)
+        elif PROJECT_RE.fullmatch(key):
+            await self.adapter.get_project(key)
+            url = project_url(site, key)
         else:
             raise JbenchError(ExitCode.USAGE, "usage", f"not an issue or project key: {ref!r}")
         if url is None:

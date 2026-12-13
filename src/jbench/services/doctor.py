@@ -35,6 +35,9 @@ class DoctorService:
             return await getattr(self, f"_{name}")()
         except JbenchError as e:
             return _fail(name, e)
+        except OSError as e:  # e.g. an unreadable data dir: a failed check, not a crash
+            return Check(name=name, ok=False, detail=str(e) or type(e).__name__,
+                         code=ExitCode.INTERNAL)
 
     async def _config(self) -> Check:
         cfg = await asyncio.to_thread(self.ctx.config_or_none)
