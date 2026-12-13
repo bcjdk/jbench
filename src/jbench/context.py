@@ -26,21 +26,16 @@ def _get_token(config: "Config") -> str:
     return get_token(config)
 
 
-def _rest_adapter(config: "Config", token: str) -> JiraAdapter:
-    from .jira.rest import RestJira
-    # on_auth_failure: no-op until Task 12 wires the action log
-    return RestJira(config.api_base, config.email, token, on_auth_failure=lambda status: None)
-
-
 class AppContext:
     def __init__(self, config_loader: Callable[[], "Config | None"] = _load_config,
                  token_getter: Callable[["Config"], str] = _get_token,
-                 adapter_factory: Callable[["Config", str], JiraAdapter] = _rest_adapter,
+                 adapter_factory: "Callable[[Config, str], JiraAdapter] | None" = None,
                  env: Mapping[str, str] = os.environ,
                  actionlog_factory: "Callable[[], ActionLog] | None" = None):
         self._config_loader = config_loader
         self._token_getter = token_getter
-        self._adapter_factory = adapter_factory
+        self._adapter_factory = adapter_factory or self._default_adapter
+        self._pruned = False
         self._actionlog_factory = actionlog_factory
         self.env = env
         self._config: "Config | None" = None
@@ -67,11 +62,30 @@ class AppContext:
             self._adapter = self._adapter_factory(cfg, token)
         return self._adapter
 
+    def _default_adapter(self, config: "Config", token: str) -> JiraAdapter:
+        from .actionlog import new_op_id
+        from .jira.rest import RestJira
+
+        def on_auth_failure(status: int) -> None:
+            try:  # never mask the original 401
+                self.actionlog().append(new_op_id(), "auth", "failed", status=status)
+            except Exception:
+                pass
+
+        return RestJira(config.api_base, config.email, token, on_auth_failure=on_auth_failure)
+
+    def _default_actionlog(self) -> "ActionLog":
+        from .actionlog import ActionLog
+        from .config import identity_dir
+        cfg = self.require_config()
+        return ActionLog(identity_dir("data", cfg.identity) / "actions.log")
+
     def actionlog(self) -> "ActionLog":
         if self._actionlog is None:
-            if self._actionlog_factory is None:
-                raise _not_configured()
-            self._actionlog = self._actionlog_factory()
+            self._actionlog = (self._actionlog_factory or self._default_actionlog)()
+        if not self._pruned:
+            self._pruned = True
+            self._actionlog.prune()
         return self._actionlog
 
     @classmethod

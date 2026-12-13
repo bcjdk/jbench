@@ -7,7 +7,7 @@ from typing import Literal
 import click
 
 from ..errors import ExitCode, JbenchError
-from ..requests import (CommandRequest, ListRequest, OpenRequest, ProjectsRequest,
+from ..requests import (CommandRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
                         SearchRequest, ShowRequest, VersionRequest)
 from ..results import HelpText
 
@@ -123,6 +123,22 @@ def projects_(all_):
 def open_(ref):
     """Open an issue or project in the browser."""
     return OpenRequest(ref=ref)
+
+
+@cli.group(name="log", invoke_without_command=True, context_settings={"help_option_names": []})
+@click.option("--limit", type=click.IntRange(min=1), default=50, help="Number of lines.")
+@common_options(read=True)
+def log_(limit):
+    """Show the action log (Jira writes and identity events)."""
+    return LogRequest(limit=limit)
+
+
+@log_.command(name="clear", context_settings={"help_option_names": []})
+@click.option("--force", is_flag=True, help="Clear even with unresolved operations.")
+@common_options()
+def log_clear(force):
+    """Clear the action log."""
+    return LogClearRequest(force=force)
 
 
 def parse_line(args: list[str]) -> Parsed:

@@ -1,11 +1,12 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 
 from .context import AppContext
 from .errors import ExitCode, JbenchError
 from . import __version__
-from .requests import (CommandRequest, ListRequest, OpenRequest, ProjectsRequest,
+from .requests import (CommandRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
                        SearchRequest, ShowRequest, VersionRequest)
-from .results import Message, Result
+from .results import LogLines, Message, Result
 from .services.workload import WorkloadService
 from .ui import Ui
 
@@ -61,6 +62,17 @@ async def _version(req, ctx, ui) -> Result:
     return Message(text=f"jbench {__version__}")
 
 
+async def _log(req: LogRequest, ctx: AppContext, ui: Ui) -> Result:
+    log = await asyncio.to_thread(ctx.actionlog)
+    return LogLines(lines=await asyncio.to_thread(log.lines, req.limit))
+
+
+async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
+    log = await asyncio.to_thread(ctx.actionlog)
+    await asyncio.to_thread(log.clear, req.force)
+    return Message(text="Action log cleared")
+
+
 def default_executor(ctx: AppContext) -> Executor:
     ex = Executor(ctx)
     ex.register(ShowRequest, _show)
@@ -69,4 +81,6 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(ProjectsRequest, _projects)
     ex.register(OpenRequest, _open)
     ex.register(VersionRequest, _version)
+    ex.register(LogRequest, _log)
+    ex.register(LogClearRequest, _log_clear)
     return ex
