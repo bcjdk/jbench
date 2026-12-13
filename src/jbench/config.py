@@ -1,0 +1,104 @@
+import os
+import re
+import tempfile
+import tomllib
+from pathlib import Path
+from typing import Literal
+
+import platformdirs
+import tomli_w
+from pydantic import BaseModel, ValidationError, field_validator
+
+from .errors import ExitCode, JbenchError
+from .models import Identity
+
+# ASCII-only validation (fullmatch); ids become path components, so keep them strict.
+SITE_RE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
+CLOUD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
+ACCOUNT_RE = re.compile(r"[A-Za-z0-9:_-]{1,128}", re.ASCII)
+
+
+def _check(rx: re.Pattern[str], v: str, what: str) -> str:
+    if not rx.fullmatch(v):
+        raise ValueError(f"invalid {what}")
+    return v
+
+
+class Config(BaseModel):
+    site_host: str
+    api_base: str
+    token_type: Literal["classic", "scoped"]
+    email: str
+    cloud_id: str
+    account_id: str
+    display_name: str
+    token_env: str = "JBENCH_API_TOKEN"
+    links: Literal["auto", "always", "never"] = "auto"
+    capabilities: dict[str, bool] = {}
+
+    @field_validator("site_host")
+    @classmethod
+    def _site(cls, v: str) -> str:
+        return _check(SITE_RE, v, "site host")
+
+    @field_validator("cloud_id")
+    @classmethod
+    def _cloud(cls, v: str) -> str:
+        return _check(CLOUD_RE, v, "cloud id")
+
+    @field_validator("account_id")
+    @classmethod
+    def _account(cls, v: str) -> str:
+        return _check(ACCOUNT_RE, v, "account id")
+
+    @property
+    def identity(self) -> Identity:
+        return Identity(site_host=self.site_host, cloud_id=self.cloud_id,
+                        account_id=self.account_id, display_name=self.display_name)
+
+
+def config_path() -> Path:
+    return Path(platformdirs.user_config_dir("jbench")) / "config.toml"
+
+
+def load_config() -> Config | None:
+    path = config_path()
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        return Config.model_validate(tomllib.loads(raw.decode()))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        reason = str(e)
+    except ValidationError as e:
+        reason = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+    raise JbenchError(ExitCode.USAGE, "config_invalid",
+                      f"{path} is invalid: {reason}; run `jbench init`")
+
+
+def save_config(cfg: Config) -> None:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".tmp")  # 0600
+    try:
+        with os.fdopen(fd, "wb") as f:
+            tomli_w.dump(cfg.model_dump(), f)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def identity_dir(kind: Literal["cache", "data"], identity: Identity) -> Path:
+    try:
+        _check(CLOUD_RE, identity.cloud_id, "cloud id")
+        _check(ACCOUNT_RE, identity.account_id, "account id")
+    except ValueError as e:
+        raise JbenchError(ExitCode.USAGE, "config_invalid", f"{e}; run `jbench init`")
+    base = getattr(platformdirs, f"user_{kind}_dir")("jbench")
+    d = Path(base) / f"{identity.cloud_id}-{identity.account_id.replace(':', '_')}"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        d.chmod(0o700)  # mkdir mode is masked by umask and skipped for existing dirs
+    return d

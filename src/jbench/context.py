@@ -16,12 +16,14 @@ def _not_configured() -> JbenchError:
                        "jbench is not configured — run `jbench init`")
 
 
-def _no_config() -> "Config | None":
-    return None
+def _load_config() -> "Config | None":
+    from .config import load_config
+    return load_config()
 
 
-def _no_token(config) -> str:
-    raise _not_configured()
+def _get_token(config: "Config") -> str:
+    from .secrets import get_token
+    return get_token(config)
 
 
 def _no_adapter(config, token: str) -> JiraAdapter:
@@ -29,8 +31,8 @@ def _no_adapter(config, token: str) -> JiraAdapter:
 
 
 class AppContext:
-    def __init__(self, config_loader: Callable[[], "Config | None"] = _no_config,
-                 token_getter: Callable[["Config"], str] = _no_token,
+    def __init__(self, config_loader: Callable[[], "Config | None"] = _load_config,
+                 token_getter: Callable[["Config"], str] = _get_token,
                  adapter_factory: Callable[["Config", str], JiraAdapter] = _no_adapter,
                  env: Mapping[str, str] = os.environ,
                  actionlog_factory: "Callable[[], ActionLog] | None" = None):
