@@ -15,7 +15,12 @@ reproduce. Do not include real tokens or private Jira data in the report.
   `api.atlassian.com/ex/jira/<cloudId>` (scoped tokens). Redirects are refused
   on authenticated requests, so credentials are never forwarded.
 - A token that belongs to a different account than the configured one is
-  rejected (exit code 4).
+  rejected (exit code 4). In this release only `jbench doctor` checks this;
+  read commands (`list`, `show`, `search`, `projects`, `open`) do not re-verify
+  the token's account on each run. Identity checks before writes and at TUI
+  start arrive with those features (design section 6.3).
+- If the token environment variable (`JBENCH_API_TOKEN` or the configured
+  name) is set, it takes precedence over the keychain.
 - Prefer scoped tokens with the minimum scopes.
 
 ## Local data

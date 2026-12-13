@@ -11,15 +11,14 @@ across every project, without requiring a default project.
 
 ## Install
 
-Requires Python 3.12 or newer.
+Requires Python 3.12 or newer. jbench is not yet published on PyPI; install it
+from a checkout of this repository:
 
 ```sh
-uv tool install jbench
-# or
-pipx install jbench
+uv tool install .      # puts `jbench` on your PATH
+# or, for development
+uv sync --group dev && uv run jbench --help
 ```
-
-From a checkout: `uv tool install .`
 
 ## Set up
 
@@ -38,6 +37,9 @@ verifies the token (`/myself`) before saving anything.
 - **Token storage**: the OS keychain by default, or the `JBENCH_API_TOKEN`
   environment variable (leading/trailing whitespace is stripped). The token is
   never written to the config file or the action log.
+- **Precedence**: when the token variable (`JBENCH_API_TOKEN`, or the name given
+  with `--token-env`) is set, it is used instead of the keychain. `init` warns
+  if it is set while you store a token in the keychain.
 
 Non-interactive:
 
@@ -65,8 +67,9 @@ jira-cli config; never its token.
 | `jbench log clear [--force]` | Clear the action log |
 | `jbench --version` | Version |
 
-Read commands accept `--json` (and `--csv` where it makes sense). Every
-command accepts `--links` and `--no-input`.
+`list`, `search`, `show`, `projects`, `log` and `doctor` accept `--json`;
+`list`, `search`, `show` and `projects` also accept `--csv`. Every command
+accepts `--links` and `--no-input`.
 
 ```sh
 jbench list -p DEMO

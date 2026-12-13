@@ -18,6 +18,14 @@ jbench init --site https://example.atlassian.net --email user@example.com \
 Keep the variable set whenever you run jbench. Stray whitespace or newlines in
 the value are stripped.
 
+## Which token is used
+
+If the token environment variable (`JBENCH_API_TOKEN`, or the name given with
+`--token-env`) is set, it takes precedence over the keychain. A stale value in
+your shell can therefore cause 401 or identity-mismatch errors even though the
+keychain holds a good token: unset the variable, or update it. `jbench doctor`
+shows which source is in use (`env:<NAME>` or `keychain`).
+
 ## Untrusted host refused
 
 jbench only accepts `https://<name>.atlassian.net`. Custom domains, `http://`,

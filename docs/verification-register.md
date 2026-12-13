@@ -37,7 +37,7 @@ No row is `verified-live` yet.
 | V22 | `reconcileIssues` on `/search/jql` gives read-after-write consistency | assumed | none | candidate for slices 2-3 reconciliation |
 | V23 | Custom-domain Jira Cloud sites | unsupported-deferred | none | `trust` rejects non-`*.atlassian.net` hosts |
 | V24 | `--allow-host` for other hosts | unsupported-deferred | none | deferred from MVP |
-| V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | assumed | design section 9 | performance tests (not yet measured) |
+| V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | verified-synthetic (`--help`, `list` with fake adapter); echo and first frame not yet measured | design section 9 | `tests/perf/bench_cli.py`; see [Performance baseline](#performance-baseline) |
 
 ## Performance baseline
 
