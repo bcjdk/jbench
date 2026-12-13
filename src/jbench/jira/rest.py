@@ -1,5 +1,6 @@
 """REST client: Basic auth, never follows redirects, never retries non-idempotent requests."""
 import asyncio
+import functools
 import math
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -8,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ..config import ACCOUNT_RE
 from ..errors import ExitCode, JbenchError
 from ..links import sanitize
 from ..models import Issue, IssueRef, Project, SearchPage
@@ -56,6 +58,28 @@ def _s(v: Any) -> str:
     return sanitize(v) if isinstance(v, str) else ""
 
 
+def _bad_response() -> JbenchError:
+    return JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an unreadable response")
+
+
+def _obj(d: Any) -> dict:
+    if not isinstance(d, dict):
+        raise _bad_response()
+    return d
+
+
+def _mapping[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
+    """Malformed Jira JSON is a bad response (exit 11), never an internal error."""
+    @functools.wraps(fn)
+    def wrapper(*a: P.args, **kw: P.kwargs) -> T:
+        try:
+            return fn(*a, **kw)
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):  # incl. ValidationError
+            raise _bad_response() from None
+    return wrapper
+
+
+@_mapping
 def project_from_json(d: dict) -> Project:
     return Project(id=_s(str(d["id"])), key=_s(d["key"]), name=_s(d.get("name")))
 
@@ -71,10 +95,13 @@ def _time(s: str) -> datetime:
         return datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z")
 
 
-def _account(d: dict | None) -> str | None:
-    return validate_account_id(d["accountId"]) if d else None
+def _account(d: Any) -> str | None:
+    """A missing or invalid user id is unknown (None), never an auth failure."""
+    v = d.get("accountId") if isinstance(d, dict) else None
+    return v if isinstance(v, str) and ACCOUNT_RE.fullmatch(v) else None
 
 
+@_mapping
 def issue_from_json(d: dict) -> Issue:
     f = d["fields"]
     cat = ((f["status"].get("statusCategory") or {}).get("key"))
@@ -114,8 +141,8 @@ class RestJira:
         await self._client.aclose()
 
     async def myself(self) -> tuple[str, str]:
-        d = await self._request("GET", "/rest/api/3/myself", idempotent=True)
-        return validate_account_id(d["accountId"]), _s(d.get("displayName"))
+        d = _obj(await self._request("GET", "/rest/api/3/myself", idempotent=True))
+        return validate_account_id(d.get("accountId")), _s(d.get("displayName"))
 
     async def get_issue(self, key: str) -> Issue:
         fields = ",".join([*_LIST_FIELDS, "subtasks", "issuelinks"])
@@ -130,20 +157,26 @@ class RestJira:
         body: dict[str, Any] = {"jql": jql, "fields": _LIST_FIELDS, "maxResults": max_results}
         if page_token:
             body["nextPageToken"] = page_token
-        d = await self._request("POST", "/rest/api/3/search/jql", idempotent=True, json=body)
+        d = _obj(await self._request("POST", "/rest/api/3/search/jql", idempotent=True, json=body))
         token = d.get("nextPageToken")
         if token is not None and not isinstance(token, str):
-            raise JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an unreadable response")
+            raise _bad_response()
         token = _s(token) or None
         if d.get("isLast") is False and not token:
             raise JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an incomplete page without a continuation token")
-        return SearchPage(issues=[issue_from_json(i) for i in d.get("issues", [])],
+        issues = d.get("issues", [])
+        if not isinstance(issues, list):
+            raise _bad_response()
+        return SearchPage(issues=[issue_from_json(i) for i in issues],
                           next_page_token=token, is_last=bool(d.get("isLast", True)) or not token)
 
     async def list_projects(self, start_at: int = 0) -> tuple[list[Project], bool]:
-        d = await self._request("GET", f"/rest/api/3/project/search?startAt={start_at}&maxResults=50",
-                                idempotent=True)
-        return [project_from_json(p) for p in d.get("values", [])], bool(d.get("isLast", True))
+        d = _obj(await self._request("GET", f"/rest/api/3/project/search?startAt={start_at}&maxResults=50",
+                                     idempotent=True))
+        values = d.get("values", [])
+        if not isinstance(values, list):
+            raise _bad_response()
+        return [project_from_json(p) for p in values], bool(d.get("isLast", True))
 
     async def _request(self, method: str, path: str, *, idempotent: bool, **kw) -> Any:
         _check_request(path, kw)

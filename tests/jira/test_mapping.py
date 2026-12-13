@@ -2,6 +2,9 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
+from jbench.errors import ExitCode, JbenchError
 from jbench.jira.rest import issue_from_json, project_from_json
 
 FIX = Path(__file__).parent.parent / "fixtures"
@@ -46,3 +49,80 @@ def test_mapping_sanitizes_all_strings():
     assert "\x1b" not in i.summary and "\x07" not in i.summary
     assert i.project.name == "Pro[31mj" and i.status == "Done" and "\x1b" not in i.parent.summary
     assert project_from_json({"id": "1", "key": "X", "name": "a\x1bb"}).name == "ab"
+
+
+def _mutate(path, value):
+    def apply(d):
+        *parents, last = path
+        for k in parents:
+            d = d[k]
+        if value is _DEL:
+            del d[last]
+        else:
+            d[last] = value
+    return apply
+
+
+_DEL = object()
+
+
+@pytest.mark.parametrize("mutation", [
+    _mutate(["fields", "summary"], _DEL),                  # KeyError
+    _mutate(["fields", "status"], "Done"),                 # AttributeError on str
+    _mutate(["fields", "issuetype"], None),                # TypeError
+    _mutate(["fields", "updated"], "yesterday"),           # ValueError
+    _mutate(["fields", "issuetype", "hierarchyLevel"], "x"),  # pydantic ValidationError
+    _mutate(["fields", "project", "key"], _DEL),
+])
+def test_malformed_issue_is_bad_response(mutation):
+    d = load("issue_full.json")
+    mutation(d)
+    with pytest.raises(JbenchError) as e:
+        issue_from_json(d)
+    assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+
+
+def test_malformed_project_is_bad_response():
+    for d in ({"id": "1"}, {"key": "X"}, None):
+        with pytest.raises(JbenchError) as e:
+            project_from_json(d)
+        assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+
+
+def test_invalid_account_ids_map_to_none():
+    d = load("issue_full.json")
+    d["fields"]["assignee"] = {"accountId": "bad id!"}
+    d["fields"]["creator"] = {"displayName": "no id"}
+    i = issue_from_json(d)
+    assert i.assignee_account_id is None and i.creator_account_id is None
+
+
+async def test_search_with_one_malformed_issue_exits_network():
+    import respx
+
+    from jbench.jira.rest import RestJira
+    base = "https://example.atlassian.net"
+    bad = load("issue_full.json")
+    del bad["fields"]["summary"]
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{base}/rest/api/3/search/jql").respond(
+            200, json={"issues": [load("issue_full.json"), bad], "isLast": True})
+        c = RestJira(base, "user@example.com", "tok")
+        with pytest.raises(JbenchError) as e:
+            await c.search("x")
+        await c.aclose()
+    assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+
+
+async def test_myself_without_account_id_is_identity_error_not_crash():
+    import respx
+
+    from jbench.jira.rest import RestJira
+    base = "https://example.atlassian.net"
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{base}/rest/api/3/myself").respond(200, json={"displayName": "x"})
+        c = RestJira(base, "user@example.com", "tok")
+        with pytest.raises(JbenchError) as e:
+            await c.myself()
+        await c.aclose()
+    assert e.value.category == "invalid_identity"
