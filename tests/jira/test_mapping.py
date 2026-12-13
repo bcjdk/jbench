@@ -39,7 +39,10 @@ def test_mapping_sanitizes_all_strings():
     f["project"]["name"] = "Pro\x1b[31mj"
     f["status"]["name"] = "Do\x00ne"
     f["parent"]["fields"]["summary"] = "p\x1b[0m"
+    d["id"] = "1\x1b[31m"
+    d["fields"]["project"]["id"] = "2\x1b[31m"
     i = issue_from_json(d)
+    assert i.id == "1[31m" and i.project.id == "2[31m"
     assert "\x1b" not in i.summary and "\x07" not in i.summary
     assert i.project.name == "Pro[31mj" and i.status == "Done" and "\x1b" not in i.parent.summary
     assert project_from_json({"id": "1", "key": "X", "name": "a\x1bb"}).name == "ab"

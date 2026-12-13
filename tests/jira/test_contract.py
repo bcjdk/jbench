@@ -96,3 +96,25 @@ async def test_first_search_request_omits_next_page_token():
     assert "nextPageToken" not in first and first["maxResults"] == 25 and first["jql"] == "project = DEMO"
     assert first["fields"] == ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated"]
     assert second["nextPageToken"] == "tok-page-2"
+
+
+async def _search_with(body):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/rest/api/3/search/jql").respond(200, json=body)
+        return await RestJira(BASE, "u@example.com", "tok").search("project = DEMO")
+
+
+async def test_non_string_next_page_token_is_bad_response():
+    with pytest.raises(JbenchError) as e:
+        await _search_with({"issues": [], "isLast": False, "nextPageToken": 5})
+    assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+
+
+async def test_not_last_without_token_is_treated_as_last():
+    page = await _search_with({"issues": [], "isLast": False})
+    assert page.is_last and page.next_page_token is None
+
+
+async def test_next_page_token_is_sanitized():
+    page = await _search_with({"issues": [], "isLast": False, "nextPageToken": "a\x1b[0mb"})
+    assert page.next_page_token == "a[0mb"

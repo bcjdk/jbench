@@ -57,7 +57,7 @@ def _s(v: Any) -> str:
 
 
 def project_from_json(d: dict) -> Project:
-    return Project(id=str(d["id"]), key=_s(d["key"]), name=_s(d.get("name")))
+    return Project(id=_s(str(d["id"])), key=_s(d["key"]), name=_s(d.get("name")))
 
 
 def _ref(d: dict, relation: str = "") -> IssueRef:
@@ -85,7 +85,7 @@ def issue_from_json(d: dict) -> Issue:
         elif "inwardIssue" in lk:
             links.append(_ref(lk["inwardIssue"], _s(lk["type"].get("inward"))))
     return Issue(
-        id=str(d["id"]), key=_s(d["key"]), summary=_s(f["summary"]), status=_s(f["status"]["name"]),
+        id=_s(str(d["id"])), key=_s(d["key"]), summary=_s(f["summary"]), status=_s(f["status"]["name"]),
         status_category=cat if cat in ("new", "indeterminate", "done") else "unknown",
         issue_type=_s(f["issuetype"]["name"]), hierarchy_level=f["issuetype"].get("hierarchyLevel"),
         project=project_from_json(f["project"]),
@@ -131,8 +131,12 @@ class RestJira:
         if page_token:
             body["nextPageToken"] = page_token
         d = await self._request("POST", "/rest/api/3/search/jql", idempotent=True, json=body)
+        token = d.get("nextPageToken")
+        if token is not None and not isinstance(token, str):
+            raise JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an unreadable response")
+        token = _s(token) or None
         return SearchPage(issues=[issue_from_json(i) for i in d.get("issues", [])],
-                          next_page_token=d.get("nextPageToken"), is_last=bool(d.get("isLast", True)))
+                          next_page_token=token, is_last=bool(d.get("isLast", True)) or not token)
 
     async def list_projects(self, start_at: int = 0) -> tuple[list[Project], bool]:
         d = await self._request("GET", f"/rest/api/3/project/search?startAt={start_at}&maxResults=50",
