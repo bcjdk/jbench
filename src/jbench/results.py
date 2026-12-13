@@ -13,6 +13,7 @@ class IssueList(BaseModel):
     complete: bool
     truncated: bool = False
     title: str
+    capabilities_changed: dict[str, bool] = {}
 
 
 class ProjectList(BaseModel):

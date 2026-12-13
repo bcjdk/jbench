@@ -3,10 +3,12 @@ import os
 import sys
 from collections.abc import Callable
 
+from .. import config as config_mod
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import default_executor
 from ..results import DoctorReport, IssueList
+from ..links import links_enabled, resolve_link_mode
 from ..ui import TtyUi
 from .commands import parse_line, wants_json
 from .render import render, render_error
@@ -35,8 +37,16 @@ def main(argv: list[str] | None = None,
         interactive = stdin_tty and stdout_tty and not parsed.no_input
         ctx = (ctx_factory or AppContext)()
         result = asyncio.run(default_executor(ctx).run(parsed.request, TtyUi(interactive)))
-        site = None  # provisional: Task 7 resolves the Jira site for links
-        print(render(result, parsed.output, site, links=False))
+        cfg = ctx.config_or_none()
+        site, links = None, False
+        if cfg is not None:
+            site = cfg.site_host
+            links = links_enabled(resolve_link_mode(parsed.links, ctx.env, cfg.links),
+                                  stdout_tty, ctx.env)
+            if isinstance(result, IssueList) and result.capabilities_changed:
+                config_mod.save_config(cfg.model_copy(update={
+                    "capabilities": {**cfg.capabilities, **result.capabilities_changed}}))
+        print(render(result, parsed.output, site, links=links))
         return _exit_code(result)
     except JbenchError as e:
         print(render_error(e, as_json), file=sys.stderr)

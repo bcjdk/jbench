@@ -26,14 +26,16 @@ def _get_token(config: "Config") -> str:
     return get_token(config)
 
 
-def _no_adapter(config, token: str) -> JiraAdapter:
-    raise _not_configured()
+def _rest_adapter(config: "Config", token: str) -> JiraAdapter:
+    from .jira.rest import RestJira
+    # on_auth_failure: no-op until Task 12 wires the action log
+    return RestJira(config.api_base, config.email, token, on_auth_failure=lambda status: None)
 
 
 class AppContext:
     def __init__(self, config_loader: Callable[[], "Config | None"] = _load_config,
                  token_getter: Callable[["Config"], str] = _get_token,
-                 adapter_factory: Callable[["Config", str], JiraAdapter] = _no_adapter,
+                 adapter_factory: Callable[["Config", str], JiraAdapter] = _rest_adapter,
                  env: Mapping[str, str] = os.environ,
                  actionlog_factory: "Callable[[], ActionLog] | None" = None):
         self._config_loader = config_loader

@@ -12,8 +12,8 @@ from rich.cells import cell_len
 LinkMode = Literal["auto", "always", "never"]
 
 SITE_RE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
-_ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+", re.ASCII)
-_PROJECT = re.compile(r"[A-Z][A-Z0-9_]+", re.ASCII)
+ISSUE_RE = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+", re.ASCII)
+PROJECT_RE = re.compile(r"[A-Z][A-Z0-9_]+", re.ASCII)
 
 _TO_SPACE = {"\n", "\r", "\t", " ", " "}
 _DROP = {"﻿", "؜", "‎", "‏"} | {
@@ -40,11 +40,11 @@ def _url(site: str, key: str, pattern: re.Pattern[str]) -> str | None:
 
 
 def issue_url(site: str, key: str) -> str | None:
-    return _url(site, key, _ISSUE)
+    return _url(site, key, ISSUE_RE)
 
 
 def project_url(site: str, key: str) -> str | None:
-    return _url(site, key, _PROJECT)
+    return _url(site, key, PROJECT_RE)
 
 
 def osc8(url: str, text: str) -> str:

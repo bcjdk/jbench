@@ -7,7 +7,8 @@ from typing import Literal
 import click
 
 from ..errors import ExitCode, JbenchError
-from ..requests import CommandRequest, ShowRequest, VersionRequest
+from ..requests import (CommandRequest, ListRequest, OpenRequest, ProjectsRequest,
+                        SearchRequest, ShowRequest, VersionRequest)
 from ..results import HelpText
 
 
@@ -89,6 +90,39 @@ def help(ctx, command):
 def show(key):
     """Show one issue."""
     return ShowRequest(key=key)
+
+
+@cli.command(name="list", context_settings={"help_option_names": []})
+@click.option("--created", is_flag=True, help="Issues you created, not assigned to you.")
+@click.option("-p", "--project", "projects", multiple=True, help="Limit to a project key.")
+@common_options(read=True)
+def list_(created, projects):
+    """List your cross-project workload."""
+    return ListRequest(created=created, projects=list(projects))
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("text")
+@common_options(read=True)
+def search(text):
+    """Search issue text across projects."""
+    return SearchRequest(text=text)
+
+
+@cli.command(name="projects", context_settings={"help_option_names": []})
+@click.option("--all", "all_", is_flag=True, help="All accessible projects.")
+@common_options(read=True)
+def projects_(all_):
+    """List relevant projects."""
+    return ProjectsRequest(all=all_)
+
+
+@cli.command(name="open", context_settings={"help_option_names": []})
+@click.argument("ref")
+@common_options()
+def open_(ref):
+    """Open an issue or project in the browser."""
+    return OpenRequest(ref=ref)
 
 
 def parse_line(args: list[str]) -> Parsed:

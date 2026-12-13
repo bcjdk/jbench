@@ -1,0 +1,87 @@
+import json
+import webbrowser
+
+from jbench.cli.main import main
+from jbench.config import Config
+from jbench.context import AppContext
+from jbench.errors import ExitCode, JbenchError
+from jbench.jira.fake import FakeJira
+from tests.helpers import DEMO, ME, mk
+from tests.test_config import ACCT, CLOUD
+
+CFG = Config(site_host="example.atlassian.net",
+             api_base=f"https://api.atlassian.com/ex/jira/{CLOUD}", token_type="scoped",
+             email="user@example.com", cloud_id=CLOUD, account_id=ACCT,
+             display_name="Example User")
+
+
+def mkctx(fake, cfg=CFG, env=None):
+    def f():
+        ctx = AppContext.for_tests(fake, config=cfg)
+        if env is not None:
+            ctx.env = env
+        return ctx
+    return f
+
+
+def test_cli_list_json_no_escape(capsys):
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    assert main(["list", "--json", "--links", "always"], mkctx(f), True, True) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and json.loads(out)["issues"][0]["key"] == "DEMO-1"
+
+
+def test_cli_list_partial_exit9(capsys):
+    f = FakeJira([mk(n, assignee=ME) for n in range(1, 4)], [DEMO], page_size=2)
+    f.fail_on_page(1, JbenchError(ExitCode.NETWORK, "bad_response", "x"))
+    assert main(["list"], mkctx(f)) == 9
+    assert "DEMO-1" in capsys.readouterr().out
+
+
+def test_cli_list_auth_failure_exit4(capsys):
+    f = FakeJira([mk(n, assignee=ME) for n in range(1, 4)], [DEMO], page_size=2)
+    f.fail_on_page(1, JbenchError(ExitCode.AUTH, "auth", "denied"))
+    assert main(["list"], mkctx(f)) == 4
+
+
+def test_cli_list_no_input_flag_never_prompts(capsys):
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    assert main(["list", "--no-input"], mkctx(f), True, True) == 0
+
+
+def test_scoped_config_links_use_site(capsys):
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    assert main(["list", "--links", "always"], mkctx(f)) == 0
+    out = capsys.readouterr().out
+    assert "https://example.atlassian.net/browse/DEMO-1" in out and "api.atlassian" not in out
+
+
+def test_done_window_fallback_persisted(monkeypatch, capsys):
+    saved = []
+    monkeypatch.setattr("jbench.config.save_config", lambda c: saved.append(c))
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    orig = f.search
+
+    async def search(jql, page_token=None, max_results=100):
+        if "statusCategoryChangedDate" in jql:
+            raise JbenchError(ExitCode.REJECTED, "rejected", "statusCategoryChangedDate bad")
+        return await orig(jql, page_token, max_results)
+
+    f.search = search
+    assert main(["list"], mkctx(f)) == 0
+    assert saved and saved[0].capabilities == {"done_window_field": False}
+    cfg2 = CFG.model_copy(update={"capabilities": {"done_window_field": False}})
+    f.calls.clear()
+    assert main(["list"], mkctx(f, cfg2)) == 0
+    assert "resolutiondate" in f.calls[0][1]
+
+
+def test_search_projects_show_open(monkeypatch, capsys):
+    urls = []
+    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+    f = FakeJira([mk(1, summary="hello", assignee=ME)], [DEMO])
+    assert main(["search", "hello"], mkctx(f)) == 0
+    assert main(["projects", "--all"], mkctx(f)) == 0
+    assert main(["open", "DEMO-1"], mkctx(f)) == 0
+    assert urls == ["https://example.atlassian.net/browse/DEMO-1"]
+    assert main(["open", "bad ref"], mkctx(f)) == 2
