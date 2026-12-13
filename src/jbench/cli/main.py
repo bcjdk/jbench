@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -21,6 +22,11 @@ def _exit_code(result) -> int:
     return ExitCode.OK
 
 
+def _out(text: str) -> None:
+    print(text)
+    sys.stdout.flush()  # surface a closed pipe here, not at interpreter exit
+
+
 def main(argv: list[str] | None = None,
          ctx_factory: Callable[[], AppContext] | None = None,
          stdin_tty: bool | None = None, stdout_tty: bool | None = None) -> int:
@@ -29,7 +35,7 @@ def main(argv: list[str] | None = None,
     try:
         parsed = parse_line(args)
         if parsed.help is not None:
-            print(parsed.help.text)
+            _out(parsed.help.text)
             return ExitCode.OK
         stdin_tty = sys.stdin.isatty() if stdin_tty is None else stdin_tty
         stdout_tty = sys.stdout.isatty() if stdout_tty is None else stdout_tty
@@ -41,7 +47,7 @@ def main(argv: list[str] | None = None,
             cfg = ctx.require_config()
             config_mod.save_config(cfg.model_copy(update={
                 "capabilities": {**cfg.capabilities, **result.capabilities_changed}}))
-        print(render(result, parsed.output, site, links=links))
+        _out(render(result, parsed.output, site, links=links))
         return _exit_code(result)
     except JbenchError as e:
         print(render_error(e, as_json), file=sys.stderr)
@@ -49,10 +55,18 @@ def main(argv: list[str] | None = None,
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return ExitCode.INTERRUPTED
+    except BrokenPipeError:
+        with contextlib.suppress(OSError, ValueError):  # silence the flush at interpreter exit
+            fd = sys.stdout.fileno()
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, fd)
+            os.close(null)
+        return ExitCode.BROKEN_PIPE
     except Exception as e:
         if os.environ.get("JBENCH_DEBUG") == "1":
             raise
-        print(f"error: {e}", file=sys.stderr)
+        err = JbenchError(ExitCode.INTERNAL, "internal", str(e) or type(e).__name__)
+        print(render_error(err, as_json), file=sys.stderr)
         return ExitCode.INTERNAL
 
 

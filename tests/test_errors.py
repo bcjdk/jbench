@@ -4,7 +4,8 @@ from jbench.errors import Cancelled, ExitCode, JbenchError, NeedsInput
 def test_exit_codes_match_contract():
     expected = {"OK": 0, "INTERNAL": 1, "USAGE": 2, "NEEDS_INPUT": 3, "AUTH": 4, "PERMISSION": 5,
                 "NOT_FOUND": 6, "CONFLICT": 7, "REJECTED": 8, "PARTIAL": 9, "UNKNOWN_OUTCOME": 10,
-                "NETWORK": 11, "ACKED_DETAILS_UNAVAILABLE": 12, "INTERRUPTED": 130}
+                "NETWORK": 11, "ACKED_DETAILS_UNAVAILABLE": 12, "INTERRUPTED": 130,
+                "BROKEN_PIPE": 141}
     assert {c.name: int(c) for c in ExitCode} == expected
 
 

@@ -16,6 +16,7 @@ class ExitCode(IntEnum):
     NETWORK = 11
     ACKED_DETAILS_UNAVAILABLE = 12
     INTERRUPTED = 130
+    BROKEN_PIPE = 141  # 128 + SIGPIPE: the reader closed stdout (e.g. `| head`)
 
 
 class JbenchError(Exception):

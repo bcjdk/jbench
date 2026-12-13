@@ -280,3 +280,24 @@ async def test_console_renders_markup_literally():
         await pilot.click(out, offset=offset)
         await pilot.pause()
         assert app.is_running and app.return_code is None
+
+
+async def test_console_unexpected_error_sanitized():
+    app, _ = make_app()
+
+    async def boom(req, ctx, ui):
+        raise RuntimeError("bad\x1b[31m")
+
+    app.executor.register(ShowRequest, boom)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: "error: bad[31m" in log_text(app))
+        assert "\x1b" not in log_text(app)
+
+
+async def test_board_error_sanitized():
+    app, fake = make_app()
+    fake.fail_next("search", RuntimeError("down\x1b[31m"))
+    async with app.run_test(size=SIZE) as pilot:
+        await wait_for(pilot, lambda: "error: board: down[31m" in log_text(app))
+        assert "\x1b" not in log_text(app)

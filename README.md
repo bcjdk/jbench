@@ -103,6 +103,7 @@ Stable and safe to script against.
 | 11 | network unavailable before send: safe to retry |
 | 12 | acknowledged but details unavailable: do not resubmit |
 | 130 | interrupted |
+| 141 | output pipe closed by the reader (e.g. `\| head`); nothing more is written |
 
 Non-interactive mode (no TTY, or `--no-input`) never prompts; anything that
 would prompt exits 3. Results go to stdout, diagnostics to stderr.

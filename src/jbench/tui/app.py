@@ -4,6 +4,7 @@ from textual.widgets import Label, ListItem, ListView
 
 from ..context import AppContext
 from ..executor import default_executor
+from ..links import sanitize
 from .console import Console
 
 # ponytail: placeholder board for the slice-0 PoC; the real board (slice 2) uses WorkloadService.
@@ -30,7 +31,7 @@ class JbenchApp(App):
         try:
             page = await (await self.ctx.adapter()).search(_BOARD_JQL)
         except Exception as e:  # noqa: BLE001 - placeholder board; failure is shown, not fatal
-            self.query_one(Console).log_line(f"error: board: {e}")
+            self.query_one(Console).log_line(f"error: board: {sanitize(str(e))}")
             return
         await self.query_one("#board", ListView).extend(
             ListItem(Label(Text(i.key))) for i in page.issues)

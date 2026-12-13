@@ -2,6 +2,8 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from jbench.cli.main import main
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
@@ -44,10 +46,50 @@ def test_keyboard_interrupt_exit_130(capsys):
 
 def test_unexpected_exception_exit_1(capsys):
     def boom():
-        raise RuntimeError("kaput")
+        raise RuntimeError("kaput\x1b[2J")
 
     assert main(["show", "DEMO-1"], boom) == 1
-    assert "kaput" in capsys.readouterr().err
+    assert capsys.readouterr().err == "error: kaput[2J\n"
+
+
+def test_unexpected_exception_json_shape(capsys):
+    def boom():
+        raise RuntimeError("kaput\x1b[2J")
+
+    assert main(["show", "DEMO-1", "--json"], boom) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert json.loads(out.err) == {"error": {"code": 1, "category": "internal",
+                                             "message": "kaput[2J"}}
+
+
+class _ClosedPipe:
+    def isatty(self):
+        return False
+
+    def write(self, s):
+        raise BrokenPipeError
+
+    def flush(self):
+        raise BrokenPipeError
+
+    def fileno(self):
+        raise OSError("no fd")
+
+
+def test_broken_pipe_is_quiet(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdout", _ClosedPipe())
+    assert main(["show", "DEMO-1"], factory) == 141
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipe semantics")
+def test_broken_pipe_subprocess_no_traceback():
+    p = subprocess.Popen([sys.executable, "-m", "jbench", "--help"], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE)
+    p.stdout.close()  # reader gone before jbench writes
+    err = p.stderr.read()
+    assert p.wait(timeout=30) == 141 and err == b"", err
 
 
 def test_version(capsys):

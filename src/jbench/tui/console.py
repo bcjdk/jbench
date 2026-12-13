@@ -12,6 +12,7 @@ from ..cli.commands import parse_line, split_line
 from ..cli.render import render, render_error
 from ..errors import Cancelled, JbenchError
 from ..executor import Executor
+from ..links import sanitize
 from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
@@ -79,7 +80,7 @@ class Console(Widget):
         except JbenchError as e:
             self._fail(render_error(e, as_json=False))
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self._fail(f"error: {e}")
+            self._fail(f"error: {sanitize(str(e))}")
 
     def _fail(self, message: str) -> None:
         """Log a failure and give the user back the line they submitted."""
