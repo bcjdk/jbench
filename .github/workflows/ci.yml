@@ -3,6 +3,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -12,7 +15,10 @@ jobs:
         python: ["3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
+      # TODO(human): pin actions to commit SHAs (requires network to resolve)
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
       - run: uv python install ${{ matrix.python }}
       - run: uv sync --group dev --python ${{ matrix.python }}
@@ -22,11 +28,12 @@ jobs:
   openspec:
     runs-on: ubuntu-latest
     steps:
+      # TODO(human): pin actions to commit SHAs (requires network to resolve)
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      # NOTE: the npm package name below is unverified (written without network
-      # access). Confirm it, or fall back to the local check
-      # `openspec validate --all` with an installed CLI.
-      - run: npx -y @fission-ai/openspec validate --all
+      # Version pinned to the one used in development; bump deliberately.
+      - run: npx -y @fission-ai/openspec@1.13.1 validate --all

@@ -21,8 +21,9 @@ the value are stripped.
 ## Untrusted host refused
 
 jbench only accepts `https://<name>.atlassian.net`. Custom domains, `http://`,
-ports, user info and other hosts are refused before any credential is sent
-(exit 4 / 2). Custom-domain Jira Cloud sites and Data Center are not supported.
+ports, user info and other hosts are refused before any credential is sent.
+A host that is not `*.atlassian.net` exits 4 (`untrusted_host`); an `http://`
+URL exits 2 (`insecure_url`). Custom-domain Jira Cloud sites and Data Center are not supported.
 
 ## 401 / authentication failed
 
