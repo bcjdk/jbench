@@ -10,10 +10,10 @@ import tomli_w
 from pydantic import BaseModel, ValidationError, field_validator
 
 from .errors import ExitCode, JbenchError
+from .links import SITE_RE
 from .models import Identity
 
 # ASCII-only validation (fullmatch); ids become path components, so keep them strict.
-SITE_RE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
 CLOUD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 ACCOUNT_RE = re.compile(r"[A-Za-z0-9:_-]{1,128}", re.ASCII)
 

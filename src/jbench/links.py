@@ -11,7 +11,7 @@ from rich.cells import cell_len
 
 LinkMode = Literal["auto", "always", "never"]
 
-_SITE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
+SITE_RE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
 _ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+", re.ASCII)
 _PROJECT = re.compile(r"[A-Z][A-Z0-9_]+", re.ASCII)
 
@@ -34,7 +34,7 @@ def sanitize(text: str) -> str:
 
 
 def _url(site: str, key: str, pattern: re.Pattern[str]) -> str | None:
-    if _SITE.fullmatch(site) and pattern.fullmatch(key):
+    if SITE_RE.fullmatch(site) and pattern.fullmatch(key):
         return f"https://{site}/browse/{key}"
     return None
 
