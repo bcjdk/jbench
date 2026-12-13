@@ -1,0 +1,42 @@
+# Tasks
+
+Step-level detail for each task lives in the linked Superpowers plan; this file tracks progress. Slices 2–4 are expanded into plan tasks when their plans are written (after task 1.5).
+
+Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
+
+## 1. Slice 0 — Command engine proof of concept
+
+- [ ] 1.1 Project scaffold, exit codes and core models (plan Task 1) — verify `uv run pytest tests/test_errors.py tests/test_models.py` passes
+- [ ] 1.2 Requests, results, Ui port, Executor, minimal FakeJira (plan Task 2) — verify `tests/test_executor.py` and `tests/test_tty_ui.py` pass
+- [ ] 1.3 Click parse layer and standalone main (plan Task 3) — verify `tests/cli` passes incl. no-output help and exit 130 on interrupt
+- [ ] 1.4 Textual PoC: console dispatch, overlay prompt, cancellation, live navigation, literal rendering (plan Task 4) — verify `tests/tui/test_poc.py` passes
+- [ ] 1.5 Command-engine verdict recorded (plan Task 5) — verify `docs/decisions/0001-command-engine.md` exists; human informed if interfaces change
+
+## 2. Slice 1 — Init and read-only cross-project CLI
+
+- [ ] 2.1 Sanitizer, resolver, OSC 8, link detection (plan Task 6) — verify `tests/test_links.py` passes
+- [ ] 2.2 Human/JSON/CSV renderers (plan Task 7) — verify `tests/cli/test_render.py` passes
+- [ ] 2.3 Config, identity paths, token storage (plan Task 8) — verify `tests/test_config.py tests/test_secrets.py` pass
+- [ ] 2.4 Destination trust and REST client foundation (plan Task 9) — verify `tests/test_trust.py tests/jira/test_rest_client.py` pass
+- [ ] 2.5 REST read endpoints and adapter contract (plan Task 10) — verify `tests/jira` passes for both adapters
+- [ ] 2.6 Workload service and read commands (plan Task 11) — verify `tests/services tests/cli` pass
+- [ ] 2.7 Action log and `log` command (plan Task 12) — verify `tests/test_actionlog.py` passes
+- [ ] 2.8 `jbench init` (plan Task 13) — verify `tests/services/test_init.py` passes
+- [ ] 2.9 `jbench doctor` and identity verification (plan Task 14) — verify `tests/services/test_doctor.py` passes
+- [ ] 2.10 License, README, verification register, support matrix, CI, hygiene test (plan Task 15) — verify `uv run pytest && uv run ruff check` pass
+- [ ] 2.11 Slice 1 acceptance (AC1–AC3) and CLI performance baseline (plan Task 16) — verify `tests/acceptance` passes and `openspec validate jbench-mvp` is valid
+
+## 3. Slice 2 — Split workspace
+
+- [ ] 3.1 Write the slice 2 plan from design §3, §4.6, §5.3 — verify plan file exists and is reviewed by the human
+- [ ] 3.2 Execute slice 2 plan — verify AC4, AC5, AC6, AC6a, AC6b tests pass
+
+## 4. Slice 3 — Capture
+
+- [ ] 4.1 Write the slice 3 plan from design §3.6, §4.3–4.5, §6.5–6.7 — verify plan file exists and is reviewed by the human
+- [ ] 4.2 Execute slice 3 plan — verify AC7, AC8, AC9 tests pass
+
+## 5. Slice 4 — Transitions, project selection, `jb`
+
+- [ ] 5.1 Write the slice 4 plan from design §3.7, §6.5, §8.3 — verify plan file exists and is reviewed by the human
+- [ ] 5.2 Execute slice 4 plan — verify AC10, AC11 tests pass and the manual terminal/shell matrix is recorded in `docs/support-matrix.md`

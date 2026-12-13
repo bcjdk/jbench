@@ -1,0 +1,67 @@
+# Spec Delta
+
+## Purpose
+Let users capture tasks and subtasks into the right Jira project or parent with only a summary, from the board, the console or the standalone CLI, never writing to a destination they did not deliberately choose.
+
+## ADDED Requirements
+
+### Requirement: Summary-only capture
+Creating a task SHALL require only a summary. Additional fields SHALL be requested only when Jira requires them or the user asks. The resolved destination (project, issue type, parent) SHALL be shown before submission in the workspace.
+
+#### Scenario: Lane capture
+- **WHEN** the user presses `n` in the OPS lane, types a summary and presses Enter
+- **THEN** a pending card appears in OPS and becomes a real issue in OPS after Jira acknowledges it
+
+### Requirement: Destination precedence
+The destination SHALL be chosen in this order: explicit arguments; deliberate board action (lane create → lane project, card child action → that card); working context; configured inbox project; interactive project picker. Non-interactive use without a destination SHALL fail with exit code 3.
+
+#### Scenario: Context and browsing
+- **WHEN** context is DEMO, the user browses the OPS lane, then runs `add "X"` in the console
+- **THEN** the issue is created in DEMO
+
+#### Scenario: Explicit overrides context
+- **WHEN** context is DEMO and the user runs `add -p OPS "X"`
+- **THEN** the issue is created in OPS
+
+### Requirement: Validated destinations without fall-through
+A destination SHALL be validated (project accessible, create permitted, issue type available, parent valid) before submission. An invalid destination chosen at any precedence step SHALL produce an error naming it and SHALL NOT fall through to another project. A parent combined with a different explicit project SHALL be rejected.
+
+#### Scenario: Stale inbox
+- **WHEN** the configured inbox project no longer exists
+- **THEN** capture fails naming the inbox, and nothing is created elsewhere
+
+#### Scenario: Conflicting parent and project
+- **WHEN** the user runs `sub DEMO-123 -p OPS "X"`
+- **THEN** jbench rejects naming both, keeping the input
+
+### Requirement: Children by parent kind
+A child action on a standard issue SHALL create a subtask; on an epic it SHALL create a standard issue under the epic, labelled as such before submission; on a subtask it SHALL be rejected. Projects without an eligible type SHALL be rejected with an explanation.
+
+#### Scenario: Child of an epic
+- **WHEN** the user presses `N` on epic DEMO-100
+- **THEN** the editor shows "Task under epic DEMO-100" and the created issue has DEMO-100 as parent
+
+### Requirement: Assignee modes
+Captures SHALL be assigned to the current user by default. `--assignee default` SHALL leave the project's default rule in effect and `--assignee none` SHALL request no assignee. If assignment to the user is rejected, jbench SHALL show the reason and offer the other modes. Board placement SHALL follow the assignee Jira reports.
+
+#### Scenario: Assignment rejected
+- **WHEN** Jira rejects the user as assignee in project OPS
+- **THEN** jbench shows the reason, offers `default` or `none`, and preserves the summary
+
+### Requirement: Bounded required-field support
+jbench SHALL support prompting for required text, number, date/datetime, single-select, multi-select, priority, resolution, components, versions and labels fields, collected in one dialog. Other required field types SHALL produce an "unsupported field" outcome that names the field, preserves all input and offers to open the project in Jira. Repeated rejection naming an already-supplied field SHALL stop further prompting.
+
+#### Scenario: Two missing fields
+- **WHEN** a project requires a single-select "Team" and a text "Reason"
+- **THEN** one dialog asks for both and the summary is preserved
+
+#### Scenario: User-picker field required
+- **WHEN** a project requires a user-picker field
+- **THEN** jbench names the field as unsupported, keeps the input, and offers to open the project in Jira
+
+### Requirement: Input preservation
+Entered input SHALL never be discarded by a failure, by dismissing an error, or by closing an editor; it SHALL remain available for the session until the user clears it or the capture succeeds.
+
+#### Scenario: Escape and reopen
+- **WHEN** the user types a summary in the OPS lane editor, presses Escape, then presses `n` in OPS again
+- **THEN** the summary is still there
