@@ -51,7 +51,7 @@ def _lock(path: Path):
     fd = os.open(f"{path}.lock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
         if sys.platform == "win32":
-            import msvcrt  # ponytail: untested in CI (macOS/Linux only)
+            import msvcrt  # ponytail: exercised by the windows-latest CI job; contention untested
             msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
             try:
                 yield

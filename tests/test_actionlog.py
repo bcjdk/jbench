@@ -1,5 +1,6 @@
 import os
 import stat
+import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -51,6 +52,7 @@ def test_secret_keys_rejected(tmp_path, key):
         mk(tmp_path).append("A", "x", "sent", **{key: "v"})
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_file_mode_0600(tmp_path):
     log = mk(tmp_path)
     log.append("A", "x", "sent")
