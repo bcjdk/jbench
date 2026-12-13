@@ -3,12 +3,20 @@
 import csv
 import io
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.cells import cell_len
 
 from ..errors import JbenchError
-from ..links import fit, issue_url, osc8, project_url, sanitize
+from ..links import (
+    fit,
+    issue_url,
+    links_enabled,
+    osc8,
+    project_url,
+    resolve_link_mode,
+    sanitize,
+)
 from ..models import Issue, IssueRef
 from ..results import (
     DoctorReport,
@@ -23,9 +31,13 @@ from ..results import (
     Result,
 )
 
+if TYPE_CHECKING:
+    from ..context import AppContext
+
 SUMMARY_WIDTH = 60
 CSV_COLUMNS = ["key", "project", "status", "status_category", "type", "summary", "url",
                "parent", "updated"]
+PROJECT_CSV_COLUMNS = ["key", "name", "url"]
 
 
 def _clean(v: Any) -> Any:
@@ -72,16 +84,23 @@ def _guard(cell: str) -> str:
     return "'" + cell if cell[:1] in ("=", "+", "-", "@", "\t", "\r") else cell
 
 
-def _csv(result: IssueList | IssueDetail, site: str | None) -> str:
-    issues = result.issues if isinstance(result, IssueList) else [result.issue]
+def _csv(result: IssueList | IssueDetail | ProjectList, site: str | None) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(CSV_COLUMNS)
-    for i in issues:
-        o = _issue_obj(site, i)
-        row = [o["key"], o["project"]["key"], o["status"], o["status_category"], o["type"],
-               o["summary"], o["url"] or "", o["parent"]["key"] if o["parent"] else "", o["updated"]]
-        w.writerow([_guard(c) for c in row])
+    if isinstance(result, ProjectList):
+        w.writerow(PROJECT_CSV_COLUMNS)
+        rows = [[sanitize(p.key), sanitize(p.name), (site and project_url(site, p.key)) or ""]
+                for p in result.projects]
+    else:
+        w.writerow(CSV_COLUMNS)
+        issues = result.issues if isinstance(result, IssueList) else [result.issue]
+        rows = []
+        for i in issues:
+            o = _issue_obj(site, i)
+            rows.append([o["key"], o["project"]["key"], o["status"], o["status_category"], o["type"],
+                         o["summary"], o["url"] or "", o["parent"]["key"] if o["parent"] else "",
+                         o["updated"]])
+    w.writerows([_guard(c) for c in row] for row in rows)
     return buf.getvalue().rstrip("\n")
 
 
@@ -141,12 +160,26 @@ def _human_detail(i: Issue, site, links) -> str:
     return "\n".join(out)
 
 
+def render_target(ctx: "AppContext", links_flag: str | None, output: str,
+                  is_tty: bool) -> tuple[str | None, bool]:
+    """(site, links) for rendering; shared by the CLI and the console. Only human output links."""
+    try:
+        cfg = ctx.config_or_none()
+    except JbenchError as e:
+        if e.category != "config_invalid":
+            raise
+        cfg = None  # render context only: `doctor` must still print its report
+    mode = resolve_link_mode(links_flag, ctx.env, cfg.links if cfg else None)
+    links = output == "human" and links_enabled(mode, is_tty, ctx.env)
+    return (cfg.site_host if cfg else None), links
+
+
 def render(result: Result, output: str, site: str | None, links: bool) -> str:
     if isinstance(result, (HelpText, Message)):
         return result.text
     if output == "json":
         return _json(result, site)
-    if output == "csv" and isinstance(result, (IssueList, IssueDetail)):
+    if output == "csv" and isinstance(result, (IssueList, IssueDetail, ProjectList)):
         return _csv(result, site)
     if isinstance(result, IssueList):
         return _human_list(result, site, links)

@@ -85,3 +85,33 @@ def test_search_projects_show_open(monkeypatch, capsys):
     assert main(["open", "DEMO-1"], mkctx(f)) == 0
     assert urls == ["https://example.atlassian.net/browse/DEMO-1"]
     assert main(["open", "bad ref"], mkctx(f)) == 2
+
+
+def test_projects_csv_no_escape(capsys):
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    for argv in (["projects", "--all"], ["projects"]):
+        assert main([*argv, "--csv", "--links", "always"], mkctx(f), True, True) == 0
+        out = capsys.readouterr().out
+        assert "\x1b" not in out
+        assert out.splitlines() == ["key,name,url", "DEMO,Demo,https://example.atlassian.net/browse/DEMO"]
+
+
+def test_projects_csv_formula_guard(capsys):
+    f = FakeJira([], [DEMO.model_copy(update={"name": "=HYPERLINK(1)"})])
+    assert main(["projects", "--all", "--csv"], mkctx(f)) == 0
+    assert "DEMO,'=HYPERLINK(1)," in capsys.readouterr().out
+
+
+def test_log_csv_is_usage_error(capsys):
+    assert main(["log", "--csv"], mkctx(FakeJira([], []))) == 2
+    assert "--csv" in capsys.readouterr().err
+
+
+def test_structured_output_never_links_even_when_forced(monkeypatch, capsys):
+    import jbench.cli.main as m
+    seen, orig = [], m.render
+    monkeypatch.setattr(m, "render", lambda r, o, s, links: seen.append((o, links)) or orig(r, o, s, links))
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    for out in ("--json", "--csv"):
+        assert main(["list", out, "--links", "always"], mkctx(f), True, True) == 0
+    assert seen == [("json", False), ("csv", False)]

@@ -7,11 +7,10 @@ from .. import config as config_mod
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import default_executor
-from ..links import links_enabled, resolve_link_mode
 from ..results import DoctorReport, IssueList
 from ..ui import TtyUi
 from .commands import parse_line, wants_json
-from .render import render, render_error
+from .render import render, render_error, render_target
 
 
 def _exit_code(result) -> int:
@@ -37,21 +36,11 @@ def main(argv: list[str] | None = None,
         interactive = stdin_tty and stdout_tty and not parsed.no_input
         ctx = (ctx_factory or AppContext)()
         result = asyncio.run(default_executor(ctx).run(parsed.request, TtyUi(interactive)))
-        try:
-            cfg = ctx.config_or_none()
-        except JbenchError as e:
-            if e.category != "config_invalid":
-                raise
-            cfg = None  # render context only: `doctor` must still print its report
-        site = None
-        links = links_enabled(resolve_link_mode(parsed.links, ctx.env, None), stdout_tty, ctx.env)
-        if cfg is not None:
-            site = cfg.site_host
-            links = links_enabled(resolve_link_mode(parsed.links, ctx.env, cfg.links),
-                                  stdout_tty, ctx.env)
-            if isinstance(result, IssueList) and result.capabilities_changed:
-                config_mod.save_config(cfg.model_copy(update={
-                    "capabilities": {**cfg.capabilities, **result.capabilities_changed}}))
+        site, links = render_target(ctx, parsed.links, parsed.output, stdout_tty)
+        if isinstance(result, IssueList) and result.capabilities_changed:
+            cfg = ctx.require_config()
+            config_mod.save_config(cfg.model_copy(update={
+                "capabilities": {**cfg.capabilities, **result.capabilities_changed}}))
         print(render(result, parsed.output, site, links=links))
         return _exit_code(result)
     except JbenchError as e:

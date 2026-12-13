@@ -139,7 +139,7 @@ def open_(ref):
 
 @cli.group(name="log", invoke_without_command=True, context_settings={"help_option_names": []})
 @click.option("--limit", type=click.IntRange(min=1), default=50, help="Number of lines.")
-@common_options(read=True)
+@common_options(read=True, csv=False)
 def log_(limit):
     """Show the action log (Jira writes and identity events)."""
     return LogRequest(limit=limit)
