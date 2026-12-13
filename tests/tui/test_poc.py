@@ -96,6 +96,7 @@ async def test_console_unbalanced_quote_is_usage_error():
         await submit(pilot, 'show "DEMO-1')
         await wait_for(pilot, lambda: "error: unbalanced quotes" in log_text(app))
         assert app.is_running
+        assert input_value(app) == 'show "DEMO-1'
 
 
 async def test_console_async_command():
@@ -129,6 +130,7 @@ async def test_overlay_escape_cancels(poc_prompt):
         await wait_for(pilot, lambda: not running(app))
         assert len(app.screen_stack) == 1
         assert "picked" not in log_text(app)
+        assert input_value(app) == "poc-prompt"
 
 
 async def test_cancel_while_prompt_open(poc_prompt):
@@ -157,6 +159,38 @@ async def test_cancel_running_command():
         assert loop.time() - start < 30
         assert "DEMO-1  s" not in log_text(app)
         assert app.is_running
+        assert input_value(app) == "show DEMO-1"
+
+
+def input_value(app) -> str:
+    return app.query_one("#console-input").value
+
+
+async def test_usage_error_keeps_input():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show")
+        await wait_for(pilot, lambda: "error: Missing argument 'KEY'." in log_text(app))
+        await wait_for(pilot, lambda: not running(app))
+        assert input_value(app) == "show"
+
+
+async def test_command_error_restores_input():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show NOPE-1")
+        await wait_for(pilot, lambda: "error: issue NOPE-1 not found" in log_text(app))
+        await wait_for(pilot, lambda: not running(app))
+        assert input_value(app) == "show NOPE-1"
+
+
+async def test_success_clears_input():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: "DEMO-1  s  [To Do]" in log_text(app))
+        await wait_for(pilot, lambda: not running(app))
+        assert input_value(app) == ""
 
 
 async def test_second_command_rejected_while_busy():

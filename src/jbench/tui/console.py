@@ -33,6 +33,7 @@ class Console(Widget):
         super().__init__(**kw)
         self.executor = executor
         self._worker: Worker | None = None
+        self._line = ""
 
     def compose(self) -> ComposeResult:
         yield RichLog(id="console-output", wrap=True, markup=False, highlight=False)
@@ -53,7 +54,8 @@ class Console(Widget):
         if self.busy:
             self.log_line(BUSY)  # input text is kept
             return
-        event.input.value = ""
+        event.input.value = ""  # cleared while running; restored if the command fails
+        self._line = line
         self.log_line(f"> {line}")
         self._worker = self.run_worker(self._run(line), group="command", exit_on_error=False)
 
@@ -66,13 +68,20 @@ class Console(Widget):
             result = await self.executor.run(parsed.request, TuiUi(self.app))
             self.log_line(render(result, parsed.output, None, links=False))
         except Cancelled:
-            self.log_line("cancelled")
+            self._fail("cancelled")
         except JbenchError as e:
-            self.log_line(render_error(e, as_json=False))
+            self._fail(render_error(e, as_json=False))
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self.log_line(f"error: {e}")
+            self._fail(f"error: {e}")
+
+    def _fail(self, message: str) -> None:
+        """Log a failure and give the user back the line they submitted."""
+        self.log_line(message)
+        inp = self.query_one("#console-input", Input)
+        if not inp.value:  # never clobber text typed while the command ran
+            inp.value = self._line
 
     def cancel(self) -> None:
         if self.busy:
             self._worker.cancel()  # TuiUi.choose dismisses any open prompt
-            self.log_line("cancelled")
+            self._fail("cancelled")
