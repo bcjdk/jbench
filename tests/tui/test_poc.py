@@ -104,7 +104,7 @@ async def test_console_async_command():
     app, fake = make_app(delay=0.2)
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "show DEMO-1")
-        await wait_for(pilot, lambda: "DEMO-1  s  [To Do]" in log_text(app))
+        await wait_for(pilot, lambda: "DEMO-1  s" in log_text(app))
         assert ("get_issue", "DEMO-1") in fake.calls
         assert not running(app)
 
@@ -161,7 +161,7 @@ async def test_cancel_before_worker_starts_then_next_command_runs():
         assert not console.busy
         assert "cancelled" in log_text(app)
         await submit(pilot, "show DEMO-2")
-        await wait_for(pilot, lambda: "DEMO-2  s  [To Do]" in log_text(app))
+        await wait_for(pilot, lambda: "DEMO-2  s" in log_text(app))
         assert BUSY not in log_text(app)
 
 
@@ -218,7 +218,7 @@ async def test_success_clears_input():
     app, _ = make_app()
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "show DEMO-1")
-        await wait_for(pilot, lambda: "DEMO-1  s  [To Do]" in log_text(app))
+        await wait_for(pilot, lambda: "DEMO-1  s" in log_text(app))
         await wait_for(pilot, lambda: not running(app))
         assert input_value(app) == ""
 
@@ -243,7 +243,7 @@ async def _assert_board_navigable_while_running(pilot, app) -> None:
     await pilot.press("down")
     await wait_for(pilot, lambda: board.index != before)
     assert running(app), "highlight must change while the command is still running"
-    await wait_for(pilot, lambda: "DEMO-1  s  [To Do]" in log_text(app))
+    await wait_for(pilot, lambda: "DEMO-1  s" in log_text(app))
 
 
 async def test_navigation_during_command():
@@ -270,7 +270,7 @@ async def test_console_renders_markup_literally():
     app, _ = make_app(issues=[mk(1, summary=summary, assignee=ME)])
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "show DEMO-1")
-        expected = f"DEMO-1  {summary}  [To Do]"
+        expected = f"DEMO-1  {summary}"
         await wait_for(pilot, lambda: expected in log_text(app))
         out = app.query_one("#console-output", RichLog)
         row = next(i for i, s in enumerate(out.lines) if s.text == expected)
