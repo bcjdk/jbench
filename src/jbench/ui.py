@@ -1,4 +1,5 @@
-import asyncio
+import signal
+import threading
 from typing import Protocol
 
 import click
@@ -21,10 +22,18 @@ class TtyUi:
     async def _run(self, prompt: str, fn):
         if not self.interactive:
             raise NeedsInput(prompt)
+        # Standalone CLI only: prompt on the main thread (blocking the loop is fine here) with
+        # Python's default SIGINT handler, so Ctrl-C interrupts input() and getpass restores echo.
+        # asyncio.run's own handler would only cancel the task and leave input() blocked.
+        main = threading.current_thread() is threading.main_thread()
+        old = signal.signal(signal.SIGINT, signal.default_int_handler) if main else None
         try:
-            return await asyncio.to_thread(fn)
+            return fn()
         except click.Abort:
             raise Cancelled() from None
+        finally:
+            if main:
+                signal.signal(signal.SIGINT, old)
 
     async def choose(self, title: str, options: list[str]) -> int:
         def fn():

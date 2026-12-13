@@ -1,3 +1,8 @@
+import os
+import subprocess
+import sys
+import time
+
 import pytest
 
 from jbench.errors import NeedsInput
@@ -9,3 +14,30 @@ async def test_tty_ui_noninteractive_raises_needs_input():
     for coro in (ui.choose("t", ["a"]), ui.ask_text("p"), ui.confirm("c")):
         with pytest.raises(NeedsInput):
             await coro
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pty and signals")
+def test_ctrl_c_at_init_prompt_exits_130(tmp_path):
+    import pty
+    import select
+    import signal
+
+    master, slave = pty.openpty()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("JBENCH_", "XDG_"))}
+    env["HOME"] = str(tmp_path)  # platformdirs resolves under HOME: no real config is read
+    p = subprocess.Popen([sys.executable, "-m", "jbench", "init"], stdin=slave, stdout=slave,
+                         stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+    try:
+        buf, deadline = b"", time.monotonic() + 15
+        while b"site URL" not in buf:
+            assert time.monotonic() < deadline, buf
+            if select.select([master], [], [], 0.1)[0]:
+                buf += os.read(master, 1024)
+        p.send_signal(signal.SIGINT)
+        assert p.wait(timeout=5) == 130
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(master)
