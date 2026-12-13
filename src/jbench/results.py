@@ -49,6 +49,7 @@ class LogLines(BaseModel):
 class InitDone(BaseModel):
     identity: Identity
     warnings: list[str] = []
+    notes: list[str] = []
 
 
 class HelpText(BaseModel):

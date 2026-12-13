@@ -43,6 +43,11 @@ class AppContext:
         self._adapter: JiraAdapter | None = None
         self._actionlog: "ActionLog | None" = None
 
+    def reset(self) -> None:
+        """Forget loaded config, adapter and action log (after `init` changed them)."""
+        self._loaded = self._pruned = False
+        self._config = self._adapter = self._actionlog = None
+
     def config_or_none(self) -> "Config | None":
         if not self._loaded:
             self._config = self._config_loader()

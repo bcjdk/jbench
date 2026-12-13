@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from .context import AppContext
 from .errors import ExitCode, JbenchError
 from . import __version__
-from .requests import (CommandRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
+from .requests import (CommandRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
                        SearchRequest, ShowRequest, VersionRequest)
 from .results import LogLines, Message, Result
 from .services.workload import WorkloadService
@@ -73,6 +73,13 @@ async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
     return Message(text="Action log cleared")
 
 
+async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.init import InitService
+    done = await InitService(env=ctx.env).run(req, ui)
+    ctx.reset()  # never keep using the previous identity's config, adapter or log
+    return done
+
+
 def default_executor(ctx: AppContext) -> Executor:
     ex = Executor(ctx)
     ex.register(ShowRequest, _show)
@@ -83,4 +90,5 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(VersionRequest, _version)
     ex.register(LogRequest, _log)
     ex.register(LogClearRequest, _log_clear)
+    ex.register(InitRequest, _init)
     return ex

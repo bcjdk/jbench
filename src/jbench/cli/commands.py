@@ -7,7 +7,7 @@ from typing import Literal
 import click
 
 from ..errors import ExitCode, JbenchError
-from ..requests import (CommandRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
+from ..requests import (CommandRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
                         SearchRequest, ShowRequest, VersionRequest)
 from ..results import HelpText
 
@@ -139,6 +139,22 @@ def log_(limit):
 def log_clear(force):
     """Clear the action log."""
     return LogClearRequest(force=force)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.option("--site", help="Jira Cloud site, e.g. https://<name>.atlassian.net.")
+@click.option("--email", help="Atlassian account email.")
+@click.option("--token-env", help="Read the API token from this environment variable "
+              "(not stored in the keychain).")
+@click.option("--scoped/--classic", default=None, help="API token type.")
+@click.option("--yes", is_flag=True, help="Replace an existing configuration without asking.")
+@click.option("--import-jira-cli", is_flag=True,
+              help="Take site and login (only) from a jira-cli config.")
+@common_options()
+def init(site, email, token_env, scoped, yes, import_jira_cli):
+    """Set up jbench for a Jira Cloud site (verifies before saving)."""
+    return InitRequest(site=site, email=email, token_env=token_env, scoped=scoped, yes=yes,
+                       import_jira_cli=import_jira_cli)
 
 
 def parse_line(args: list[str]) -> Parsed:

@@ -157,6 +157,7 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
     if isinstance(result, InitDone):
         ident = result.identity
         return "\n".join([f"Signed in as {sanitize(ident.display_name)} on {sanitize(ident.site_host)}"]
+                         + [sanitize(n) for n in result.notes]
                          + [f"warning: {sanitize(w)}" for w in result.warnings])
     return str(result)
 
