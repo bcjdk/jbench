@@ -101,3 +101,8 @@ def test_classic_api_base_is_site():
 def test_token_env_rejected(name):
     with pytest.raises(ValidationError):
         make(token_env=name)
+
+
+def test_token_env_re_public():
+    from jbench.config import TOKEN_ENV_RE
+    assert TOKEN_ENV_RE.fullmatch("JBENCH_API_TOKEN") and not TOKEN_ENV_RE.fullmatch("lower")

@@ -322,3 +322,51 @@ async def test_init_config_write_failure_removes_new_token(monkeypatch):
     assert config_path().read_bytes() == before
     assert keyring.get_password("jbench", f"{CLOUD}:{ACCOUNT}") is None
     assert keyring.get_password("jbench", f"{old.cloud_id}:{old.account_id}") == "old-token"
+
+
+async def test_init_env_token_newline_roundtrips_to_get_token():
+    from jbench.secrets import get_token
+    env = {"JBENCH_TEST_TOKEN": TOKEN + "\n"}
+    r = router()
+    await service(r, env=env).run(env_req(), ScriptedUi(interactive=False))
+    assert get_token(load_config(), env=env) == TOKEN
+    sent = r["search"].calls[0].request.headers["authorization"]
+    import base64
+    assert base64.b64decode(sent.split()[1]).decode() == f"user@example.com:{TOKEN}"
+
+
+async def test_init_cancel_at_old_token_confirm_keeps_commit():
+    from jbench.errors import Cancelled
+
+    class CancelOnSecondConfirm(ScriptedUi):
+        async def confirm(self, prompt):
+            if "Remove" in prompt:
+                self.prompts.append(prompt)
+                raise Cancelled()
+            return await super().confirm(prompt)
+
+    old = previous_config()
+    ui = CancelOnSecondConfirm(texts=["user@example.com", TOKEN], choices=[0], confirms=[True])
+    done = await service(router(), env={}).run(InitRequest(site=SITE), ui)
+    assert load_config().account_id == ACCOUNT and done.identity.account_id == ACCOUNT
+    assert keyring.get_password("jbench", f"{old.cloud_id}:{old.account_id}") == "old-token"
+    assert any("previous" in n and "kept" in n for n in done.notes)
+    lines = ActionLog(identity_dir("data", done.identity) / "actions.log").lines(10)
+    assert ActionLog.parse(lines[0])["action"] == "identity"
+
+
+async def test_init_handler_resets_context_even_on_failure(monkeypatch):
+    from jbench.context import AppContext
+    from jbench.executor import default_executor
+    from jbench.services.init import InitService as Svc
+
+    async def boom(self, req, ui):
+        raise JbenchError(ExitCode.AUTH, "auth_failed", "x")
+
+    monkeypatch.setattr(Svc, "run", boom)
+    ctx = AppContext(config_loader=lambda: None)
+    calls = []
+    monkeypatch.setattr(ctx, "reset", lambda: calls.append(1))
+    with pytest.raises(JbenchError):
+        await default_executor(ctx).run(InitRequest(), ScriptedUi(interactive=False))
+    assert calls == [1]

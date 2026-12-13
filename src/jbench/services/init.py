@@ -10,7 +10,7 @@ import yaml
 
 from ..actionlog import ActionLog, new_op_id
 from ..config import (
-    _ENV_RE,
+    TOKEN_ENV_RE,
     Config,
     config_path,
     identity_dir,
@@ -74,7 +74,7 @@ class InitService:
         if req.import_jira_cli:
             server, login = await asyncio.to_thread(_read_jira_cli, self._jira_cli_path())
             site, email = site or server, email or login
-        if req.token_env is not None and not _ENV_RE.fullmatch(req.token_env):
+        if req.token_env is not None and not TOKEN_ENV_RE.fullmatch(req.token_env):
             raise JbenchError(ExitCode.USAGE, "usage", "--token-env must be an environment variable name")
         if previous is not None and not req.yes and not await ui.confirm(
                 f"Replace the existing configuration for {previous.display_name} on "
@@ -146,13 +146,21 @@ class InitService:
             raise
 
         warnings: list[str] = []
-        if (previous is not None and _key(previous.identity) != _key(identity) and ui.interactive
-                and await ui.confirm(f"Remove the stored API token for the previous account "
-                                     f"{previous.display_name} on {previous.site_host}?")):
-            try:
-                await asyncio.to_thread(delete_token, previous.identity)
-            except JbenchError as e:
-                warnings.append(f"could not remove the previous token: {e.message}")
+        notes: list[str] = []
+        if previous is not None and _key(previous.identity) != _key(identity) and ui.interactive:
+            try:  # config is already committed: a cancelled answer means "keep it"
+                remove = await ui.confirm(f"Remove the stored API token for the previous account "
+                                          f"{previous.display_name} on {previous.site_host}?")
+            except (Cancelled, NeedsInput):
+                remove = False
+            if remove:
+                try:
+                    await asyncio.to_thread(delete_token, previous.identity)
+                except JbenchError as e:
+                    warnings.append(f"could not remove the previous token: {e.message}")
+            else:
+                notes.append(f"The previous account's token ({previous.display_name} on "
+                             f"{previous.site_host}) was kept in the keychain.")
 
         # 7: identity event; config stays committed if logging fails.
         def log() -> None:
@@ -165,8 +173,8 @@ class InitService:
             warnings.append("signed in, but the identity event could not be written to the action log")
 
         # 8
-        notes = [("Board columns follow Jira status categories; per-project mapping can be "
-                  f"edited in {config_path()}.")]
+        notes.append("Board columns follow Jira status categories; per-project mapping can be "
+                     f"edited in {config_path()}.")
         return InitDone(identity=identity, warnings=warnings, notes=notes)
 
 

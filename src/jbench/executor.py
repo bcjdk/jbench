@@ -75,9 +75,10 @@ async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
 
 async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.init import InitService
-    done = await InitService(env=ctx.env).run(req, ui)
-    ctx.reset()  # never keep using the previous identity's config, adapter or log
-    return done
+    try:
+        return await InitService(env=ctx.env).run(req, ui)
+    finally:
+        ctx.reset()  # never keep using the previous identity's config, adapter or log
 
 
 def default_executor(ctx: AppContext) -> Executor:

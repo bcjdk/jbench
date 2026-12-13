@@ -26,7 +26,7 @@ def _keychain(op: Callable[[], T]) -> T:
 
 
 def get_token(cfg: Config, env: Mapping[str, str] = os.environ) -> str:
-    token = env.get(cfg.token_env)
+    token = (env.get(cfg.token_env) or "").strip()  # init verifies the stripped value
     if not token:
         token = _keychain(lambda: keyring.get_password(SERVICE, _account(cfg)))
     if not token:

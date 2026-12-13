@@ -16,7 +16,7 @@ from .models import Identity
 # ASCII-only validation (fullmatch); ids become path components, so keep them strict.
 CLOUD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
 ACCOUNT_RE = re.compile(r"[A-Za-z0-9:_-]{1,128}", re.ASCII)
-_ENV_RE = re.compile(r"[A-Z_][A-Z0-9_]*", re.ASCII)
+TOKEN_ENV_RE = re.compile(r"[A-Z_][A-Z0-9_]*", re.ASCII)
 
 
 
@@ -56,7 +56,7 @@ class Config(BaseModel):
     @field_validator("token_env")
     @classmethod
     def _token_env(cls, v: str) -> str:
-        return _check(_ENV_RE, v, "token_env")
+        return _check(TOKEN_ENV_RE, v, "token_env")
 
     @model_validator(mode="after")
     def _api_base(self):

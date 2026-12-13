@@ -48,3 +48,18 @@ def test_keychain_unavailable():
         assert e.value.code == ExitCode.AUTH and e.value.category == "keychain_unavailable"
         assert "JBENCH_API_TOKEN" in e.value.message
         assert "leaked" not in e.value.message
+
+
+def test_env_token_whitespace_stripped():
+    cfg = make()
+    assert get_token(cfg, env={"JBENCH_API_TOKEN": "  tok\n"}) == "tok"
+
+
+def test_env_token_all_whitespace_is_unset():
+    cfg = make()
+    store_token(cfg.identity, "from-keychain")
+    assert get_token(cfg, env={"JBENCH_API_TOKEN": " \n"}) == "from-keychain"
+    delete_token(cfg.identity)
+    with pytest.raises(JbenchError) as e:
+        get_token(cfg, env={"JBENCH_API_TOKEN": "\t"})
+    assert e.value.category == "no_token"
