@@ -45,16 +45,22 @@ def _unq(v: str) -> str:
 
 @contextlib.contextmanager
 def _lock(path: Path):
-    """Exclusive inter-process lock on <path>.lock, held across append and prune/clear."""
+    """Exclusive inter-process lock on <path>.lock, held across append and prune/clear.
+
+    Not re-entrant: never call append while holding it."""
     fd = os.open(f"{path}.lock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
         if sys.platform == "win32":
             import msvcrt  # ponytail: untested in CI (macOS/Linux only)
             msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+            yield
     finally:
         os.close(fd)  # closing releases the lock
 
@@ -78,8 +84,8 @@ class ActionLog:
         with _lock(self.path):
             fd = os.open(self.path, os.O_APPEND | os.O_CREAT | os.O_RDWR, 0o600)
             try:
-                size = os.fstat(fd).st_size
-                if size and os.pread(fd, 1, size - 1) != b"\n":
+                if os.fstat(fd).st_size and (os.lseek(fd, -1, os.SEEK_END),
+                                             os.read(fd, 1))[1] != b"\n":
                     data = b"\n" + data  # torn last line: don't glue onto it
                 if os.write(fd, data) != len(data):  # single write; O_APPEND
                     raise OSError("short write to action log")

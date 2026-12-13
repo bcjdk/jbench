@@ -191,3 +191,13 @@ def test_op_id_sortable_across_old_wrap():
 def test_bad_keys_rejected(tmp_path, key):
     with pytest.raises(ValueError):
         mk(tmp_path).append("A", "x", "sent", **{key: "v"})
+
+
+def test_append_without_pread(tmp_path, monkeypatch):
+    monkeypatch.delattr(os, "pread", raising=False)
+    log = mk(tmp_path)
+    log.append("P1", "create", "sent")
+    with open(log.path, "ab") as f:
+        f.write(b"torn")
+    log.append("P2", "create", "confirmed")
+    assert len(log.lines(10)) == 3 and log.unresolved_ops() == ["P1"]
