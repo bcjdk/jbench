@@ -1,0 +1,101 @@
+"""Security boundary: sanitize Jira text, build Jira links, decide link mode."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Mapping
+from typing import Literal
+
+from rich.cells import cell_len
+
+LinkMode = Literal["auto", "always", "never"]
+
+_SITE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net")
+_ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
+_PROJECT = re.compile(r"[A-Z][A-Z0-9_]+")
+
+_TO_SPACE = {"\n", "\r", "\t", " ", " "}
+_DROP = {"﻿", "؜", "‎", "‏"} | {
+    chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))
+}
+
+
+def sanitize(text: str) -> str:
+    out = []
+    for ch in text:
+        if ch in _TO_SPACE:
+            out.append(" ")
+        elif ch in _DROP or unicodedata.category(ch) == "Cc":
+            continue
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _url(site: str, key: str, pattern: re.Pattern[str]) -> str | None:
+    if _SITE.fullmatch(site) and pattern.fullmatch(key):
+        return f"https://{site}/browse/{key}"
+    return None
+
+
+def issue_url(site: str, key: str) -> str | None:
+    return _url(site, key, _ISSUE)
+
+
+def project_url(site: str, key: str) -> str | None:
+    return _url(site, key, _PROJECT)
+
+
+def osc8(url: str, text: str) -> str:
+    return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+
+
+_MODES = ("auto", "always", "never")
+
+
+def resolve_link_mode(
+    flag: str | None, env: Mapping[str, str], config_mode: str | None
+) -> LinkMode:
+    for candidate in (flag, env.get("JBENCH_LINKS"), config_mode):
+        if candidate in _MODES:
+            return candidate  # type: ignore[return-value]
+    return "auto"
+
+
+def links_enabled(mode: str, is_tty: bool, env: Mapping[str, str]) -> bool:
+    if mode == "always":
+        return True
+    if mode != "auto" or not is_tty:
+        return False
+    term = env.get("TERM", "")
+    if term == "dumb" or env.get("TMUX") or env.get("STY"):
+        return False
+    if term.startswith(("screen", "tmux")):
+        return False
+    try:
+        vte = int(env.get("VTE_VERSION", "0"))
+    except ValueError:
+        vte = 0
+    return (
+        env.get("TERM_PROGRAM") in {"iTerm.app", "WezTerm", "vscode", "ghostty"}
+        or bool(env.get("KITTY_WINDOW_ID"))
+        or bool(env.get("WT_SESSION"))
+        or vte >= 5000
+    )
+
+
+def fit(text: str, width: int) -> str:
+    """Truncate with an ellipsis / pad to exactly `width` terminal cells."""
+    if width <= 0:
+        return ""
+    if cell_len(text) <= width:
+        return text + " " * (width - cell_len(text))
+    out, used = "", 0
+    for ch in text:
+        w = cell_len(ch)
+        if used + w > width - 1:
+            break
+        out, used = out + ch, used + w
+    # pad before the ellipsis so a wide char that didn't fit keeps the width exact
+    return out + " " * (width - 1 - used) + "…"
