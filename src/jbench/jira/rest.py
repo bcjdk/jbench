@@ -135,6 +135,8 @@ class RestJira:
         if token is not None and not isinstance(token, str):
             raise JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an unreadable response")
         token = _s(token) or None
+        if d.get("isLast") is False and not token:
+            raise JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an incomplete page without a continuation token")
         return SearchPage(issues=[issue_from_json(i) for i in d.get("issues", [])],
                           next_page_token=token, is_last=bool(d.get("isLast", True)) or not token)
 

@@ -110,8 +110,14 @@ async def test_non_string_next_page_token_is_bad_response():
     assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
 
 
-async def test_not_last_without_token_is_treated_as_last():
-    page = await _search_with({"issues": [], "isLast": False})
+async def test_explicit_not_last_without_token_is_bad_response():
+    with pytest.raises(JbenchError) as e:
+        await _search_with({"issues": [], "isLast": False})
+    assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+
+
+async def test_missing_is_last_without_token_is_last():
+    page = await _search_with({"issues": []})
     assert page.is_last and page.next_page_token is None
 
 
