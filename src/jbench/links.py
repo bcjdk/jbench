@@ -11,9 +11,9 @@ from rich.cells import cell_len
 
 LinkMode = Literal["auto", "always", "never"]
 
-_SITE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net")
-_ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
-_PROJECT = re.compile(r"[A-Z][A-Z0-9_]+")
+_SITE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", re.ASCII)
+_ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+", re.ASCII)
+_PROJECT = re.compile(r"[A-Z][A-Z0-9_]+", re.ASCII)
 
 _TO_SPACE = {"\n", "\r", "\t", " ", " "}
 _DROP = {"﻿", "؜", "‎", "‏"} | {

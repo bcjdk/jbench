@@ -102,3 +102,19 @@ def test_fit_pad_and_exact():
     assert fit("abcd", 4) == "abcd"
     assert fit("abcde", 4) == "abc…"
     assert fit("x", 0) == ""
+
+
+def test_issue_url_rejects_non_ascii():
+    assert issue_url("example.atlassian.net", "DEMO-١") is None
+    assert issue_url("example.atlassian.net", "DÉMO-1") is None
+    assert project_url("example.atlassian.net", "DÉMO") is None
+    assert issue_url("exämple.atlassian.net", "DEMO-1") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a\x9b31mb", "\x1b]8;;https://evil.example\x1b\\x\x1b]8;;\x1b\\"],
+)
+def test_sanitize_no_esc_or_c1(text):
+    out = sanitize(text)
+    assert not any(c == "\x1b" or "\x80" <= c <= "\x9f" for c in out)
