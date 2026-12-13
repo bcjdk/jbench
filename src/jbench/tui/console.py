@@ -1,0 +1,78 @@
+from typing import ClassVar
+
+from rich.text import Text
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.widget import Widget
+from textual.widgets import Input, RichLog
+from textual.worker import Worker
+
+from ..cli.commands import parse_line, split_line
+from ..cli.render import render, render_error
+from ..errors import Cancelled, JbenchError
+from ..executor import Executor
+from .tui_ui import TuiUi
+
+BUSY = "busy: a command is running (ctrl+c to cancel)"
+
+
+class ConsoleInput(Input):
+    # Priority so it beats Input's own ctrl+c (copy) binding.
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+c", "app.cancel_command", "Cancel command", priority=True),
+    ]
+
+
+class Console(Widget):
+    DEFAULT_CSS = """
+    Console { height: 1fr; }
+    Console > RichLog { height: 1fr; }
+    """
+
+    def __init__(self, executor: Executor, **kw):
+        super().__init__(**kw)
+        self.executor = executor
+        self._worker: Worker | None = None
+
+    def compose(self) -> ComposeResult:
+        yield RichLog(id="console-output", wrap=True, markup=False, highlight=False)
+        yield ConsoleInput(placeholder="jbench command (help)", id="console-input")
+
+    def log_line(self, text: str) -> None:
+        # Always a literal Text: Jira content must never be parsed as markup.
+        self.query_one("#console-output", RichLog).write(Text(text))
+
+    @property
+    def busy(self) -> bool:
+        return self._worker is not None and not self._worker.is_finished
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        line = event.value.strip()
+        if not line:
+            return
+        if self.busy:
+            self.log_line(BUSY)  # input text is kept
+            return
+        event.input.value = ""
+        self.log_line(f"> {line}")
+        self._worker = self.run_worker(self._run(line), group="command", exit_on_error=False)
+
+    async def _run(self, line: str) -> None:
+        try:
+            parsed = parse_line(split_line(line))
+            if parsed.help is not None:
+                self.log_line(parsed.help.text)
+                return
+            result = await self.executor.run(parsed.request, TuiUi(self.app))
+            self.log_line(render(result, parsed.output, None, links=False))
+        except Cancelled:
+            self.log_line("cancelled")
+        except JbenchError as e:
+            self.log_line(render_error(e, as_json=False))
+        except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
+            self.log_line(f"error: {e}")
+
+    def cancel(self) -> None:
+        if self.busy:
+            self._worker.cancel()  # TuiUi.choose dismisses any open prompt
+            self.log_line("cancelled")

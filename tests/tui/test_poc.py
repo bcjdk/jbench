@@ -1,0 +1,218 @@
+"""Slice 0 PoC: shared Click-parse -> async Executor -> Ui port inside Textual."""
+import asyncio
+
+import click
+import pytest
+from textual.widgets import ListView, RichLog
+
+from jbench.cli.commands import Parsed, cli
+from jbench.context import AppContext
+from jbench.jira.fake import FakeJira
+from jbench.requests import CommandRequest, ShowRequest
+from jbench.results import IssueDetail, Message
+from jbench.tui.app import JbenchApp
+from tests.helpers import DEMO, ME, mk
+
+SIZE = (100, 24)
+BUSY = "busy: a command is running (ctrl+c to cancel)"
+
+
+def make_app(**fake_kw) -> tuple[JbenchApp, FakeJira]:
+    issues = fake_kw.pop("issues", None) or [mk(n, assignee=ME) for n in (1, 2, 3)]
+    fake = FakeJira(issues, [DEMO], **fake_kw)
+    return JbenchApp(AppContext.for_tests(fake)), fake
+
+
+def log_text(app) -> str:
+    return "\n".join(s.text for s in app.query_one("#console-output", RichLog).lines)
+
+
+async def wait_for(pilot, cond, timeout: float = 10.0) -> None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not cond():
+        assert loop.time() < end, "condition not met within 10 s"
+        await pilot.pause(0.05)
+
+
+def running(app) -> bool:
+    return any(w.group == "command" and not w.is_finished for w in app.workers)
+
+
+async def submit(pilot, line: str) -> None:
+    pilot.app.query_one("#console-input").value = line
+    await pilot.press("enter")
+
+
+async def board_loaded(pilot) -> ListView:
+    board = pilot.app.query_one("#board", ListView)
+    await wait_for(pilot, lambda: len(board.children) == 3)
+    return board
+
+
+class PocPrompt(CommandRequest):
+    needs = "none"
+
+
+async def _poc_handler(req, ctx, ui):
+    return Message(text=f"picked {await ui.choose('Pick one', ['a', 'b', 'c'])}")
+
+
+@pytest.fixture
+def poc_prompt():
+    @click.command("poc-prompt")
+    def cmd():
+        return Parsed(request=PocPrompt())
+
+    cli.add_command(cmd)
+    yield lambda app: app.executor.register(PocPrompt, _poc_handler)
+    cli.commands.pop("poc-prompt")
+    # The executor registry is per app instance; nothing global to restore.
+
+
+async def test_console_help():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "help")
+        await wait_for(pilot, lambda: "Show one issue." in log_text(app))
+        assert "Usage: jbench" in log_text(app)
+
+
+async def test_console_usage_error_keeps_running():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show")
+        await wait_for(pilot, lambda: "error: Missing argument 'KEY'." in log_text(app))
+        await submit(pilot, "nope")
+        await wait_for(pilot, lambda: "error: No such command 'nope'." in log_text(app))
+        await submit(pilot, "help")
+        await wait_for(pilot, lambda: "Show one issue." in log_text(app))
+        assert app.is_running
+
+
+async def test_console_unbalanced_quote_is_usage_error():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, 'show "DEMO-1')
+        await wait_for(pilot, lambda: "error: unbalanced quotes" in log_text(app))
+        assert app.is_running
+
+
+async def test_console_async_command():
+    app, fake = make_app(delay=0.2)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: "DEMO-1  s  [To Do]" in log_text(app))
+        assert ("get_issue", "DEMO-1") in fake.calls
+        assert not running(app)
+
+
+async def test_overlay_prompt(poc_prompt):
+    app, _ = make_app()
+    poc_prompt(app)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "poc-prompt")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        await pilot.press("down", "enter")
+        await wait_for(pilot, lambda: "picked 1" in log_text(app))
+        assert len(app.screen_stack) == 1
+
+
+async def test_overlay_escape_cancels(poc_prompt):
+    app, _ = make_app()
+    poc_prompt(app)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "poc-prompt")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: "cancelled" in log_text(app))
+        await wait_for(pilot, lambda: not running(app))
+        assert len(app.screen_stack) == 1
+        assert "picked" not in log_text(app)
+
+
+async def test_cancel_while_prompt_open(poc_prompt):
+    app, _ = make_app()
+    poc_prompt(app)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "poc-prompt")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 1)
+        await wait_for(pilot, lambda: not running(app))
+        assert "cancelled" in log_text(app)
+        assert "picked" not in log_text(app)
+        assert app.is_running
+
+
+async def test_cancel_running_command():
+    app, _ = make_app(delay=30)
+    async with app.run_test(size=SIZE) as pilot:
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: "cancelled" in log_text(app) and not running(app))
+        assert loop.time() - start < 30
+        assert "DEMO-1  s" not in log_text(app)
+        assert app.is_running
+
+
+async def test_second_command_rejected_while_busy():
+    app, _ = make_app(delay=30)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        await submit(pilot, "show DEMO-2")
+        await wait_for(pilot, lambda: BUSY in log_text(app))
+        assert app.query_one("#console-input").value == "show DEMO-2"
+        assert running(app)
+
+
+async def _assert_board_navigable_while_running(pilot, app) -> None:
+    board = await board_loaded(pilot)
+    await submit(pilot, "show DEMO-1")
+    await wait_for(pilot, lambda: running(app))
+    board.focus()
+    before = board.index
+    await pilot.press("down")
+    await wait_for(pilot, lambda: board.index != before)
+    assert running(app), "highlight must change while the command is still running"
+    await wait_for(pilot, lambda: "DEMO-1  s  [To Do]" in log_text(app))
+
+
+async def test_navigation_during_command():
+    app, _ = make_app(delay=2)
+    async with app.run_test(size=SIZE) as pilot:
+        await _assert_board_navigable_while_running(pilot, app)
+
+
+async def test_navigation_during_blocking_adapter():
+    app, fake = make_app(blocking_delay=2)
+
+    async def show_via_thread(req, ctx, ui):
+        # Blocking I/O inside async code goes through asyncio.to_thread (plan rule).
+        issue = await asyncio.to_thread(asyncio.run, fake.get_issue(req.key))
+        return IssueDetail(issue=issue)
+
+    app.executor.register(ShowRequest, show_via_thread)
+    async with app.run_test(size=SIZE) as pilot:
+        await _assert_board_navigable_while_running(pilot, app)
+
+
+async def test_console_renders_markup_literally():
+    summary = "[bold]x[/bold] [@click=app.quit]y[/]"
+    app, _ = make_app(issues=[mk(1, summary=summary, assignee=ME)])
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        expected = f"DEMO-1  {summary}  [To Do]"
+        await wait_for(pilot, lambda: expected in log_text(app))
+        out = app.query_one("#console-output", RichLog)
+        row = next(i for i, s in enumerate(out.lines) if s.text == expected)
+        col = expected.index("]y[") + 1
+        region, content = out.region, out.content_region
+        offset = (content.x - region.x + col, content.y - region.y + row - int(out.scroll_y))
+        await pilot.click(out, offset=offset)
+        await pilot.pause()
+        assert app.is_running and app.return_code is None
