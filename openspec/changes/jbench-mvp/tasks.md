@@ -14,11 +14,11 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 
 ## 2. Slice 1 — Init and read-only cross-project CLI
 
-- [ ] 2.1 Sanitizer, resolver, OSC 8, link detection (plan Task 6) — verify `tests/test_links.py` passes
-- [ ] 2.2 Human/JSON/CSV renderers (plan Task 7) — verify `tests/cli/test_render.py` passes
-- [ ] 2.3 Config, identity paths, token storage (plan Task 8) — verify `tests/test_config.py tests/test_secrets.py` pass
-- [ ] 2.4 Destination trust and REST client foundation (plan Task 9) — verify `tests/test_trust.py tests/jira/test_rest_client.py` pass
-- [ ] 2.5 REST read endpoints and adapter contract (plan Task 10) — verify `tests/jira` passes for both adapters
+- [x] 2.1 Sanitizer, resolver, OSC 8, link detection (plan Task 6) — verify `tests/test_links.py` passes
+- [x] 2.2 Human/JSON/CSV renderers (plan Task 7) — verify `tests/cli/test_render.py` passes
+- [x] 2.3 Config, identity paths, token storage (plan Task 8) — verify `tests/test_config.py tests/test_secrets.py` pass
+- [x] 2.4 Destination trust and REST client foundation (plan Task 9) — verify `tests/test_trust.py tests/jira/test_rest_client.py` pass
+- [x] 2.5 REST read endpoints and adapter contract (plan Task 10) — verify `tests/jira` passes for both adapters
 - [ ] 2.6 Workload service and read commands (plan Task 11) — verify `tests/services tests/cli` pass
 - [ ] 2.7 Action log and `log` command (plan Task 12) — verify `tests/test_actionlog.py` passes
 - [ ] 2.8 `jbench init` (plan Task 13) — verify `tests/services/test_init.py` passes
