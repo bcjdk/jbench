@@ -7,7 +7,7 @@ from typing import Literal
 import click
 
 from ..errors import ExitCode, JbenchError
-from ..requests import (CommandRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
+from ..requests import (CommandRequest, DoctorRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
                         SearchRequest, ShowRequest, VersionRequest)
 from ..results import HelpText
 
@@ -155,6 +155,13 @@ def init(site, email, token_env, scoped, yes, import_jira_cli):
     """Set up jbench for a Jira Cloud site (verifies before saving)."""
     return InitRequest(site=site, email=email, token_env=token_env, scoped=scoped, yes=yes,
                        import_jira_cli=import_jira_cli)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@common_options(read=True)
+def doctor():
+    """Check configuration, token, connectivity and identity."""
+    return DoctorRequest()
 
 
 def parse_line(args: list[str]) -> Parsed:

@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from .context import AppContext
 from .errors import ExitCode, JbenchError
 from . import __version__
-from .requests import (CommandRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
+from .requests import (CommandRequest, DoctorRequest, InitRequest, ListRequest, LogClearRequest, LogRequest, OpenRequest, ProjectsRequest,
                        SearchRequest, ShowRequest, VersionRequest)
 from .results import LogLines, Message, Result
 from .services.workload import WorkloadService
@@ -73,6 +73,11 @@ async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
     return Message(text="Action log cleared")
 
 
+async def _doctor(req: DoctorRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.doctor import DoctorService
+    return await DoctorService(ctx).run()
+
+
 async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.init import InitService
     try:
@@ -92,4 +97,5 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(LogRequest, _log)
     ex.register(LogClearRequest, _log_clear)
     ex.register(InitRequest, _init)
+    ex.register(DoctorRequest, _doctor)
     return ex
