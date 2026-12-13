@@ -35,7 +35,7 @@ Every reference reachable by mouse SHALL be reachable by keyboard.
 - **THEN** that issue opens in the browser
 
 ### Requirement: Clean structured output
-`--json` and `--csv` output and any output to a non-TTY SHALL contain no terminal escape sequences. JSON SHALL include a `url` field for each entity with a resolvable destination.
+`--json` and `--csv` output SHALL never contain terminal escape sequences, and human output to a non-TTY SHALL contain none unless the user explicitly requested `--links=always`. CSV cells beginning with `=`, `+`, `-` or `@` SHALL be prefixed so spreadsheets do not evaluate them. JSON SHALL include a `url` field for each entity with a resolvable destination.
 
 #### Scenario: JSON
 - **WHEN** `jbench list --json` runs in an OSC 8-capable terminal

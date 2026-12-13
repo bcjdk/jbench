@@ -17,11 +17,11 @@ Initialize jbench against a Jira Cloud site safely, store credentials securely, 
 - **THEN** init completes without prompting and exits 0
 
 ### Requirement: Destination trust before credentials
-jbench SHALL NOT send credentials to a host other than an `https` `*.atlassian.net` site origin or `https://api.atlassian.com/ex/jira/{cloudId}`, unless the user explicitly allowed another host with `--allow-host` and confirmed it. Before sending credentials, jbench SHALL perform an unauthenticated preflight confirming the site's cloud ID and base URL. Authenticated requests SHALL NOT follow redirects.
+jbench SHALL NOT send credentials to a host other than an `https` `*.atlassian.net` site origin or `https://api.atlassian.com/ex/jira/{cloudId}`. Before sending credentials, jbench SHALL perform an unauthenticated preflight confirming the site's cloud ID and base URL. Cloud and account identifiers SHALL be validated before use in file paths or URLs. Authenticated requests SHALL NOT follow redirects.
 
 #### Scenario: Non-Atlassian host refused
-- **WHEN** the user enters `https://jira.example.org` without `--allow-host`
-- **THEN** init refuses before any credential is sent and explains the override
+- **WHEN** the user enters `https://jira.example.org`
+- **THEN** init refuses before any network request and explains that only `*.atlassian.net` Jira Cloud sites are supported
 
 #### Scenario: Redirect during authenticated request
 - **WHEN** an authenticated request receives a redirect response

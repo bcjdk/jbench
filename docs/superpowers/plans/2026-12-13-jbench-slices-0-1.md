@@ -4,422 +4,371 @@
 
 **Goal:** Prove the shared command engine inside a Textual TUI (slice 0), then ship `jbench init`, `doctor` and the read-only cross-project CLI (`list`, `projects`, `search`, `show`, `open`, `log`) with safe credentials, identity scoping, Jira links and a stable scripting contract (slice 1).
 
-**Architecture:** One Python package (`src/jbench`). Click only parses argv/console lines into typed `CommandRequest` models; one async `Executor` runs application services against a `JiraAdapter` (REST or fake); a `Ui` port handles prompts (`TtyUi` for the CLI, `TuiUi` for Textual overlays); renderers turn typed results into human/OSC 8, JSON or CSV output.
+**Architecture:** One Python package (`src/jbench`). Click only parses argv/console lines into typed `CommandRequest` models; one async `Executor` runs handlers against a lazily-built `AppContext` (config, token, adapter, action log); a `Ui` port handles prompts (`TtyUi` for the CLI, `TuiUi` for Textual overlays); renderers turn typed results into human/OSC 8, JSON or CSV output.
 
-**Tech Stack:** Python ≥ 3.12, uv, Click, Textual, httpx, Pydantic v2, platformdirs, keyring, tomli-w; dev: pytest, pytest-asyncio, respx, ruff.
+**Tech Stack:** Python ≥ 3.12, uv (dependency groups), Click 8.x, Textual (pin `~=` to the version resolved in Task 1), httpx, Pydantic v2, platformdirs, keyring, tomli-w, PyYAML (jira-cli import only); dev: pytest, pytest-asyncio, respx, ruff.
 
-**Spec:** `docs/superpowers/specs/2026-12-13-jbench-design.md` (revision 2, approved). Behavioural specs: `openspec/changes/jbench-mvp/specs/`. Executors read the design sections cited in each task.
+**Spec:** `docs/superpowers/specs/2026-12-13-jbench-design.md` (revision 2, approved). Behavioural specs: `openspec/changes/jbench-mvp/specs/`. Plan revision 2 incorporates the independent plan review (findings P1–P22, disposition at the end).
 
 ## Global Constraints
 
-- Python floor 3.12; build with `uv`; src layout `src/jbench`, tests in `tests/`.
-- Jira Cloud only; REST API v3; **no live Jira calls of any kind** — all tests use `FakeJira` or `respx` with synthetic fixtures.
-- Synthetic data only: site `example.atlassian.net`, projects `DEMO`, `OPS`, `WEB`, emails `user@example.com`. No real names, orgs, hosts or paths anywhere.
-- Secrets: never in config, logs, action log, history, cache, error text, fixtures. Token sources: OS keychain or env var only (no token commands).
-- Untrusted Jira text: always passed through `links.sanitize()` and rendered literally (never as Rich/Textual markup).
-- Exit codes (public contract, design §4.7): 0 ok, 1 internal, 2 usage, 3 input required, 4 auth/identity/trust, 5 permission, 6 not found, 7 changed in Jira, 8 rejected by validation, 9 partial, 10 outcome unknown, 11 network/safe to retry, 12 acknowledged-details-unavailable. KeyboardInterrupt → 130.
-- stdout = result data only; stderr = diagnostics. `--json`/`--csv`/non-TTY output contains no `\x1b`.
-- Env vars: `JBENCH_API_TOKEN` (default token var), `JBENCH_LINKS` (`auto|always|never`), `JBENCH_CONTEXT` (later slices).
-- Site host regex `^[a-z0-9][a-z0-9-]*\.atlassian\.net$`; issue key regex `^[A-Z][A-Z0-9_]+-\d+$`; project key regex `^[A-Z][A-Z0-9_]+$`.
-- Local files per identity under `<platformdir>/jbench/<cloudId>-<accountId>/`; dirs 0700, files 0600 (POSIX).
-- Keychain service `jbench`, account `<cloudId>:<accountId>`.
+- Python floor 3.12; `uv`; src layout `src/jbench`, tests in `tests/`.
+- Jira Cloud only; REST API v3. **No live Jira calls**: an autouse test fixture (Task 1) blocks real network, keyring and platform directories for every test; `respx` runs with `assert_all_mocked=True`.
+- Synthetic data only: sites `example.atlassian.net` and `example-b.atlassian.net`, projects `DEMO`, `OPS`, `WEB`, emails `user@example.com`, account IDs like `557058:00000000-0000-0000-0000-0000000000aa` (contains `:` on purpose), cloud IDs as UUIDs `00000000-0000-0000-0000-00000000000N`.
+- Secrets: never in config, logs, action log, history, cache, error text, fixtures. Token sources: OS keychain or env var only.
+- Untrusted Jira text (every string from any Jira response, incl. display names and project names) is sanitized once at the adapter boundary and rendered literally (never as Rich/Textual markup).
+- Blocking I/O (keyring, fsync, `webbrowser.open`, config writes) runs via `asyncio.to_thread` inside async code.
+- Exit codes (design §4.7): 0 ok, 1 internal, 2 usage (incl. not configured, invalid config, insecure URL), 3 input required, 4 auth/identity/destination-trust, 5 permission, 6 not found, 7 changed in Jira, 8 rejected by validation, 9 partial, 10 outcome unknown, 11 not sent / network / safe to retry, 12 acknowledged-details-unavailable, 130 interrupted/cancelled.
+- stdout = result data; stderr = diagnostics. JSON/CSV and non-TTY output contain no `\x1b` unless the user explicitly passed `--links=always`.
+- Link mode precedence: `--links` flag > `JBENCH_LINKS` > config `links` > `auto`.
+- Regexes: site host `^[a-z0-9][a-z0-9-]*\.atlassian\.net$`; issue key `^[A-Z][A-Z0-9_]+-\d+$`; project key `^[A-Z][A-Z0-9_]+$`; cloud ID UUID `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`; account ID `^[A-Za-z0-9:_-]{1,128}$`.
+- Identity directory name: `f"{cloud_id}-{account_id.replace(':', '_')}"` (only after both validated). Dirs 0700, files 0600 (POSIX; mode assertions skipped on Windows).
+- Keychain service `jbench`, account `f"{cloud_id}:{account_id}"`.
+- `--allow-host` (non-`atlassian.net` hosts) is **deferred** from MVP (design §8.1 updated): only `*.atlassian.net` sites are accepted.
 - License MIT. Commit messages end with the repository's attribution line.
 
 ## Review Focus
 
-1. **Sparse Jira payloads** (null assignee, missing `parent`, missing `statusCategory`, unknown issue type, no `hierarchyLevel`) must map without crashing — test `test_issue_from_sparse_payload` in Task 10.
-2. **Wide and odd text** (CJK, emoji, 300-char summaries) in human list output must not break column alignment or OSC 8 sequences — test `test_human_list_wide_chars` in Task 7.
-3. **Keychain unavailable** (headless Linux, no secret service) must give exit 4 with a hint to use `JBENCH_API_TOKEN`, not a traceback — test `test_keychain_unavailable` in Task 8.
-4. **Ctrl+C during a standalone request** must exit 130 with a one-line message, no traceback — test `test_keyboard_interrupt_exit_130` in Task 3.
-5. **Corrupt or hand-edited config.toml** must give a clear message naming the file and `jbench init`, exit 2 — test `test_corrupt_config` in Task 8.
+1. **Sparse or odd Jira payloads** (null assignee/creator/parent, `statusCategory.key = "undefined"`, missing `hierarchyLevel`, timestamps like `2026-12-13T17:02:11.123+0000`) — `test_issue_from_sparse_payload` in Task 10.
+2. **Wide and odd text** (CJK, emoji, 300-char summaries, U+2028) in human list output — `test_human_list_wide_chars` in Task 7.
+3. **Keychain unavailable** (headless Linux) → exit 4 with `JBENCH_API_TOKEN` hint — `test_keychain_unavailable` in Task 8, `test_init_keychain_unavailable_at_commit` in Task 13.
+4. **Ctrl+C during a standalone request** → exit 130, no traceback — `test_keyboard_interrupt_exit_130` in Task 3.
+5. **Corrupt or hand-edited config.toml** → exit 2 naming the file and `jbench init` — `test_corrupt_config` in Task 8.
 
 ---
 
 ## File Structure
 
 ```
-pyproject.toml                    uv project, deps, entry points jbench=jbench.cli.main:run
-LICENSE                           MIT
-README.md                         install, init, usage (synthetic examples)
-.github/workflows/ci.yml          pytest + ruff + openspec-free checks on ubuntu/macos/windows
-docs/verification-register.md     external facts + status (design §7.1)
-docs/support-matrix.md            terminals/shells, verified rows only
-docs/decisions/0001-command-engine.md   slice 0 verdict
+pyproject.toml                    uv project, deps, dependency groups, entry point jbench=jbench.cli.main:run
+LICENSE  README.md  CONTRIBUTING.md  SECURITY.md
+.github/workflows/ci.yml
+docs/verification-register.md  docs/support-matrix.md  docs/troubleshooting.md
+docs/decisions/0001-command-engine.md
 src/jbench/
   __init__.py  __main__.py
-  errors.py        ExitCode, JbenchError, NeedsInput
+  errors.py        ExitCode, JbenchError, NeedsInput, Cancelled
   models.py        Project, IssueRef, Issue, Identity, SearchPage
-  requests.py      CommandRequest models
+  requests.py      CommandRequest models (+ needs)
   results.py       Result models
   ui.py            Ui protocol, TtyUi
-  executor.py      Executor
-  links.py         sanitize, resolver, osc8, link-mode detection, display_width
+  context.py       AppContext (lazy config/token/adapter/actionlog)
+  executor.py      Executor (handler registry)
+  links.py         sanitize, resolver, osc8, link mode
   config.py        Config model, paths, load/save, identity dirs
   secrets.py       token get/store
-  trust.py         site normalisation, host check, preflight
+  trust.py         site normalisation, host check, preflight, id validation
   actionlog.py     ActionLog
-  services/__init__.py   Services container, build_services()
-  services/workload.py   WorkloadService
-  services/init.py       InitService
-  services/doctor.py     DoctorService
-  jira/adapter.py  JiraAdapter protocol
-  jira/rest.py     RestJira
-  jira/fake.py     FakeJira
-  cli/commands.py  Click group → CommandRequest; parse_line()
-  cli/main.py      main(argv) -> int, run()
-  cli/render.py    human/json/csv/error renderers
-  tui/app.py       JbenchApp (slice 0 PoC shell; grown in slice 2)
-  tui/console.py   Console widget
-  tui/tui_ui.py    TuiUi
-tests/  (mirrors modules; fixtures/ holds synthetic JSON)
+  services/workload.py  services/init.py  services/doctor.py
+  jira/adapter.py  jira/rest.py  jira/fake.py
+  cli/commands.py  cli/main.py  cli/render.py
+  tui/app.py  tui/console.py  tui/tui_ui.py
+tests/conftest.py  (autouse isolation)  tests/fixtures/*.json
 ```
 
 ---
 
 ## Slice 0 — Command engine proof of concept
 
-### Task 1: Project scaffold, errors and models
+### Task 1: Project scaffold, test isolation, errors and models
 
 **Files:**
-- Create: `pyproject.toml`, `src/jbench/__init__.py`, `src/jbench/__main__.py`, `src/jbench/errors.py`, `src/jbench/models.py`, `.gitignore` (append `.venv/`, `__pycache__/`, `.DS_Store`)
-- Test: `tests/test_errors.py`, `tests/test_models.py`
+- Create: `pyproject.toml`, `src/jbench/__init__.py`, `src/jbench/__main__.py`, `src/jbench/errors.py`, `src/jbench/models.py`, `tests/conftest.py`; append `.venv/`, `__pycache__/` to `.gitignore`
+- Test: `tests/test_errors.py`, `tests/test_models.py`, `tests/test_isolation.py`
 
 **Interfaces:**
 - Produces:
-  - `class ExitCode(IntEnum)`: `OK=0, INTERNAL=1, USAGE=2, NEEDS_INPUT=3, AUTH=4, PERMISSION=5, NOT_FOUND=6, CONFLICT=7, REJECTED=8, PARTIAL=9, UNKNOWN_OUTCOME=10, NETWORK=11, ACKED_DETAILS_UNAVAILABLE=12, INTERRUPTED=130`
-  - `class JbenchError(Exception)`: `__init__(self, code: ExitCode, category: str, message: str, **extra)`; attrs `code, category, message, extra: dict`
-  - `class NeedsInput(JbenchError)`: code fixed to `NEEDS_INPUT`, category `"needs_input"`
-  - Pydantic (frozen): `Project(id: str, key: str, name: str)`; `IssueRef(key: str, summary: str = "", relation: str = "")`; `Issue(id: str, key: str, summary: str, status: str, status_category: Literal["new","indeterminate","done","unknown"], issue_type: str, hierarchy_level: int | None, project: Project, parent: IssueRef | None = None, assignee_account_id: str | None = None, creator_account_id: str | None = None, updated: datetime, subtasks: list[IssueRef] = [], links: list[IssueRef] = [])`; `Identity(site_host: str, cloud_id: str, account_id: str, display_name: str)`; `SearchPage(issues: list[Issue], next_page_token: str | None)`
+  - `ExitCode(IntEnum)`: `OK=0, INTERNAL=1, USAGE=2, NEEDS_INPUT=3, AUTH=4, PERMISSION=5, NOT_FOUND=6, CONFLICT=7, REJECTED=8, PARTIAL=9, UNKNOWN_OUTCOME=10, NETWORK=11, ACKED_DETAILS_UNAVAILABLE=12, INTERRUPTED=130`
+  - `JbenchError(Exception)`: `__init__(self, code: ExitCode, category: str, message: str, **extra)`; attrs `code, category, message, extra`. `NeedsInput(message)` → `NEEDS_INPUT`, `"needs_input"`. `Cancelled(message="cancelled")` → `INTERRUPTED`, `"cancelled"`.
+  - Pydantic (frozen): `Project(id, key, name)`; `IssueRef(key, summary="", relation="")`; `Issue(id, key, summary, status, status_category: Literal["new","indeterminate","done","unknown"], issue_type, hierarchy_level: int | None, project: Project, parent: IssueRef | None = None, assignee_account_id: str | None = None, creator_account_id: str | None = None, updated: datetime, subtasks: list[IssueRef] = [], links: list[IssueRef] = [])`; `Identity(site_host, cloud_id, account_id, display_name)`; `SearchPage(issues: list[Issue], next_page_token: str | None, is_last: bool)`.
+  - `tests/conftest.py` autouse fixture `_isolate(monkeypatch, tmp_path)`: (a) patches `socket.socket.connect` / `connect_ex` and `socket.create_connection` to raise `RuntimeError("network blocked in tests")` for any non-loopback address; (b) `keyring.set_keyring(<in-memory backend class defined in conftest>)`; (c) patches `platformdirs.user_config_dir`, `user_cache_dir`, `user_data_dir` to return subdirs of `tmp_path` (product code must call them as `platformdirs.user_*_dir(...)` at call time); (d) clears `JBENCH_*` env vars. Fixture `respx_mock` usage elsewhere sets `assert_all_mocked=True`.
+- pyproject: `[project.scripts] jbench = "jbench.cli.main:run"`; `[dependency-groups] dev = [...]`; pytest `asyncio_mode = "auto"`; `click>=8.1,<9`; textual pinned `~=` to the resolved minor.
 
-- [ ] **Step 1: Write failing tests** — `test_exit_codes_match_contract` asserts every value above; `test_needs_input_code` asserts `NeedsInput("x").code == ExitCode.NEEDS_INPUT`; `test_issue_minimal` builds an `Issue` with only required fields and asserts defaults (`parent is None`, `subtasks == []`).
-- [ ] **Step 2: Run** `uv run pytest tests/test_errors.py tests/test_models.py -v` — Expected: FAIL (import errors).
-- [ ] **Step 3: Implement** `pyproject.toml` (deps listed in Tech Stack; `[project.scripts] jbench = "jbench.cli.main:run"`; pytest `asyncio_mode = "auto"`), `errors.py`, `models.py`, `__init__.py` (`__version__ = "0.1.0"`), `__main__.py` (calls `jbench.cli.main.run`).
-- [ ] **Step 4: Run** `uv sync && uv run pytest tests/test_errors.py tests/test_models.py -v` — Expected: PASS.
-- [ ] **Step 5: Commit** `feat: project scaffold, exit codes and core models`
+- [ ] **Step 1: Write failing tests** — `test_exit_codes_match_contract` (every value); `test_needs_input_and_cancelled_codes`; `test_issue_minimal` (defaults); `test_network_blocked` (`httpx.get("https://example.atlassian.net")` raises); `test_keyring_isolated` (`keyring.get_password("jbench","x")` is None and set/get roundtrips in memory); `test_platformdirs_redirected` (`platformdirs.user_config_dir("jbench")` is under `tmp_path`).
+- [ ] **Step 2: Run** `uv run pytest -v` — FAIL (imports).
+- [ ] **Step 3: Implement** the files above; `__version__ = "0.1.0"`.
+- [ ] **Step 4: Run** `uv sync && uv run pytest -v` — PASS.
+- [ ] **Step 5: Commit** `feat: project scaffold, test isolation, exit codes and core models`
 
-### Task 2: Requests, results, Ui port, Executor, minimal FakeJira
+### Task 2: Requests, results, Ui port, AppContext, Executor, FakeJira
 
 **Files:**
-- Create: `src/jbench/requests.py`, `src/jbench/results.py`, `src/jbench/ui.py`, `src/jbench/executor.py`, `src/jbench/jira/adapter.py`, `src/jbench/jira/fake.py`, `src/jbench/services/__init__.py`, `src/jbench/services/workload.py`
-- Test: `tests/test_executor.py`, `tests/test_tty_ui.py`
+- Create: `src/jbench/requests.py`, `results.py`, `ui.py`, `context.py`, `executor.py`, `jira/__init__.py`, `jira/adapter.py`, `jira/fake.py`, `services/__init__.py`, `services/workload.py`
+- Test: `tests/test_executor.py`, `tests/test_tty_ui.py`, `tests/jira/test_fake.py`
 
 **Interfaces:**
-- Consumes: Task 1 models/errors.
+- Consumes: Task 1.
 - Produces:
-  - `requests.py`: Pydantic base `CommandRequest`; `ShowRequest(key: str)`; `ListRequest(created: bool = False, projects: list[str] = [])`; `SearchRequest(text: str)`; `ProjectsRequest(all: bool = False)`; `OpenRequest(ref: str)`; `DoctorRequest()`; `LogRequest(limit: int = 50)`; `InitRequest(site: str | None, email: str | None, token_env: str | None, scoped: bool | None, allow_host: str | None, yes: bool, import_jira_cli: bool)`
-  - `results.py`: `IssueDetail(issue: Issue)`; `IssueList(issues: list[Issue], complete: bool, title: str)`; `ProjectList(projects: list[Project])`; `Opened(url: str)`; `DoctorReport(checks: list[Check])` with `Check(name: str, ok: bool, detail: str)`; `LogLines(lines: list[str])`; `InitDone(identity: Identity)`; `HelpText(text: str)`; type alias `Result`
-  - `ui.py`: `class Ui(Protocol)`: `interactive: bool`; `async def choose(self, title: str, options: list[str]) -> int`; `async def ask_text(self, prompt: str, secret: bool = False) -> str`; `async def confirm(self, prompt: str) -> bool`. `class TtyUi(Ui)`: `__init__(self, interactive: bool)`; when not interactive every method raises `NeedsInput(message=<prompt>)`; interactive uses `click.prompt`/`click.confirm` (`hide_input=secret`) on stderr.
-  - `jira/adapter.py`: `class JiraAdapter(Protocol)` with async `myself() -> tuple[str, str]` (account_id, display_name), `get_issue(key: str) -> Issue`, `search(jql: str, page_token: str | None = None, max_results: int = 100) -> SearchPage`, `list_projects(start_at: int = 0) -> tuple[list[Project], bool]` (projects, is_last)
-  - `jira/fake.py`: `FakeJira(issues: list[Issue], projects: list[Project], account_id: str = "acc-1", display_name: str = "Example User", delay: float = 0.0)`; `fail_next(method: str, error: Exception)`; `get_issue` raises `JbenchError(NOT_FOUND, "not_found", ...)`. `search` supports only the JQL strings defined in Task 11 plus `text ~` (filter by substring).
-  - `services/__init__.py`: `@dataclass Services(adapter: JiraAdapter, workload: WorkloadService, config: Config | None = None, actionlog: ActionLog | None = None)` — `Config`/`ActionLog` are imported under `TYPE_CHECKING` (defined in Tasks 8 and 12)
-  - `services/workload.py`: `WorkloadService(adapter: JiraAdapter, capabilities: dict[str, bool] | None = None)` with `async def show(self, key: str) -> IssueDetail` (others added in Task 11)
-  - `executor.py`: `class Executor: __init__(self, services: Services)`; `async def run(self, request: CommandRequest, ui: Ui) -> Result` dispatching by request type (dict `type → handler`); unknown type → `JbenchError(INTERNAL, ...)`
+  - `requests.py`: base `CommandRequest(BaseModel)` with `needs: ClassVar[Literal["none","config","adapter"]]`. `ShowRequest(key)` adapter; `ListRequest(created=False, projects: list[str]=[])` adapter; `SearchRequest(text)` adapter; `ProjectsRequest(all=False)` adapter; `OpenRequest(ref)` adapter; `LogRequest(limit=50)` config; `LogClearRequest(force=False)` config; `DoctorRequest()` none; `InitRequest(site: str|None=None, email: str|None=None, token_env: str|None=None, scoped: bool|None=None, yes=False, import_jira_cli=False)` none; `VersionRequest()` none.
+  - `results.py`: `IssueDetail(issue)`; `IssueList(issues, complete: bool, truncated: bool = False, title: str)`; `ProjectList(projects)`; `Opened(url)`; `Check(name, ok: bool, detail: str, code: ExitCode | None = None)`; `DoctorReport(checks)` with property `exit_code` = first failing check's `code` (default `INTERNAL`) else `OK`; `LogLines(lines)`; `InitDone(identity, warnings: list[str] = [])`; `HelpText(text)`; `Message(text)`; alias `Result`.
+  - `ui.py`: `Ui(Protocol)`: `interactive: bool`; `async choose(title, options: list[str]) -> int`; `async ask_text(prompt, secret=False) -> str`; `async confirm(prompt) -> bool`. Esc/abort raises `Cancelled`. `TtyUi(interactive: bool)`: non-interactive → every method raises `NeedsInput(prompt)`; interactive → `click.prompt`/`click.confirm` with `err=True`, `hide_input=secret`, run via `asyncio.to_thread`.
+  - `jira/adapter.py`: `JiraAdapter(Protocol)`: `async myself() -> tuple[str, str]`; `async get_issue(key) -> Issue`; `async get_project(key) -> Project`; `async search(jql, page_token=None, max_results=100) -> SearchPage`; `async list_projects(start_at=0) -> tuple[list[Project], bool]`.
+  - `jira/fake.py`: `FakeJira(issues, projects, account_id="557058:00000000-0000-0000-0000-0000000000aa", display_name="Example User", delay=0.0, blocking_delay=0.0, page_size=100)`. `search`: if `jql` in `self.jql_results: dict[str, list[Issue]]` use it; else filter by `creator_account_id == account_id` when `"creator = currentUser()"` in jql, else `assignee_account_id == account_id` when `"assignee = currentUser()"`, and substring on `text ~ "<t>"`; paginates by `page_size` with opaque tokens. `fail_next(method, error)`, `fail_on_page(n, error)`. `blocking_delay` uses `time.sleep` (to expose event-loop blocking). Not-found → `JbenchError(NOT_FOUND, "not_found", ...)`.
+  - `context.py`: `AppContext(config_loader=…, token_getter=…, adapter_factory=…, env=os.environ)`; `config_or_none() -> Config | None`; `require_config() -> Config` (None → `JbenchError(USAGE, "not_configured", "jbench is not configured — run `jbench init`")`); `async adapter() -> JiraAdapter` (lazy, cached; token fetched via `asyncio.to_thread` on first call only); `actionlog() -> ActionLog`; `classmethod for_tests(adapter, config=None, actionlog=None)`. Config/token/ActionLog loaders are wired in Tasks 8, 11, 12 (default loaders until then raise `not_configured`).
+  - `executor.py`: `Executor(ctx: AppContext)`; `register(request_type: type[CommandRequest], handler: Callable[[CommandRequest, AppContext, Ui], Awaitable[Result]]) -> None`; `async run(request, ui) -> Result` — enforces `request.needs` (`config` → `ctx.require_config()` first) then dispatches; unknown type → `JbenchError(INTERNAL, ...)`. Module-level `default_executor(ctx)` registers all product handlers.
+  - `services/workload.py`: `WorkloadService(adapter, capabilities: dict[str,bool] | None = None)`; `async show(key) -> IssueDetail` (more in Task 11).
 
-- [ ] **Step 1: Write failing tests** — `test_executor_show_returns_detail` (FakeJira with DEMO-1 → `IssueDetail.issue.key == "DEMO-1"`); `test_executor_show_not_found` raises `JbenchError` with `code == NOT_FOUND`; `test_tty_ui_noninteractive_raises_needs_input` for `choose`, `ask_text`, `confirm`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_executor.py tests/test_tty_ui.py -v` — Expected: FAIL.
-- [ ] **Step 3: Implement** the files above.
-- [ ] **Step 4: Run** same command — Expected: PASS.
-- [ ] **Step 5: Commit** `feat: command requests, executor and Ui port`
+- [ ] **Step 1: Write failing tests** — `test_executor_show_returns_detail`; `test_executor_show_not_found`; `test_executor_needs_config_raises_not_configured` (`LogRequest` with no config → `USAGE`, category `not_configured`); `test_executor_register_custom_handler`; `test_tty_ui_noninteractive_raises_needs_input` (all three methods); `test_fake_filters_assignee_vs_creator`; `test_fake_paginates`.
+- [ ] **Step 2: Run** `uv run pytest tests/test_executor.py tests/test_tty_ui.py tests/jira -v` — FAIL.
+- [ ] **Step 3: Implement**.
+- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 5: Commit** `feat: command requests, lazy app context, executor and ui port`
 
-### Task 3: Click parse layer and standalone main
+### Task 3: Click parse layer, standalone main, provisional renderer
 
 **Files:**
-- Create: `src/jbench/cli/__init__.py`, `src/jbench/cli/commands.py`, `src/jbench/cli/main.py`, `src/jbench/cli/render.py` (error rendering only in this task)
+- Create: `src/jbench/cli/__init__.py`, `cli/commands.py`, `cli/main.py`, `cli/render.py`
 - Test: `tests/cli/test_parse.py`, `tests/cli/test_main.py`
 
 **Interfaces:**
-- Consumes: Task 2 requests/results/executor/TtyUi.
+- Consumes: Task 2.
 - Produces:
-  - `commands.py`: Click group `cli` (global options `--links [auto|always|never]`, `--no-input`; per-command `--json`/`--csv` on read commands) whose callbacks **only return** a `CommandRequest` and never print. `@dataclass Parsed(request: CommandRequest | None, help: HelpText | None, output: Literal["human","json","csv"], links: str, no_input: bool)`. `def parse_line(args: list[str]) -> Parsed` — raises `JbenchError(USAGE, "usage", <click message>)` on bad args; `--help`/`help [cmd]` → `Parsed.help` with text from `ctx.get_help()`. Must not write to stdout/stderr (verified by `capsys`).
-  - `main.py`: `def main(argv: list[str] | None = None, services_factory: Callable[[], Services] | None = None, stdin_tty: bool | None = None, stdout_tty: bool | None = None) -> int` — interactive iff both TTYs and not `--no-input`; runs `asyncio.run(Executor(services).run(req, TtyUi(interactive)))`; renders result to stdout; `JbenchError` → `render_error` to stderr, return `code`; `KeyboardInterrupt` → stderr `"interrupted"`, return 130; unexpected exception → stderr one line + return 1 (traceback only with `JBENCH_DEBUG=1`). `def run() -> None: sys.exit(main())`.
-  - `render.py`: `def render_error(err: JbenchError, as_json: bool) -> str` — JSON form `{"error": {"code": int, "category": str, "message": str, **extra}}`.
-- Commands registered now: `show KEY`. (Others added by later tasks with the same pattern.)
+  - `commands.py`: Click group `cli` with a custom help option (no echo; help is returned). A decorator `common_options` adds `--links [auto|always|never]` and `--no-input` to **every** command (accepted after the subcommand); read commands also get `--json`/`--csv`. Callbacks only return a `CommandRequest`. `@dataclass Parsed(request: CommandRequest | None, help: HelpText | None, output: Literal["human","json","csv"], links: str | None, no_input: bool)`. `parse_line(args: list[str]) -> Parsed`: bad args → `JbenchError(USAGE, "usage", msg)`; `help`, `--help`, `<cmd> --help` → `Parsed.help` via `ctx.get_help()`; writes nothing to stdout/stderr. `def wants_json(args) -> bool` pre-scans for `--json` so usage errors can be rendered as JSON. `def split_line(line: str) -> list[str]` = `shlex.split` with `ValueError` → `JbenchError(USAGE, "usage", "unbalanced quotes")`.
+  - Commands now: `show KEY`, `--version` (→ `VersionRequest`).
+  - `main.py`: `main(argv=None, ctx_factory: Callable[[], AppContext] | None = None, stdin_tty=None, stdout_tty=None) -> int`. Interactive iff stdin and stdout are TTYs and not `--no-input`. Flow: parse → `asyncio.run(default_executor(ctx).run(req, TtyUi(interactive)))` → `render(...)` to stdout → exit code from result (`IssueList.complete is False` → 9; `DoctorReport.exit_code`; else 0). `JbenchError` → `render_error` to stderr, return `code`. `KeyboardInterrupt` → stderr `interrupted`, 130. Other exceptions → one stderr line, 1 (traceback only with `JBENCH_DEBUG=1`). `run()` → `sys.exit(main())`. **Must not import `textual`** (checked by test).
+  - `render.py` (provisional; Task 7 completes): `render(result, output, site: str | None, links: bool) -> str` handling `HelpText`, `Message`, `IssueDetail` (plain key/summary/status), `VersionRequest` result `Message("jbench 0.1.0")`; `render_error(err, as_json) -> str` (JSON `{"error": {"code", "category", "message", **extra}}`).
 
-- [ ] **Step 1: Write failing tests**
-  - `test_parse_show` → `Parsed.request == ShowRequest(key="DEMO-1")`.
-  - `test_parse_help_no_output(capsys)` → `parse_line(["--help"]).help.text` contains `"show"`; `capsys.readouterr()` both empty.
-  - `test_parse_usage_error` → `parse_line(["show"])` raises `JbenchError` with `code == USAGE`.
-  - `test_main_show_json_error_on_stderr(capsys)` → `main(["show","NOPE-1","--json"], services_factory=fake)` returns 6; stdout empty; `json.loads(stderr)["error"]["code"] == 6`.
-  - `test_keyboard_interrupt_exit_130` → services whose adapter raises `KeyboardInterrupt` → `main(...) == 130`, stderr has no `"Traceback"`.
-- [ ] **Step 2: Run** `uv run pytest tests/cli -v` — Expected: FAIL.
-- [ ] **Step 3: Implement** the files above.
-- [ ] **Step 4: Run** `uv run pytest tests/cli -v` — Expected: PASS.
-- [ ] **Step 5: Commit** `feat: click parse layer and standalone entry point`
+- [ ] **Step 1: Write failing tests** — `test_parse_show`; `test_parse_options_after_subcommand` (`["show","DEMO-1","--no-input","--links","never"]` → `no_input` True, links `"never"`); `test_parse_help_no_output(capsys)`; `test_parse_usage_error`; `test_split_line_unbalanced_quote`; `test_main_show_json_error_on_stderr` (returns 6, stdout empty, JSON error code 6); `test_main_usage_error_json` (`["show","--json"]` → stderr JSON with code 2); `test_main_not_configured_exit2` (default ctx, no config → 2, message mentions `jbench init`); `test_keyboard_interrupt_exit_130`; `test_version`; `test_help_does_not_import_textual` (subprocess `python -c "import sys; from jbench.cli.main import main; main(['--help']); print('textual' in sys.modules)"` prints `False`).
+- [ ] **Step 2: Run** `uv run pytest tests/cli -v` — FAIL.
+- [ ] **Step 3: Implement**.
+- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 5: Commit** `feat: click parse layer, standalone entry point and exit codes`
 
 ### Task 4: Textual PoC — console dispatch, overlay prompt, cancellation, live navigation
 
 **Files:**
-- Create: `src/jbench/tui/__init__.py`, `src/jbench/tui/app.py`, `src/jbench/tui/console.py`, `src/jbench/tui/tui_ui.py`
+- Create: `src/jbench/tui/__init__.py`, `tui/app.py`, `tui/console.py`, `tui/tui_ui.py`
 - Test: `tests/tui/test_poc.py`
 
 **Interfaces:**
-- Consumes: `parse_line`, `Executor`, `Services`, `FakeJira`, `Ui`.
+- Consumes: `split_line`, `parse_line`, `default_executor`, `AppContext.for_tests`, `FakeJira`, `render(..., links=False)`.
 - Produces:
-  - `JbenchApp(App)`: `__init__(self, services: Services)`; composes a placeholder board (`ListView` of issue keys from `FakeJira`, id `board`) above `Console` (id `console`).
-  - `Console(Widget)`: `Input` (id `console-input`) + `RichLog` (id `console-output`); on submit: `shlex.split` → `parse_line` → run `Executor.run(req, TuiUi(app))` in an async worker (`exclusive=True`, group `command`); writes results/errors to the log as `rich.text.Text` objects (never markup strings). `ctrl+c` while focused cancels the `command` worker and logs `"cancelled"`.
-  - `TuiUi(Ui)`: `interactive = True`; `choose` pushes a `ModalScreen[int]` with an `OptionList` and awaits dismissal; `ask_text`/`confirm` analogous.
-- Test-only command: in `tests/tui/test_poc.py` register a Click command `poc-prompt` on `cli` returning a `PocPromptRequest` and an executor handler that calls `ui.choose("Pick", ["a","b"])` and returns `HelpText(text=f"picked {i}")` (fixture adds/removes it; product code unchanged).
+  - `JbenchApp(App)`: `__init__(self, ctx: AppContext)`; composes placeholder board (`ListView` of issue keys, id `board`) above `Console` (id `console`).
+  - `Console(Widget)`: `Input` subclass (id `console-input`) with a **priority** `ctrl+c` binding → cancel; `RichLog` (id `console-output`). Submit → `split_line` → `parse_line` → run executor in an async worker (group `command`). **While a command runs, a new submission is rejected** with log line `busy: a command is running (ctrl+c to cancel)` and the input is kept. Output written as `rich.text.Text` built from `render(...)` strings via `Text(...)` (never `Text.from_markup`). Cancel → worker cancelled, any open prompt modal dismissed, log `cancelled`.
+  - `TuiUi(Ui)`: `interactive=True`; `choose` pushes `ModalScreen[int | None]` with `OptionList` and awaits dismissal (`push_screen_wait` from the worker); Esc → `None` → raises `Cancelled`.
+  - Test-only command `poc-prompt` registered in the test module (Click command on `cli` + `executor.register`), removed after the test.
 
-- [ ] **Step 1: Write failing Pilot tests** (`app.run_test(size=(100,24))`):
-  - `test_console_help` — type `help` + enter → output log contains `"show"`.
-  - `test_console_usage_error` — `show` + enter → log contains usage message; app still running.
-  - `test_console_async_command` — `show DEMO-1` with `FakeJira(delay=0.2)` → log eventually contains `"DEMO-1"`.
-  - `test_overlay_prompt` — `poc-prompt` + enter → modal visible; press `down`, `enter` → log contains `"picked 1"`.
-  - `test_cancel_running_command` — `FakeJira(delay=5)`, `show DEMO-1`, press `ctrl+c` → log contains `"cancelled"` within 1 s.
-  - `test_navigation_during_command` — `FakeJira(delay=2)`, start `show DEMO-1`, focus board, press `down` → board highlighted index changes before command completes.
-  - `test_console_renders_markup_literally` — FakeJira issue summary `"[bold]x[/bold] [@click=app.quit]y[/]"` → `show` output contains that exact text and app keeps running after clicking it.
-- [ ] **Step 2: Run** `uv run pytest tests/tui/test_poc.py -v` — Expected: FAIL.
-- [ ] **Step 3: Implement** the files above.
-- [ ] **Step 4: Run** same — Expected: PASS.
+- [ ] **Step 1: Write failing Pilot tests** (`app.run_test(size=(100,24))`; waits use `pilot.pause()` loops on conditions with a generous 10 s cap, no fixed sub-second deadlines):
+  - `test_console_help`; `test_console_usage_error_keeps_running`; `test_console_unbalanced_quote_is_usage_error`;
+  - `test_console_async_command` (`FakeJira(delay=0.2)`);
+  - `test_overlay_prompt` (down+enter → `picked 1`); `test_overlay_escape_cancels` (Esc → `cancelled`, no modal left on stack);
+  - `test_cancel_while_prompt_open` (ctrl+c with modal open → modal dismissed, `cancelled`);
+  - `test_cancel_running_command` (`FakeJira(delay=30)`, ctrl+c → `cancelled` logged before the delay elapses);
+  - `test_second_command_rejected_while_busy` (input text retained);
+  - `test_navigation_during_command` (`FakeJira(delay=2)`) and `test_navigation_during_blocking_adapter` (`FakeJira(blocking_delay=2)` called through `asyncio.to_thread` by the handler → board highlight changes before completion);
+  - `test_console_renders_markup_literally` (summary `"[bold]x[/bold] [@click=app.quit]y[/]"` shown verbatim; clicking it does not exit).
+- [ ] **Step 2: Run** `uv run pytest tests/tui/test_poc.py -v` — FAIL.
+- [ ] **Step 3: Implement**.
+- [ ] **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: textual console proof of concept on shared executor`
 
 ### Task 5: Record the command-engine verdict
 
-**Files:**
-- Create: `docs/decisions/0001-command-engine.md`
+**Files:** Create `docs/decisions/0001-command-engine.md`
 
-- [ ] **Step 1:** Run `uv run pytest -v` — Expected: all Task 1–4 tests PASS.
-- [ ] **Step 2:** Write the decision record: context (design §4.1), the seven PoC cases and their result, verdict **Click confined to parsing: confirmed** or, if any case needed Click to write to the terminal or block the loop, **fallback to argparse** with the same `Parsed`/`Executor` interfaces, plus any interface adjustments later tasks must use.
-- [ ] **Step 3:** If the verdict changes an interface named in this plan, stop and report to the human before continuing (plan revision needed).
+- [ ] **Step 1:** `uv run pytest -v` — all PASS.
+- [ ] **Step 2:** Record: context (design §4.1), each PoC case and result, Click/Textual versions used, verdict (**Click confined to parsing: confirmed**, or **argparse fallback** keeping `Parsed`/`Executor`/`Ui` interfaces), the busy-rejection decision, and any interface adjustments.
+- [ ] **Step 3:** If any interface named in this plan changes, stop and report to the human before Task 6.
 - [ ] **Step 4: Commit** `docs: command engine proof-of-concept verdict`
 
 ---
 
 ## Slice 1 — Init and read-only cross-project CLI
 
-### Task 6: Sanitizer, URL resolver, OSC 8, link-mode detection, display width
+### Task 6: Sanitizer, URL resolver, OSC 8, link mode
 
-**Files:**
-- Create: `src/jbench/links.py`
-- Test: `tests/test_links.py`
+**Files:** Create `src/jbench/links.py`; Test `tests/test_links.py`
 
 **Interfaces:**
 - Produces:
-  - `def sanitize(text: str) -> str` — replace `\n`, `\r`, `\t` with a space; drop every char with `unicodedata.category == "Cc"` and U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069.
-  - `def issue_url(site: str, key: str) -> str | None` → `f"https://{site}/browse/{key}"` iff key matches issue regex and `site` matches host regex, else `None`.
-  - `def project_url(site: str, key: str) -> str | None` → `f"https://{site}/browse/{key}"` under the project regex (provisional — register entry).
-  - `def osc8(url: str, text: str) -> str` → `"\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"`.
-  - `def links_enabled(mode: Literal["auto","always","never"], is_tty: bool, env: Mapping[str,str]) -> bool` — `always`→True, `never`→False; `auto`: False unless `is_tty`, `TERM != "dumb"`, no `TMUX`/`STY` and `TERM` not starting with `screen`/`tmux`, and one of `TERM_PROGRAM in {"iTerm.app","WezTerm","vscode","ghostty"}`, `KITTY_WINDOW_ID`, `WT_SESSION`, `VTE_VERSION >= 5000`. `JBENCH_LINKS` overrides `mode` when set.
-  - `def display_width(text: str) -> int` (East Asian W/F = 2, combining = 0) and `def fit(text: str, width: int) -> str` (truncate with `…`, pad with spaces).
+  - `sanitize(text: str) -> str`: `\n`, `\r`, `\t`, U+2028, U+2029 → space; drop `Cc` chars, U+FEFF, U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069.
+  - `issue_url(site, key) -> str | None`, `project_url(site, key) -> str | None` → `https://{site}/browse/{key}` when key and site match the regexes, else `None`. Site must be the configured browser host, never `api.atlassian.com`.
+  - `osc8(url, text) -> str` → `"\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"`.
+  - `resolve_link_mode(flag: str | None, env: Mapping[str,str], config_mode: str | None) -> Literal["auto","always","never"]` (flag > `JBENCH_LINKS` > config > `auto`; invalid env value ignored).
+  - `links_enabled(mode, is_tty: bool, env) -> bool`: `always` True; `never` False; `auto` False unless `is_tty`, `TERM != "dumb"`, no `TMUX`/`STY`, `TERM` not starting `screen`/`tmux`, and one of `TERM_PROGRAM in {"iTerm.app","WezTerm","vscode","ghostty"}`, `KITTY_WINDOW_ID`, `WT_SESSION`, `VTE_VERSION >= 5000`.
+  - `fit(text, width) -> str` using `rich.cells.cell_len` (truncate with `…`, pad with spaces).
 
-- [ ] **Step 1: Write failing tests** — `test_sanitize_strips_osc8_injection` (input `"a\x1b]8;;https://evil.example\x07b\x1b]8;;\x07c"` → no `\x1b`, no `\x07`); `test_sanitize_bidi`; `test_sanitize_keeps_markup_text` (`"[bold]x"` unchanged); `test_issue_url_valid`/`_invalid_key`/`_invalid_site` (`"evil.com"` → None); `test_osc8_format`; parametrized `test_links_enabled` covering tmux, dumb, non-tty, kitty, override env; `test_fit_cjk` (`fit("日本語テキスト", 6)` has display width 6 and ends with `…`).
-- [ ] **Step 2: Run** `uv run pytest tests/test_links.py -v` — FAIL.
-- [ ] **Step 3: Implement** `links.py`.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_sanitize_strips_osc8_injection` (`"a\x1b]8;;https://evil.example\x07b\x1b]8;;\x07c"` → no `\x1b`/`\x07`); `test_sanitize_bidi_and_separators`; `test_sanitize_keeps_markup_text`; `test_issue_url_valid` / `_invalid_key` / `_invalid_site` (`"evil.com"`, `"api.atlassian.com"` → None); `test_osc8_format`; parametrized `test_link_mode_precedence`; parametrized `test_links_enabled` (tmux, dumb, non-tty, kitty, WT); `test_fit_cjk` (`fit("日本語テキスト", 6)` → cell width 6, ends `…`).
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: sanitizer, jira url resolver and osc8 links`
 
 ### Task 7: Output renderers (human, JSON, CSV)
 
-**Files:**
-- Modify: `src/jbench/cli/render.py`
-- Test: `tests/cli/test_render.py`
+**Files:** Modify `src/jbench/cli/render.py`; Test `tests/cli/test_render.py`
 
 **Interfaces:**
-- Consumes: `links.*`, results.
-- Produces: `def render(result: Result, output: Literal["human","json","csv"], site: str | None, links: bool) -> str`.
-  - Human `IssueList`: per project a header line `KEY  Name` (each linked via `project_url` when `links`), then rows `  {key:<12} {status:<14} {summary}` using `fit`, key and summary linked via `issue_url`; trailer `"(partial result)"` when `complete is False`. `IssueDetail`: key, summary, status, type, project, parent, subtasks, links — each reference linked. `ProjectList`, `Opened`, `DoctorReport` (`✓`/`✗` + name + detail), `LogLines`, `HelpText`, `InitDone`.
-  - JSON `IssueList`: `{"complete": bool, "issues": [issue_json]}` with `issue_json = {key, url, summary, status, status_category, type, project: {key, name, url}, parent: {key, url} | null, updated}`.
-  - CSV columns: `key,project,status,status_category,type,summary,url,parent,updated`.
-  - All Jira strings pass through `sanitize` before output; JSON/CSV never call `osc8`.
+- Produces full `render(result, output, site, links) -> str`:
+  - Human `IssueList`: per project header `KEY  Name` (both linked via `project_url` when `links`), rows `  {key:<12} {status:<14} {summary}` (via `fit`), key and summary linked via `issue_url`; trailer `(partial result)` when `complete is False`, `(showing first N results)` when `truncated`. `IssueDetail`: key, summary, status, type, project, parent, subtasks, links — each reference linked. Also `ProjectList`, `Opened`, `DoctorReport` (`✓`/`✗` name — detail), `LogLines`, `InitDone` (+ warnings), `HelpText`, `Message`.
+  - JSON `IssueList`: `{"complete": bool, "truncated": bool, "issues": [{key, url, summary, status, status_category, type, project: {key, name, url}, parent: {key, url} | null, updated}]}`; `IssueDetail` same object plus `subtasks`, `links` arrays of `{key, summary, relation, url}`.
+  - CSV columns `key,project,status,status_category,type,summary,url,parent,updated`; any cell starting with `=`, `+`, `-`, `@`, `\t`, `\r` is prefixed with `'` (formula-injection guard).
+  - JSON/CSV never call `osc8`.
 
-- [ ] **Step 1: Write failing tests** — `test_human_list_links_five_issues_three_projects` (5 issues across DEMO/OPS/WEB, `links=True`: count of `"\x1b]8;;https://example.atlassian.net/browse/"` equals 5 keys + 5 titles + 3 project keys + 3 project names = 16); `test_human_list_no_links_when_disabled` (no `\x1b`); `test_json_has_no_escape_and_urls`; `test_csv_header_and_no_escape`; `test_human_list_wide_chars` (CJK+emoji+300-char summaries: every row has the same display width up to the summary column and each OSC 8 open has a matching close); `test_partial_trailer`.
-- [ ] **Step 2: Run** `uv run pytest tests/cli/test_render.py -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_human_list_links_exact_urls` (5 issues across DEMO/OPS/WEB, `links=True`: extract all OSC 8 URLs; multiset equals 5×2 issue URLs + 3×2 project URLs, each for its own entity); `test_human_list_no_links_when_disabled`; `test_json_has_no_escape_and_urls`; `test_csv_header_no_escape_and_formula_guard` (summary `=HYPERLINK(...)` → `'=HYPERLINK(...)`); `test_human_list_wide_chars` (CJK, emoji, 300 chars: summary column starts at same cell offset on every row; OSC 8 opens == closes); `test_partial_and_truncated_trailers`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: human, json and csv renderers with jira links`
 
-### Task 8: Config, paths, identity directories, secrets
+### Task 8: Config, identity paths, secrets
 
-**Files:**
-- Create: `src/jbench/config.py`, `src/jbench/secrets.py`
-- Test: `tests/test_config.py`, `tests/test_secrets.py`
+**Files:** Create `src/jbench/config.py`, `src/jbench/secrets.py`; Modify `src/jbench/context.py` (wire default `config_loader`, `token_getter`); Test `tests/test_config.py`, `tests/test_secrets.py`
 
 **Interfaces:**
 - Produces:
-  - `class Config(BaseModel)`: `site_host: str; api_base: str; token_type: Literal["classic","scoped"]; email: str; cloud_id: str; account_id: str; display_name: str; token_env: str = "JBENCH_API_TOKEN"; allow_hosts: list[str] = []; links: Literal["auto","always","never"] = "auto"; capabilities: dict[str, bool] = {}`. Property `identity -> Identity`.
-  - `def config_path() -> Path` (`platformdirs.user_config_dir("jbench")/config.toml`); `def load_config() -> Config | None` (missing → None; invalid TOML or schema → `JbenchError(USAGE, "config_invalid", "<path> is invalid: …; run `jbench init`")`); `def save_config(cfg: Config) -> None` (atomic write via temp file + `os.replace`, tomli-w).
-  - `def identity_dir(kind: Literal["cache","data"], identity: Identity) -> Path` → `<user_{kind}_dir("jbench")>/<cloud_id>-<account_id>`, created 0700.
-  - `secrets.py`: `def get_token(cfg: Config, env: Mapping[str,str] = os.environ) -> str` — env var `cfg.token_env` if set, else `keyring.get_password("jbench", f"{cloud_id}:{account_id}")`; none → `JbenchError(AUTH, "no_token", ...)`; keyring backend error → `JbenchError(AUTH, "keychain_unavailable", "OS keychain unavailable; set JBENCH_API_TOKEN instead")`. `def store_token(identity: Identity, token: str) -> None` (same error mapping).
+  - `Config(BaseModel)`: `site_host, api_base, token_type: Literal["classic","scoped"], email, cloud_id, account_id, display_name, token_env: str = "JBENCH_API_TOKEN", links: Literal["auto","always","never"] = "auto", capabilities: dict[str,bool] = {}`; validators enforce site/cloud/account regexes; property `identity`.
+  - `config_path() -> Path` (`platformdirs.user_config_dir("jbench") / "config.toml"`); `load_config() -> Config | None` (missing → None; invalid TOML/schema → `JbenchError(USAGE, "config_invalid", "<path> is invalid: …; run `jbench init`")`); `save_config(cfg)` (atomic temp + `os.replace`, tomli-w).
+  - `identity_dir(kind: Literal["cache","data"], identity) -> Path` → `platformdirs.user_{kind}_dir("jbench") / f"{cloud_id}-{account_id.replace(':','_')}"`, created 0700.
+  - `secrets.get_token(cfg, env=os.environ) -> str`: env `cfg.token_env` if set, else `keyring.get_password("jbench", f"{cloud_id}:{account_id}")`; none → `JbenchError(AUTH, "no_token", ...)`; any `keyring.errors.KeyringError` → `JbenchError(AUTH, "keychain_unavailable", "OS keychain unavailable; set JBENCH_API_TOKEN instead")`. `store_token(identity, token)`, `delete_token(identity)` with the same mapping.
 
-- [ ] **Step 1: Write failing tests** (platformdirs redirected to `tmp_path` via monkeypatch; keyring replaced by an in-memory backend) — `test_config_roundtrip`; `test_corrupt_config` (garbage file → `USAGE`, message contains path and `jbench init`); `test_identity_dirs_are_separate_and_0700` (two account IDs, same cloud → different dirs; mode check skipped on Windows); `test_token_env_wins`; `test_token_from_keychain`; `test_keychain_unavailable` (backend raising `keyring.errors.NoKeyringError` → `AUTH`, message mentions `JBENCH_API_TOKEN`); `test_config_never_contains_token` (save after store → file text lacks token).
-- [ ] **Step 2: Run** `uv run pytest tests/test_config.py tests/test_secrets.py -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_config_roundtrip`; `test_corrupt_config`; `test_config_rejects_path_traversal_ids` (cloud_id `"../x"` → validation error); `test_identity_dir_colon_account` (account with `:` → dir name contains `_`, no `:`; two accounts same cloud → different dirs; mode 0700 on POSIX); `test_token_env_wins`; `test_token_from_keychain`; `test_keychain_unavailable` (backend raising `KeyringError` → `AUTH`, mentions `JBENCH_API_TOKEN`); `test_config_never_contains_token`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: config, identity-scoped paths and token storage`
 
 ### Task 9: Destination trust and REST client foundation
 
-**Files:**
-- Create: `src/jbench/trust.py`, `src/jbench/jira/rest.py` (client + error mapping only)
-- Test: `tests/test_trust.py`, `tests/jira/test_rest_client.py`
-- Fixtures: `tests/fixtures/tenant_info.json` (`{"cloudId": "00000000-0000-0000-0000-000000000001"}`), `tests/fixtures/server_info.json` (`baseUrl: "https://example.atlassian.net"`)
+**Files:** Create `src/jbench/trust.py`, `src/jbench/jira/rest.py` (client + error mapping); Test `tests/test_trust.py`, `tests/jira/test_rest_client.py`; Fixtures `tenant_info.json` (`{"cloudId": "00000000-0000-0000-0000-000000000001"}`), `server_info.json` (`{"baseUrl": "https://example.atlassian.net", ...}`)
 
 **Interfaces:**
 - Produces:
-  - `def normalize_site(raw: str) -> str` → lowercase host only (accepts `example.atlassian.net`, `https://Example.atlassian.net/`, `https://example.atlassian.net/jira/your-work`); `http://` → `JbenchError(AUTH, "insecure_url", ...)`.
-  - `def check_host(host: str, allow_hosts: list[str]) -> None` → raises `JbenchError(AUTH, "untrusted_host", "... use --allow-host")` unless regex match or in `allow_hosts`.
-  - `async def preflight(host: str, client: httpx.AsyncClient) -> str` — unauthenticated `GET https://{host}/_edge/tenant_info` → cloudId; `GET https://{host}/rest/api/3/serverInfo` → `baseUrl` host must equal `host`; mismatch/any failure → `JbenchError(AUTH, "preflight_failed", ...)`. Returns cloud_id.
-  - `def api_base(host: str, token_type: str, cloud_id: str) -> str` → `https://{host}` or `https://api.atlassian.com/ex/jira/{cloud_id}`.
-  - `class RestJira`: `__init__(self, api_base: str, email: str, token: str, transport: httpx.AsyncBaseTransport | None = None)`; internal `async def _request(self, method: str, path: str, **kw) -> Any` with Basic auth, `follow_redirects=False`, timeout 20 s. Mapping: 3xx → `AUTH "redirect_refused"` (credentials not forwarded); 401 → `AUTH`; 403 → `PERMISSION`; 404 → `NOT_FOUND`; 400 → `REJECTED` (Jira `errorMessages`/`errors` sanitized into message); 409 → `CONFLICT`; 429 → wait `Retry-After` (cap 30 s, max 3 attempts) then `NETWORK "rate_limited"`; 5xx, `httpx.TransportError`, timeouts → `NETWORK`.
+  - `normalize_site(raw) -> str` (lowercase host; accepts bare host, trailing slash, path); `http://` → `JbenchError(USAGE, "insecure_url", ...)`; host failing the site regex → `JbenchError(AUTH, "untrusted_host", "only <name>.atlassian.net Jira Cloud sites are supported")`.
+  - `validate_cloud_id(s) -> str`, `validate_account_id(s) -> str` (regexes; failure → `JbenchError(AUTH, "invalid_identity", ...)`).
+  - `async preflight(host, client: httpx.AsyncClient) -> str` — unauthenticated `GET https://{host}/_edge/tenant_info` → validated cloudId; `GET https://{host}/rest/api/3/serverInfo` → `baseUrl` host must equal `host` (else `AUTH "preflight_failed"`); connect/DNS/timeout → `NETWORK`.
+  - `api_base(host, token_type, cloud_id) -> str` → `https://{host}` or `https://api.atlassian.com/ex/jira/{cloud_id}` (cloud_id validated).
+  - `RestJira(api_base, email, token, transport=None, on_auth_failure: Callable[[int], None] | None = None)`; `async _request(method, path, *, idempotent: bool, **kw) -> Any` — Basic auth, `follow_redirects=False`, timeout 20 s. Mapping: 3xx → `AUTH "redirect_refused"`; 401 → `AUTH` (calls `on_auth_failure(401)`); 403 → `PERMISSION`; 404 → `NOT_FOUND`; 400 → `REJECTED` (sanitized `errorMessages`/`errors`); 409 → `CONFLICT`; 429 → if `idempotent`: wait `Retry-After` (cap 30 s, max 3 attempts) then `NETWORK "rate_limited"`, else `NETWORK "rate_limited"` immediately (429 means not processed); `httpx.ConnectError`/`ConnectTimeout` → `NETWORK` (not sent); other `TransportError`/`ReadTimeout`/5xx → `NETWORK` if `idempotent`, else `UNKNOWN_OUTCOME "unknown_outcome"`. No automatic retry of non-idempotent requests, ever.
 
-- [ ] **Step 1: Write failing tests** — `test_normalize_site_variants`; `test_http_rejected`; `test_check_host_rejects_other` / `_allows_override`; `test_preflight_ok` / `_baseurl_mismatch` (respx); `test_api_base_scoped`; `test_redirect_not_followed` (respx 302 to `https://evil.example/` → `AUTH`, and respx asserts no call to `evil.example`); parametrized `test_status_mapping` for 401/403/404/400/409/500; `test_429_retry_after` (first 429 `Retry-After: 0`, then 200 → success, 2 calls); `test_auth_header_never_in_error_message`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_trust.py tests/jira/test_rest_client.py -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_normalize_site_variants`; `test_http_is_usage_error`; `test_untrusted_host_refused`; `test_preflight_ok` / `_baseurl_mismatch` / `_invalid_cloud_id` / `_dns_failure_is_network`; `test_api_base_scoped`; `test_redirect_not_followed` (302 → `evil.example` never requested); parametrized `test_status_mapping`; `test_429_retry_only_when_idempotent`; `test_read_timeout_nonidempotent_is_unknown_outcome`; `test_connect_error_is_network_not_sent`; `test_on_auth_failure_called`; `test_auth_header_never_in_error_message`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: destination trust checks and rest client error mapping`
 
 ### Task 10: REST read endpoints and shared adapter contract
 
-**Files:**
-- Modify: `src/jbench/jira/rest.py`, `src/jbench/jira/fake.py`
-- Test: `tests/jira/test_contract.py` (parametrized over `RestJira`+respx and `FakeJira`), `tests/jira/test_mapping.py`
-- Fixtures: `tests/fixtures/issue_full.json`, `issue_sparse.json`, `search_page1.json`, `search_page2.json`, `projects_page1.json`, `myself.json` (all synthetic, shaped from Atlassian v3 reference)
+**Files:** Modify `src/jbench/jira/rest.py`, `jira/fake.py`; Test `tests/jira/test_contract.py` (parametrized over `RestJira`+respx and `FakeJira`), `tests/jira/test_mapping.py`; Fixtures `issue_full.json`, `issue_sparse.json`, `search_page1.json`, `search_page2.json`, `project.json`, `projects_page1.json`, `myself.json` (synthetic; timestamps in `2026-12-13T17:02:11.123+0000` form)
 
 **Interfaces:**
-- Produces on `RestJira` (and `FakeJira` equivalents):
-  - `myself()` → `GET /rest/api/3/myself` → `(accountId, displayName)`.
+- Produces (all `idempotent=True`):
+  - `myself()` → `GET /rest/api/3/myself` → `(validate_account_id(accountId), sanitize(displayName))`.
   - `get_issue(key)` → `GET /rest/api/3/issue/{key}?fields=summary,status,issuetype,project,parent,assignee,creator,updated,subtasks,issuelinks`.
-  - `search(jql, page_token, max_results)` → `POST /rest/api/3/search/jql` body `{"jql", "fields": [<same list minus subtasks,issuelinks>], "maxResults", "nextPageToken"?}` (omit `nextPageToken` on first page) → `SearchPage`.
+  - `get_project(key)` → `GET /rest/api/3/project/{key}`.
+  - `search(jql, page_token, max_results)` → `POST /rest/api/3/search/jql` body `{"jql", "fields": [summary,status,issuetype,project,parent,assignee,creator,updated], "maxResults"}` plus `"nextPageToken"` only when given → `SearchPage(issues, nextPageToken, isLast)`.
   - `list_projects(start_at)` → `GET /rest/api/3/project/search?startAt=&maxResults=50` → `(projects, isLast)`.
-  - `def issue_from_json(data: dict) -> Issue` in `rest.py` — tolerant: missing `statusCategory` → `"unknown"`, missing `hierarchyLevel` → `None`, null assignee/creator/parent → `None`; all strings sanitized.
-  - `FakeJira` gains `fail_after_pages(n: int, error: JbenchError)` for pagination failure tests.
+  - `issue_from_json(data) -> Issue`: unknown/`"undefined"` category → `"unknown"`; missing `hierarchyLevel` → None; null assignee/creator/parent → None; timestamps parsed with `datetime.strptime(..., "%Y-%m-%dT%H:%M:%S.%f%z")` (fallback without `.%f`); every string sanitized. `project_from_json` sanitizes name.
 
-- [ ] **Step 1: Write failing tests** — contract (both adapters): `test_get_issue`, `test_get_issue_not_found`, `test_search_pages_until_no_token` (two pages → caller loop collects all), `test_list_projects_is_last`; mapping: `test_issue_from_full_payload`, `test_issue_from_sparse_payload` (Review Focus 1), `test_mapping_sanitizes_summary`; REST-only: `test_first_search_request_omits_next_page_token`.
-- [ ] **Step 2: Run** `uv run pytest tests/jira -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — contract (both adapters): `test_get_issue`, `test_get_issue_not_found`, `test_get_project`, `test_search_pages_until_last`, `test_list_projects_is_last`, `test_myself`; mapping: `test_issue_from_full_payload`, `test_issue_from_sparse_payload`, `test_mapping_sanitizes_all_strings` (summary, project name, display name); REST-only: `test_first_search_request_omits_next_page_token`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: jira read endpoints with shared adapter contract`
 
 ### Task 11: Workload service and read commands
 
-**Files:**
-- Modify: `src/jbench/services/workload.py`, `src/jbench/executor.py`, `src/jbench/cli/commands.py`, `src/jbench/services/__init__.py`
-- Test: `tests/services/test_workload.py`, `tests/cli/test_read_commands.py`
+**Files:** Modify `src/jbench/services/workload.py`, `executor.py`, `context.py` (default `adapter_factory` = `RestJira(cfg.api_base, cfg.email, get_token(cfg), on_auth_failure=<actionlog hook from Task 12, no-op until then>)`), `cli/commands.py`, `cli/main.py`; Test `tests/services/test_workload.py`, `tests/cli/test_read_commands.py`
 
 **Interfaces:**
-- Consumes: adapters, renderers, `Config.capabilities`.
-- Produces on `WorkloadService(adapter, capabilities: dict[str,bool])`:
-  - JQL constants: `DONE_WINDOW = "statusCategoryChangedDate >= -7d"`, fallback `DONE_WINDOW_FALLBACK = "resolutiondate >= -7d"`; `ASSIGNED_JQL = "assignee = currentUser() AND (statusCategory != Done OR {done}) ORDER BY updated DESC"`; `CREATED_JQL` same with `creator = currentUser()`.
-  - `async def list_issues(self, created: bool, projects: list[str]) -> IssueList` — collects all pages; de-duplicates by issue id; `projects` adds `AND project in (<validated keys>)`; a page failure → `IssueList(complete=False)` with issues so far; a `REJECTED` error mentioning `statusCategoryChangedDate` → retry once with fallback and set `capabilities["done_window_field"] = False`.
-  - `async def search(self, text: str) -> IssueList` — `text ~ "<escaped>" ORDER BY updated DESC`, one page of 50; escape `\` and `"`; if `text` matches issue key regex, prepend `get_issue` result (ignore NOT_FOUND).
-  - `async def projects(self, all: bool) -> ProjectList` — `all`: page through `list_projects`; else unique projects of assigned + created lists ordered by issue count desc.
-  - `async def open(self, ref: str, site: str) -> Opened` — issue key → `get_issue` then `issue_url`; project key → must appear in `list_projects` pages → `project_url`; calls `webbrowser.open(url)`; invalid ref → `USAGE`.
-- Commands: `list [--created] [-p KEY]... [--json|--csv]`, `search TEXT [--json|--csv]`, `show KEY [--json]`, `projects [--all] [--json|--csv]`, `open REF`. `main()` returns `PARTIAL` (9) when an `IssueList.complete` is False, after printing results.
-- `build_services(config: Config) -> Services` constructs `RestJira` via `get_token` and `api_base`.
+- Produces on `WorkloadService`:
+  - Constants: `DONE_WINDOW = "statusCategoryChangedDate >= -7d"`, `DONE_WINDOW_FALLBACK = "resolutiondate >= -7d"`. `def board_jql(created: bool, projects: list[str], done_window: str) -> str` → `"{who} = currentUser() AND (statusCategory != Done OR {done_window})" + (" AND project in (A, B)" if projects) + " ORDER BY updated DESC"` (`who` = `creator` or `assignee`; project keys validated by regex else `USAGE`).
+  - `async list_issues(created, projects) -> IssueList`: done window from `capabilities.get("done_window_field", True)`; loop pages until `is_last` or no token; guards: repeated token or > 100 pages → stop, `complete=False`; de-duplicate by id. Page 1 failure → raise. Later page: `NETWORK` → return `complete=False` with collected issues; `AUTH`/`PERMISSION` → raise. A `REJECTED` error whose message mentions `statusCategoryChangedDate` → retry once with fallback and report `capabilities_changed={"done_window_field": False}` on the result for the caller to persist.
+  - `async search(text) -> IssueList`: `text ~ "<escaped>" ORDER BY updated DESC`, one page of 50; `truncated = not is_last`; escaping: `\` → `\\`, `"` → `\"`; if text matches issue key regex, prepend `get_issue` (ignore `NOT_FOUND`).
+  - `async projects(all) -> ProjectList`: `all` pages `list_projects`; else unique projects of assigned + created lists by issue count desc.
+  - `async open(ref, site) -> Opened`: issue key → `get_issue` → `issue_url`; project key → `get_project` → `project_url`; invalid → `USAGE`; `webbrowser.open` via `asyncio.to_thread`.
+- `main` persists `capabilities_changed` into config (`save_config`) when present. Commands: `list [--created] [-p KEY]...`, `search TEXT`, `show KEY`, `projects [--all]`, `open REF` (with `--json/--csv` on read commands). Render receives `site=cfg.site_host` and `links=links_enabled(resolve_link_mode(...), stdout_tty, env)`.
 
-- [ ] **Step 1: Write failing tests** — `test_list_assigned_jql`; `test_list_created_uses_creator` (fixtures where assignee, creator differ: issue appears only in matching view); `test_list_partial_on_page_failure` (exit 9, issues from page 1 printed); `test_done_window_fallback`; `test_search_escapes_quotes` (`'a"b\\c'` → JQL contains `a\"b\\\\c`); `test_search_key_direct_hit`; `test_projects_relevant_order`; `test_open_issue_calls_browser` (monkeypatched `webbrowser.open`); `test_open_rejects_invalid_ref`; CLI: `test_cli_list_json_no_escape` with `stdout_tty=True` and `--json`.
-- [ ] **Step 2: Run** `uv run pytest tests/services tests/cli -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_board_jql_exact` (assigned, created, `-p DEMO -p OPS`: exact strings incl. project clause before `ORDER BY`); `test_list_created_uses_creator` (assignee ≠ creator fixtures); `test_list_partial_on_later_page_network_failure` (exit 9, page-1 issues printed); `test_list_auth_failure_on_page2_exit4`; `test_list_repeated_token_guard`; `test_done_window_fallback_persisted` (second run sends fallback JQL first); `test_search_escapes_quotes` (input `a"b\c` → JQL contains `text ~ "a\"b\\c"` as raw characters); `test_search_truncated_flag`; `test_search_key_direct_hit`; `test_projects_relevant_order`; `test_open_issue_and_project` (monkeypatched `webbrowser.open` receives exact URLs); `test_open_rejects_invalid_ref`; `test_cli_list_json_no_escape` (`stdout_tty=True`, `--json`); `test_cli_list_no_input_flag_never_prompts`; `test_scoped_config_links_use_site` (scoped config with gateway api_base → URLs use `example.atlassian.net`).
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: cross-project list, search, show, projects and open`
 
-### Task 12: Action log and `log` command
+### Task 12: Action log, retention, `log` and `log clear`
 
-**Files:**
-- Create: `src/jbench/actionlog.py`
-- Modify: `src/jbench/executor.py`, `src/jbench/cli/commands.py`
-- Test: `tests/test_actionlog.py`
+**Files:** Create `src/jbench/actionlog.py`; Modify `executor.py`, `context.py` (wire `actionlog()` and the `on_auth_failure` hook), `cli/commands.py`; Test `tests/test_actionlog.py`
 
 **Interfaces:**
 - Produces:
-  - `class ActionLog`: `__init__(self, path: Path, retention_days: int = 90)`; `def append(self, op: str, action: str, state: str, **fields: str | int | None) -> None` — line `"{ts} op={op} action={action} state={state} k=v…"`, `ts` UTC `%Y-%m-%dT%H:%M:%SZ`; values sanitized, quoted with `"` when containing space, `=` or `"`, escaping `\` and `"`; `None` → `-`; file opened append, `flush` + `os.fsync` per line; created 0600. Keys named `token`, `password`, `authorization` (any case) → `ValueError`.
-  - `def lines(self, limit: int) -> list[str]`; `def parse(line: str) -> dict[str, str]` (module function).
-  - `def new_op_id() -> str` (time-ordered, 8+ chars, e.g. ULID-like base32 of time + random).
-  - Location: `identity_dir("data", identity) / "actions.log"`.
-- Command: `log [--limit N]` → `LogLines`.
+  - `ActionLog(path: Path, retention_days: int = 90, clock: Callable[[], datetime] = utcnow)`.
+  - `append(op, action, state, **fields) -> None`: line `"{ts} op={op} action={action} state={state} k=v…"`, ts `%Y-%m-%dT%H:%M:%SZ`; values sanitized, quoted when containing space/`=`/`"` (escape `\` and `"`), `None` → `-`; keys matching `token|password|authorization|secret` (case-insensitive) → `ValueError`. Append-open, `flush` + `os.fsync`; file 0600. Concurrency: POSIX `O_APPEND`; Windows `msvcrt.locking` on `<path>.lock` around the write.
+  - `parse(line) -> dict[str,str]`; `lines(limit) -> list[str]`; `unresolved_ops() -> list[str]` (ops whose last state ∈ {`sent`,`unknown`}).
+  - `prune() -> int`: drop lines older than retention **except** all lines of unresolved ops; atomic rewrite (temp + `os.replace`); called by `AppContext.actionlog()` once per process.
+  - `clear(force: bool) -> None`: unresolved ops and not `force` → `JbenchError(USAGE, "unresolved_ops", "N unresolved operations; see `jbench log pending` or use --force")`.
+  - `new_op_id() -> str`: 10 chars, Crockford base32, first 6 from milliseconds since epoch (sortable), last 4 random.
+  - Location `identity_dir("data", identity) / "actions.log"`. `on_auth_failure(401)` → `append(new_op_id(), "auth", "failed", status=401)`.
+- Commands: `log [--limit N]` → `LogLines`; `log clear [--force]` → `Message`.
 
-- [ ] **Step 1: Write failing tests** — `test_append_format` (exact line for fixed clock: `2026-12-13T17:02:11Z op=01JF7Q8M action=create state=sent project=DEMO summary="Draft rollback steps"`); `test_parse_roundtrip_quotes_and_backslashes`; `test_newlines_sanitized`; `test_secret_keys_rejected`; `test_file_mode_0600` (POSIX); `test_log_command_shows_last_lines`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_actionlog.py -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
-- [ ] **Step 5: Commit** `feat: append-only action log and log command`
+- [ ] **Step 1: Write failing tests** — `test_append_format` (fixed clock: exactly `2026-12-13T17:02:11Z op=01JF7Q8M00 action=create state=sent project=DEMO summary="Draft rollback steps"`); `test_parse_roundtrip_quotes_and_backslashes`; `test_newlines_sanitized`; `test_secret_keys_rejected`; `test_file_mode_0600`; `test_prune_keeps_unresolved_and_recent` (lines 100 days old for a confirmed op removed; 100-day-old `sent` op kept); `test_clear_refuses_with_unresolved` / `_force`; `test_op_ids_sortable_and_unique`; `test_auth_failure_logged` (RestJira 401 via respx → log has `action=auth state=failed status=401`); `test_log_command_shows_last_lines`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
+- [ ] **Step 5: Commit** `feat: action log with retention, auth events, log and log clear`
 
-### Task 13: `jbench init` (interactive, non-interactive, staged, jira-cli import)
+### Task 13: `jbench init`
 
-**Files:**
-- Create: `src/jbench/services/init.py`
-- Modify: `src/jbench/executor.py`, `src/jbench/cli/commands.py`
-- Test: `tests/services/test_init.py`
+**Files:** Create `src/jbench/services/init.py`; Modify `executor.py`, `cli/commands.py`; Test `tests/services/test_init.py`
 
 **Interfaces:**
-- Consumes: `trust.*`, `RestJira`, `config.*`, `secrets.*`, `ActionLog`, `Ui`.
-- Produces: `class InitService`: `__init__(self, http_transport: httpx.AsyncBaseTransport | None = None, env: Mapping[str,str] = os.environ, jira_cli_config: Path | None = None)`; `async def run(self, req: InitRequest, ui: Ui) -> InitDone`.
-  - Order (design §8.1): Cloud-only notice → site (`--site` or prompt; with `--import-jira-cli` read `server`, `login`, auth type from `JIRA_CONFIG_FILE` or `~/.config/.jira/.config.yml`, ignoring every other key) → `normalize_site` + `check_host` → `preflight` → email → token type (classic/scoped) → token from env var `--token-env` or hidden prompt (held in memory) → `RestJira(api_base(...)).myself()` → capability probe `search("assignee = currentUser()", max_results=1)` → **commit**: `store_token` (unless env mode), `save_config`, `ActionLog.append(op, "identity", "verified", account=account_id, site=host)` → `InitDone`.
-  - Any failure before commit leaves existing config and keychain untouched.
-  - CLI: `init [--site] [--email] [--token-env NAME] [--scoped/--classic] [--allow-host HOST] [--yes] [--import-jira-cli]`; non-interactive with missing values → `NEEDS_INPUT`.
-  - Never prompts for or offers a default project.
+- Consumes: `trust.*`, `RestJira`, `config.*`, `secrets.*`, `ActionLog`, `Ui`, `WorkloadService.board_jql`.
+- Produces: `InitService(http_transport=None, env=os.environ, jira_cli_config: Path | None = None)`; `async run(req: InitRequest, ui) -> InitDone`. Order (design §8.1):
+  1. Notice: Jira Cloud only.
+  2. Site from `--site`, jira-cli import, or prompt. Import (`--import-jira-cli`): read `JIRA_CONFIG_FILE` or `~/.config/.jira/.config.yml` with `yaml.safe_load`; use only `server`, `login`; if `installation` is `Local` or `auth_type` is `bearer` → `JbenchError(USAGE, "unsupported_import", ...)`. Everything else ignored.
+  3. `normalize_site` (refuses non-`atlassian.net` before any request) → `preflight`.
+  4. Email; token type (classic/scoped; `--scoped` flag or prompt); token from env var `--token-env` (recorded as `token_env`) or hidden prompt — held in memory.
+  5. `RestJira(api_base(...)).myself()` → validated account; capability probe: `search(board_jql(False, [], DONE_WINDOW), max_results=1)`; on `REJECTED` mentioning the field retry with fallback and set `capabilities["done_window_field"] = False`. Probe failure other than that → abort (nothing saved).
+  6. **Commit** (only now): `store_token` (unless env mode) → `save_config`. If `store_token` fails → abort with its error; nothing saved. If the identity changed from a previous config, interactively offer to `delete_token(old_identity)`.
+  7. `ActionLog.append(op, "identity", "verified", account=..., site=...)`; failure here → add warning to `InitDone.warnings` (config stays committed).
+  8. Print a one-line note that board columns follow Jira status categories and where per-project mapping can be edited in `config.toml`.
+  - Never prompts for a project. Non-interactive with missing site/email/token → `NEEDS_INPUT`.
 
-- [ ] **Step 1: Write failing tests** (respx, in-memory keyring, tmp platformdirs) — `test_init_noninteractive_classic`; `test_init_scoped_uses_gateway` (myself called on `https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3/myself`); `test_init_refuses_untrusted_host_before_any_auth_request` (respx: zero authenticated calls); `test_init_allow_host_override`; `test_init_failed_verify_keeps_previous_config` (pre-existing config + keychain unchanged after 401); `test_init_missing_values_noninteractive_exit3`; `test_import_jira_cli_reads_only_server_login` (synthetic yml with `api_token`-like and `*_cmd` keys → not present anywhere in config); `test_init_never_asks_for_project` (scripted Ui records prompts: none mention project); `test_init_logs_identity_event`.
-- [ ] **Step 2: Run** `uv run pytest tests/services/test_init.py -v` — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_init_noninteractive_classic`; `test_init_scoped_uses_gateway`; `test_init_refuses_untrusted_host_with_zero_requests` (respx records no request of any kind); `test_init_failed_verify_keeps_previous_config` (pre-existing config + keychain unchanged after 401); `test_init_probe_failure_saves_nothing`; `test_init_keychain_unavailable_at_commit` (exit 4, no config file written); `test_init_missing_values_noninteractive_exit3`; `test_import_jira_cli_reads_only_server_login` (synthetic yml with `api_token` and `*_cmd` keys → neither value appears in config); `test_import_rejects_local_installation`; `test_init_never_asks_for_project`; `test_init_logs_identity_event`; `test_init_log_failure_is_warning`; `test_init_colon_account_id` (account `557058:…` works end-to-end).
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: guided init with trust checks and staged identity commit`
 
-### Task 14: `jbench doctor` and identity verification helper
+### Task 14: `jbench doctor` and identity verification
 
-**Files:**
-- Create: `src/jbench/services/doctor.py`
-- Modify: `src/jbench/executor.py`, `src/jbench/cli/commands.py`, `src/jbench/services/__init__.py`
-- Test: `tests/services/test_doctor.py`
+**Files:** Create `src/jbench/services/doctor.py`; Modify `services/__init__.py`, `executor.py`, `cli/commands.py`; Test `tests/services/test_doctor.py`
 
 **Interfaces:**
 - Produces:
-  - `async def verify_identity(adapter: JiraAdapter, cfg: Config, log: ActionLog) -> None` (in `services/__init__.py`) — `myself()` account ≠ `cfg.account_id` → log `identity mismatch` event and raise `JbenchError(AUTH, "identity_mismatch", "token belongs to a different account — run `jbench init`")`. Used by doctor now; by writes (slice 3) and TUI start (slice 2).
-  - `DoctorService.run(cfg) -> DoctorReport` checks: config present/valid; token source (`env:<NAME>` or `keychain`, never value); connectivity + identity (`verify_identity`); capabilities; links mode effective value; file locations (config, cache, data dirs, action log).
+  - `async verify_identity(adapter, cfg, log: ActionLog) -> None` in `services/__init__.py`: `myself()` account ≠ `cfg.account_id` → `log.append(new_op_id(), "identity", "mismatch", expected=..., actual=...)` and raise `JbenchError(AUTH, "identity_mismatch", "token belongs to a different account — run `jbench init`")`. Used by doctor now; by writes (slice 3) and TUI start (slice 2).
+  - `DoctorService(ctx).run() -> DoctorReport` (request `needs="none"`), checks in order, each with `code` on failure: config present/valid (`USAGE`); token source `env:<NAME>` or `keychain` — availability only, never value (`AUTH`); connectivity + `verify_identity` (`NETWORK`/`AUTH`); capabilities; effective link mode; file locations (config, cache dir, data dir, action log). Later checks report "skipped" when an earlier one failed.
 
-- [ ] **Step 1: Write failing tests** — `test_doctor_all_ok`; `test_doctor_identity_mismatch_exit4`; `test_doctor_never_prints_token` (token string absent from human and JSON output); `test_doctor_no_config` (one failing check suggesting `jbench init`, exit 2).
-- [ ] **Step 2: Run** — FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — PASS.
+- [ ] **Step 1: Write failing tests** — `test_doctor_all_ok`; `test_doctor_identity_mismatch_exit4`; `test_doctor_never_prints_token` (human and JSON); `test_doctor_no_config_exit2`; `test_doctor_keychain_unavailable_exit4`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: doctor diagnostics and identity verification`
 
 ### Task 15: Public hygiene, docs, CI
 
-**Files:**
-- Create: `LICENSE` (MIT, copyright line "jbench contributors"), `README.md`, `docs/verification-register.md`, `docs/support-matrix.md`, `.github/workflows/ci.yml`, `tests/test_hygiene.py`
+**Files:** Create `LICENSE` (MIT, "jbench contributors"), `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/troubleshooting.md`, `docs/verification-register.md`, `docs/support-matrix.md`, `.github/workflows/ci.yml`, `tests/test_hygiene.py`
 
 **Interfaces:**
-- `docs/verification-register.md`: table `| ID | Fact | Status | Source | Used by |` seeded with every row of design §7.1 (statuses: documented / community / assumed / verified-synthetic / verified-live / unsupported-deferred); slice 1 marks `verified-synthetic` only where Task 9–11 tests cover jbench's handling.
-- `docs/support-matrix.md`: terminals and shells from design §11 with every cell "not yet verified".
-- README: install (`uv tool install`, `pipx`), `jbench init` (classic vs scoped token, keychain vs `JBENCH_API_TOKEN`), commands, exit codes table, links/`--links`, data locations and clearing, synthetic examples only.
-- CI: matrix `ubuntu-latest, macos-latest, windows-latest` × Python `3.12, 3.13`: `uv sync --all-extras`, `uv run ruff check`, `uv run pytest`; separate job `npx @fission-ai/openspec validate --all` (or skip with a note if the package name differs — builder verifies).
+- Verification register: `| ID | Fact | Status | Source | Used by |`, seeded with every design §7.1 row plus: `/search/jql` returns `isLast`; `statusCategory.key` may be `undefined`; `text ~` escaping/Lucene specials (assumed); `reconcileIssues` on `/search/jql` (assumed, candidate for slices 2–3); custom-domain sites (unsupported); `--allow-host` (deferred); perf section. Statuses: documented / community / assumed / verified-synthetic / verified-live / unsupported-deferred.
+- Support matrix: design §11 terminals and shells, every cell "not yet verified".
+- README: install (`uv tool install`, `pipx`), init (classic vs scoped, keychain vs `JBENCH_API_TOKEN`), commands, exit codes, `--links` precedence, data locations and clearing (config, action log, `log clear`), synthetic examples. CONTRIBUTING: uv workflow, tests, no live Jira, synthetic data. SECURITY: reporting, token handling, action-log contents. Troubleshooting: keychain unavailable, untrusted host, 401, identity mismatch.
+- CI: matrix `ubuntu-latest, macos-latest, windows-latest` × Python `3.12, 3.13`: `uv sync --group dev`, `uv run ruff check`, `uv run pytest`; job `openspec validate --all` via the OpenSpec npm package (builder confirms package name; if unavailable in CI, document the local check).
 
-- [ ] **Step 1: Write failing test** `test_no_real_hosts_or_emails` — scans tracked text files (`git ls-files`) for `*.atlassian.net` hosts other than `example.atlassian.net` and emails not `@example.com`/`@example.org`/`noreply@anthropic.com` → none.
-- [ ] **Step 2: Run** `uv run pytest tests/test_hygiene.py -v` — PASS or FAIL depending on content; fix any offending file.
-- [ ] **Step 3: Write** the docs and CI files.
+- [ ] **Step 1: Write failing test** `test_no_real_hosts_or_emails` — scans `git ls-files` text files: `*.atlassian.net` hosts must be `example.atlassian.net` or `example-b.atlassian.net`; emails must be `@example.com`, `@example.org` or `noreply@anthropic.com`.
+- [ ] **Step 2: Run** `uv run pytest tests/test_hygiene.py -v`; fix any offending file until PASS.
+- [ ] **Step 3: Write** docs and CI.
 - [ ] **Step 4: Run** `uv run pytest -v && uv run ruff check` — PASS.
-- [ ] **Step 5: Commit** `docs: license, readme, verification register, support matrix and ci`
+- [ ] **Step 5: Commit** `docs: license, readme, security, verification register, support matrix and ci`
 
 ### Task 16: Slice 1 acceptance verification
 
-**Files:**
-- Create: `tests/acceptance/test_slice1.py`, `tests/perf/bench_cli.py`
+**Files:** Create `tests/acceptance/test_slice1.py`, `tests/perf/bench_cli.py`, `tests/perf/fake_launcher.py`
 
 - [ ] **Step 1: Write acceptance tests** (fake adapter / respx only):
-  - `test_ac1_init_without_default_project` — init non-interactively, then `list` works; config has no project field; no `jira`/`acli` executable lookup occurs (monkeypatched `shutil.which` records no calls).
-  - `test_ac2_list_links_and_clean_structured` — 5 issues/3 projects: 16 OSC 8 links with correct URLs in human output; `--json`, `--csv`, and non-TTY human output contain no `\x1b`.
-  - `test_ac3_second_site_no_code_change` — two configs (`demo-a.atlassian.net`, `demo-b.atlassian.net`) in separate tmp homes produce URLs for their own site.
-  - `test_ac3_same_site_two_accounts_isolated` — action logs and data dirs differ; account B's `log` shows none of A's lines.
-  - `test_ac3_wrong_account_token_exit4` — `doctor` with a token resolving to another account → 4.
-- [ ] **Step 2: Run** `uv run pytest tests/acceptance -v` — Expected: PASS (fix any gap in the owning task's module).
-- [ ] **Step 3: Benchmark** `uv run python tests/perf/bench_cli.py` — runs 3 warm-ups + 20 cold subprocess runs each of `jbench --help` and `list` (dataset M = 200 issues/30 projects via a fake-adapter launcher script in `tests/perf/`), prints p95. Targets: `--help` ≤ 500 ms, `list` ≤ 1.0 s. Record results in `docs/verification-register.md` (perf section); a miss is reported to the human, not a failure.
-- [ ] **Step 4: Run** `uv run pytest -v && uv run ruff check` — PASS; then `openspec validate jbench-mvp` — valid.
-- [ ] **Step 5: Commit** `test: slice 1 acceptance and cli performance baseline`
+  - `test_ac1_init_then_list_without_default_project` — init non-interactively (respx), then `main(["list"])` with the real default `AppContext` (respx) works; config has no project field; monkeypatched `shutil.which` is never called with `"jira"` or `"acli"`. Host refusal and redirect parts of AC1: covered by `test_init_refuses_untrusted_host_with_zero_requests` (Task 13) and `test_redirect_not_followed` (Task 9) — re-run here by node ID.
+  - `test_ac2_list_links_and_clean_structured` — exact URL multiset (as Task 7) through `main`; `--json`, `--csv`, non-TTY human output contain no `\x1b`.
+  - `test_ac3_second_site_no_code_change` — configs for `example.atlassian.net` and `example-b.atlassian.net` produce their own URLs.
+  - `test_ac3_same_site_two_accounts_isolated_log` — account B's `log` shows none of account A's lines; data dirs differ. **Scope note:** cache and history isolation are verified in slice 2 (they are created there).
+  - `test_ac3_wrong_account_token_exit4` — `doctor` → 4.
+- [ ] **Step 2: Run** `uv run pytest tests/acceptance -v` — PASS (fix gaps in the owning module).
+- [ ] **Step 3: Benchmark** `uv run python tests/perf/bench_cli.py` — 3 warm-ups + 20 cold subprocess runs of `jbench --help` and of `fake_launcher.py list` (dataset M: 200 issues/30 projects in FakeJira); print p95; targets `--help` ≤ 500 ms, `list` ≤ 1.0 s; record in the register's perf section. A miss is reported to the human, not a test failure.
+- [ ] **Step 4: Run** `uv run pytest -v && uv run ruff check && openspec validate jbench-mvp` — all PASS/valid.
+- [ ] **Step 5: Manual check request** — ask the human to click one issue link and one project link from `jbench list` in their terminal against mock output (`fake_launcher.py list --links always`) and record the result in `docs/support-matrix.md`.
+- [ ] **Step 6: Commit** `test: slice 1 acceptance and cli performance baseline`
 
 ---
 
 ## Roadmap — Slices 2–4 (detailed plans written after Task 5's verdict)
 
-Each becomes `docs/superpowers/plans/YYYY-MM-DD-jbench-slice-N.md`, following this plan's conventions.
+**Slice 2 — Split workspace** (design §3, §4.6, §5.3; AC4–AC6b, **plus AC3 cache and history isolation**)
+Snapshot cache per identity (`cache.py`, `cache clear`, written only after `verify_identity`); store with ordering/collection rules (consider `reconcileIssues` if verified); board (lanes × status-category columns, post-it + compact, grouping rule, collapse, pins first, empty lanes hidden); focus layers, keymap, footer hints, `?` help; console history/completion/history search/privacy; modes, resize, small-terminal fallbacks; preview with numbered references; right-click context menu; background refresh (60 s, backoff), stale/partial header; identity check at start; semantic colour roles, theme override, `NO_COLOR`; `webbrowser.open` must not hand the terminal to a text-mode browser while the TUI runs (detect and show URL instead); snapshot tests at 120×40, 100×24, 80×24, 60×15; then the taste/Impeccable pass in a real terminal.
 
-**Slice 2 — Split workspace on the same engine** (design §3, §4.6, §5.3; ACs AC4–AC6b)
-Snapshot cache per identity (`cache.py`, `cache clear`); store with ordering/collection rules; board widget (lanes × status-category columns, post-it + compact, grouping rule, collapse, pins first, empty lanes hidden); focus layers and keymap with footer hints and `?` help; console history/completion/history search/privacy; modes, resize, small-terminal fallbacks; preview overlay with numbered references; right-click context menu; background refresh (60 s, backoff), stale/partial header; identity check at start; semantic colour roles + theme override + `NO_COLOR`; snapshot tests at 120×40, 100×24, 80×24, 60×15; then the taste/Impeccable visual pass in a real terminal.
+**Slice 3 — Capture** (design §3.6, §4.3–4.5, §6.5–6.7; AC7–AC9)
+Writes through `_request(..., idempotent=False)` (no retries; ambiguous failures → `unknown`); create with `properties` marker, createmeta, operation states; `JBENCH_CONTEXT`/`context`; destination resolution with no fall-through; inbox (offered in `init`); picker; inline editors with session-kept text; assignee modes; field-support matrix and loop guard; recovery scan, `log pending`, `reconcile`, duplicate guard; command echo; `verify_identity` before writes.
 
-**Slice 3 — Capture** (design §3.6, §4.3–4.5, §6.5–6.7; ACs AC7–AC9)
-Adapter writes (create with `properties`, createmeta, transitions later), operation states, `JBENCH_CONTEXT` and `context`, destination resolution with no fall-through, inbox config, picker, inline lane/card editors with session-kept text, assignee modes, field-support matrix and loop guard, action-log recovery scan, `log pending`, `reconcile`, duplicate guard, command echo, `verify_identity` before writes.
-
-**Slice 4 — Transitions, project selection, `jb`** (design §3.7, §6.5, §8.3; ACs AC10–AC11)
-`status`/`done`, transition picker with required fields, transition reconciliation (`observed`), pins/aliases/recents ranking and `alias` collision rules, `shell install|uninstall` with detection boundary, preview-and-confirm and modified-block protection.
+**Slice 4 — Transitions, project selection, `jb`** (design §3.7, §6.5, §8.3; AC10–AC11)
+`status`/`done`, transition picker with required fields, transition reconciliation (`observed`); pins/aliases/recents ranking and alias collision rules (offered in `init`); `shell install|uninstall` (offered in `init`) with detection boundary, preview-and-confirm and modified-block protection.
 
 ---
 
@@ -430,7 +379,7 @@ Adapter writes (create with `properties`, createmeta, transitions later), operat
 | `jbench` canonical, `jb` optional, safe conflict detection | onboarding-identity | 4 / AC11 | planned |
 | No-arg launches split workspace; modes, resize, preserve state | workspace | 2 / AC5 | planned |
 | Commands run in console without prefix; same definitions/services | command-line-contract | 0 (PoC), 2 / AC4 | planned |
-| Standalone CLI scripting | command-line-contract | 1 (exit codes, streams), 3 (writes) | planned |
+| Standalone CLI scripting | command-line-contract | 1 (exit codes, streams, `--no-input`), 3 (writes) | planned |
 | Board and console share live state; external refresh policy | workspace, workload-view | 2 / AC6a | planned |
 | Project discovery: assigned/created, pins, recency, search | workload-view, task-capture | 1 (`projects`, `search`), 4 (pins/aliases/recents) | planned |
 | Selection vs filter vs context; visible destination | workspace, task-capture | 2, 3 / AC7 | planned |
@@ -440,7 +389,7 @@ Adapter writes (create with `properties`, createmeta, transitions later), operat
 | Assigned vs created views | workload-view | 1 | planned |
 | Clickable Jira references in CLI and TUI; keyboard equivalents | jira-links-output | 1 / AC2, 2 / AC6b | planned |
 | OSC 8 + detection/override + plain fallback; clean structured output | jira-links-output | 1 / AC2 | planned |
-| Sanitize untrusted text and URLs | jira-links-output | 1 (sanitizer), 2 (literal rendering) | planned |
+| Sanitize untrusted text and URLs | jira-links-output | 1 (adapter boundary, CSV guard), 0/2 (literal rendering) | planned |
 | Keyboard-first, mouse-capable, text state indicators | workspace | 2 | planned |
 | Collapsible/pinnable lanes, filtering, compact/expanded cards | workspace | 2 | planned |
 | Completion, help, scrollable output, history + privacy | command-line-contract | 2 | planned |
@@ -452,14 +401,48 @@ Adapter writes (create with `properties`, createmeta, transitions later), operat
 | Normalized columns; valid transitions only; unmapped fallback | workload-view, workflow-transitions | 2, 4 | planned |
 | Project reassignment separate and validated | — | deferred (design §1) | accepted deferral |
 | Pagination, rate limits, auth expiry, network failure, partial failures | workload-view, write-safety | 1 (reads), 2, 3 | planned |
-| Uncertain writes reconciled; no duplicates | write-safety | 3 / AC9 | planned |
+| Uncertain writes reconciled; no duplicates | write-safety | 1 (client mapping), 3 / AC9 | planned |
 | Cloud first; tested support matrix | — | 1 (register + matrix) | planned |
 | Guided init; no default project; optional jira-cli import | onboarding-identity | 1 / AC1 | planned |
-| Workflow mappings offered at init | — | default explained; mapping UI deferred (design §6.8) | accepted deferral |
+| Init optional offers: pins, aliases, inbox, `jb` | onboarding-identity | 3 (inbox), 4 (pins, aliases, `jb`) | planned |
+| Workflow mappings offered at init | — | 1 (default explained); mapping UI deferred (design §6.8) | accepted deferral |
 | Platform dirs; secrets separate; noninteractive setup; reconfiguration; diagnostics | onboarding-identity | 1 | planned |
+| Identity isolation of cache/history/log (AC3) | onboarding-identity | 1 (log), 2 (cache, history) | planned |
 | macOS/Linux/Windows with documented limits | — | 1 (CI), manual matrix | planned |
-| No hardcoded people/orgs/hosts; synthetic fixtures; license | — | 1 (hygiene test, MIT) | planned |
-| History/cache privacy, retention, clearing; no telemetry | command-line-contract | 2 (history/cache), 1 (action log) | planned |
-| No live Jira writes without approval | — | all (Global Constraints) | enforced |
+| No hardcoded people/orgs/hosts; synthetic fixtures; license; contribution docs | — | 1 (hygiene test, MIT, CONTRIBUTING, SECURITY) | planned |
+| History/cache privacy, retention, clearing; no telemetry | command-line-contract, write-safety | 1 (action log retention/clear), 2 (history/cache) | planned |
+| No live Jira writes without approval | — | all (autouse isolation, Global Constraints) | enforced |
 | Personal focus | — | deferred (product owner) | accepted deferral |
-| Every Jira action logged (product owner, 2026-12-13) | write-safety | 1 (log), 3 (writes) | planned |
+| Every Jira action logged (product owner, 2026-12-13) | write-safety | 1 (log, auth events), 3 (writes, recovery) | planned |
+| Non-`atlassian.net` hosts via `--allow-host` | onboarding-identity | deferred (plan review P11) | accepted deferral — pending human confirmation |
+
+---
+
+## Plan review disposition (revision 1 → 2)
+
+Independent review (fresh agent, Opus 5.5, high effort): no BLOCKER, 6 MAJOR, 12 MINOR, 4 OBSERVATION. All accepted.
+
+| ID | Resolution |
+|---|---|
+| P1 | `AppContext` with lazy config/token/adapter; `needs` per request; doctor/init outside adapter path; `DoctorReport.exit_code` (Tasks 2, 3, 8, 11, 14) |
+| P2 | cloud/account ID validation; `:`→`_` dir encoding; colon fixture IDs (Global, Tasks 8, 9, 13) |
+| P3 | AC3 split: log in slice 1, cache/history in slice 2 exit criteria (Task 16, roadmap, traceability) |
+| P4 | Retention prune, `log clear`, 401 events, Windows lock in Task 12 |
+| P5 | Autouse network/keyring/platformdirs isolation from Task 1; respx `assert_all_mocked` |
+| P6 | `idempotent` flag; no retries for writes; ambiguous write failures → `UNKNOWN_OUTCOME` (Task 9, roadmap slice 3) |
+| P7 | FakeJira JQL handling defined in Task 2; provisional renderer in Task 3; `Executor.register` |
+| P8 | Busy rejection, Esc/cancel-with-modal tests, blocking-delay test, `to_thread` rule, priority ctrl+c, version pins, custom help |
+| P9 | Common options on every command |
+| P10 | Link precedence flag > env > config > auto; `always` is explicit exception (spec wording updated) |
+| P11 | `--allow-host` deferred; design §8.1 updated |
+| P12 | `http://` → 2; network failures in preflight → 11; code 4 includes destination trust (design §4.7 updated) |
+| P13 | JSON usage errors via pre-scan; not-configured → 2; page-failure rules; `truncated`; `--no-input` test |
+| P14 | `undefined` category, timestamp format, `isLast`, loop guard, JQL builder, persisted capability probed at init |
+| P15 | CSV formula guard; sanitize at adapter boundary; U+2028/2029/FEFF |
+| P16 | Init failure tests, log-failure warning, PyYAML dependency, unsupported jira-cli configs, broad `KeyringError` |
+| P17 | Hygiene allowlist matches fixtures; event-driven Pilot waits; dependency groups |
+| P18 | AC1 references, exact URL multiset, manual click-through step, scoped-link test, `--version`, CONTRIBUTING/SECURITY/troubleshooting, init offers in roadmap, no-textual-import test |
+| P19 | `rich.cells.cell_len`; `get_project` for `open` |
+| P20 | Offer old keychain item removal on identity change (Task 13) |
+| P21 | `reconcileIssues` added to register as assumed; noted for slice 2 |
+| P22 | Text-browser hazard and cache-after-verify in slice 2 roadmap; custom domains unsupported in register |

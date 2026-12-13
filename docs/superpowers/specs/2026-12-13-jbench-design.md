@@ -1,7 +1,7 @@
 # jbench — Design Specification
 
 - Date: 2026-12-13
-- Revision: 2 — independent adversarial review (`jbench-design-review.md`, 25 findings) resolved; see §14
+- Revision: 2.1 — design review resolved (§14); plan-review corrections P2, P10–P12 applied (allow-host deferred, exit 4 covers trust, link precedence, ID validation)
 - Status: Approved by product owner (2026-12-13, revision 2)
 - Classification: CRITICAL (architecture, credentials, public CLI contract)
 - Baseline requirements: `/CLAUDE.md` (product). This document records the decisions made during brainstorming on top of that baseline; it does not restate every requirement there.
@@ -263,7 +263,7 @@ Standalone CLI uses the same executor and store with no subscribers; it prints t
 | 1 | unexpected internal error |
 | 2 | usage error |
 | 3 | input required / ambiguous / unsupported field (nothing sent) |
-| 4 | authentication failure or identity mismatch |
+| 4 | authentication failure, identity mismatch or destination-trust failure |
 | 5 | permission denied |
 | 6 | not found |
 | 7 | conflict — changed in Jira |
@@ -285,7 +285,7 @@ One module maps entities to browser URLs using the **site URL** (`https://<name>
 - A URL is produced only when the key validates (`^[A-Z][A-Z0-9_]+-\d+$` / project key pattern), the site is configured, and the entity came from a Jira response for this identity (so the user could at least see it). Otherwise plain text. Link activation does not imply the user can open the page; Jira enforces access.
 
 ### 5.2 Renderer
-- Standalone human output to a TTY: OSC 8 when supported. Detection: TTY + not `TERM=dumb` + known-supporting `TERM_PROGRAM`/env, overridable via `--links=auto|always|never` and `JBENCH_LINKS`. Inside tmux/screen default `never` unless overridden [builder may refine after manual matrix].
+- Standalone human output to a TTY: OSC 8 when supported. Detection: TTY + not `TERM=dumb` + known-supporting `TERM_PROGRAM`/env, overridable via `--links=auto|always|never` (precedence: flag > `JBENCH_LINKS` > config > auto; `always` is the only way escapes reach non-TTY output). Inside tmux/screen default `never` unless overridden [builder may refine after manual matrix].
 - Plain fallback: show the key/name; `show`/`open` give the URL.
 - `--json` / `--csv` and non-TTY stdout: never any escape sequences; JSON includes a `url` field per entity.
 - TUI: link regions with click actions (§3.5); keyboard paths per §3.5.
@@ -435,7 +435,7 @@ Required scopes for scoped tokens: read issues/projects/users/issue properties, 
 
 ### 8.1 `jbench init` [decided; hardened per review R4, R13, R14]
 1. Deployment: Jira Cloud (only supported option in MVP; Data Center shown as "not yet supported").
-2. Site URL, normalised to `https://<host>`. **Destination trust before any credential is sent**: host must match `^[a-z0-9][a-z0-9-]*\.atlassian\.net$`; any other host is refused unless `--allow-host HOST` is given and confirmed interactively (recorded in config). Unauthenticated preflight: `GET {site}/_edge/tenant_info` must return a cloudId and `serverInfo.baseUrl` host must equal the site host.
+2. Site URL, normalised to `https://<host>` (`http://` → usage error). **Destination trust before any credential is sent**: host must match `^[a-z0-9][a-z0-9-]*\.atlassian\.net$`; any other host is refused. (`--allow-host` for other hosts is deferred from MVP — plan review P11: such hosts cannot pass the preflight or receive links anyway. Custom-domain sites are unsupported.) Unauthenticated preflight: `GET {site}/_edge/tenant_info` must return a valid UUID cloudId and `serverInfo.baseUrl` host must equal the site host. Cloud and account IDs are validated before use in paths or URLs.
 3. Auth: email + API token; classic or scoped. Authenticated requests are sent **only** to the site origin (classic) or `https://api.atlassian.com/ex/jira/{cloudId}` (scoped), with redirects disabled on the authenticated client — any redirect is an error, credentials are never forwarded.
 4. Token storage: OS keychain (default) or env var `JBENCH_API_TOKEN` (for CI/runtime injection). Token commands are **not supported in MVP**. Token input hidden, never echoed, logged or added to history. The token is held in memory until step 5 succeeds.
 5. Verify: `GET /myself` (accountId, display name shown back), capability probe (search/jql, createmeta for one discovered project, create-properties support is only learned on first create — read-only probes only). Then commit config + keychain (staged, §6.3). Logged as an identity event.
@@ -494,7 +494,7 @@ Each slice is a vertical, demonstrable increment. Split workspace, command parit
 
 **Slice 1 — Init + read-only cross-project CLI**
 `init` (trust checks, staged identity), `doctor`, `list` (assigned; `--created` via `creator`), `projects`, `search`, `show`, `open`; resolver/renderer/sanitizer; human/JSON/CSV; scripting contract; keychain/env; identity-scoped cache; action log module with identity events; `LICENSE` (MIT); verification register.
-- AC1: Fresh install + init on a Cloud site without choosing any default project; no jira-cli/acli needed. Non-`atlassian.net` host refused without `--allow-host`; a redirect during authenticated preflight is an error and no credential is forwarded (synthetic server).
+- AC1: Fresh install + init on a Cloud site without choosing any default project; no jira-cli/acli needed. Non-`atlassian.net` host refused before any request; a redirect during authenticated preflight is an error and no credential is forwarded (synthetic server).
 - AC2: `jbench list` with 5 issues across 3 projects: every issue key, title and project key/name is an OSC 8 link with the resolver's URL (automated, synthetic); real-terminal click-through recorded in the manual matrix; project-link destination remains `assumed` until verified live. `--json`/`--csv`/piped output contain no ESC bytes.
 - AC3: A second synthetic site/identity config works with no code change; two accounts on the same host with disjoint data never see each other's cache, history or log; token for a different account → exit 4 and no cached data shown after detection.
 
