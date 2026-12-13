@@ -1,0 +1,32 @@
+[project]
+name = "jbench"
+version = "0.1.0"
+description = "Terminal-native personal work management backed by Jira"
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.1,<9",
+    "textual~=8.2.0",
+    "httpx",
+    "pydantic>=2",
+    "platformdirs",
+    "keyring",
+    "tomli-w",
+    "PyYAML",
+]
+
+[project.scripts]
+jbench = "jbench.cli.main:run"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "respx", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jbench"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
