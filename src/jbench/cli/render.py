@@ -5,6 +5,8 @@ import io
 import json
 from typing import Any
 
+from rich.cells import cell_len
+
 from ..errors import JbenchError
 from ..links import fit, issue_url, osc8, project_url, sanitize
 from ..models import Issue, IssueRef
@@ -99,7 +101,7 @@ def _human_list(r: IssueList, site, links) -> str:
         for i in issues:
             key = sanitize(i.key)
             summ = fit(sanitize(i.summary), SUMMARY_WIDTH).rstrip()
-            out.append("  " + _link(site, links, issue_url, i.key, key) + " " * max(12 - len(key), 1)
+            out.append("  " + _link(site, links, issue_url, i.key, key) + " " * max(12 - cell_len(key), 1)
                        + fit(sanitize(i.status), 14) + " " + _link(site, links, issue_url, i.key, summ))
     if not r.complete:
         out.append("(partial result)")
@@ -142,7 +144,8 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
         return _human_detail(result.issue, site, links)
     if isinstance(result, ProjectList):
         return "\n".join(
-            f"{_link(site, links, project_url, p.key, sanitize(p.key)):<12}  "
+            f"{_link(site, links, project_url, p.key, sanitize(p.key))}"
+            f"{' ' * max(12 - cell_len(sanitize(p.key)), 0)}  "
             f"{_link(site, links, project_url, p.key, sanitize(p.name))}" for p in result.projects)
     if isinstance(result, Opened):
         return f"Opened {sanitize(result.url)}"
@@ -161,5 +164,6 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
 def render_error(err: JbenchError, as_json: bool) -> str:
     if as_json:
         return json.dumps({"error": {"code": int(err.code), "category": err.category,
-                                     "message": err.message, **err.extra}})
-    return f"error: {err.message}"
+                                     "message": sanitize(err.message), **_clean(err.extra)}},
+                          ensure_ascii=False)
+    return f"error: {sanitize(err.message)}"

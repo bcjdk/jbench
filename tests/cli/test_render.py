@@ -35,8 +35,16 @@ def test_human_list_links_exact_urls():
     exp = [f"https://{SITE}/browse/{i.key}" for i in FIVE] * 2
     exp += [f"https://{SITE}/browse/{k}" for k in ("DEMO", "OPS", "WEB")] * 2
     assert urls == sorted(exp)
+    names = {"DEMO": "DEMO Name", "OPS": "OPS Name", "WEB": "WEB Name"}
     for m in OSC.finditer(out):
-        assert m.group(1).rsplit("/", 1)[1] in m.group(2) or m.group(2) in ("DEMO Name", "OPS Name", "WEB Name") or m.group(2)
+        url, text = m.group(1), m.group(2)
+        tail = url.rsplit("/", 1)[1]
+        if "-" in tail:
+            assert text == tail or text == "Do thing"
+        else:
+            assert text in (tail, names[tail])
+    keyed = [m.group(2) for m in OSC.finditer(out) if m.group(1).rsplit("/", 1)[1] == m.group(2)]
+    assert sorted(k for k in keyed if "-" in k) == sorted(i.key for i in FIVE)
 
 
 def test_human_list_no_links_when_disabled():
@@ -71,11 +79,19 @@ def test_csv_header_no_escape_and_formula_guard():
 
 
 def test_human_list_wide_chars():
-    sums = ["日本語のタスク" * 5, "emoji 😀😀 task", "x" * 300]
-    out = render(lst([mk(f"DEMO-{n}", s) for n, s in enumerate(sums)]), "human", SITE, True)
+    cases = [("DEMO-1", "韓国語", "日本語のタスク" * 5), ("DEMO-22", "😀 Done", "emoji 😀😀 task"),
+             ("DEMO-333", "Review", "x" * 300)]
+    issues = []
+    for key, status, summ in cases:
+        i = mk(key, summ)
+        issues.append(i.model_copy(update={"status": status}))
+    out = render(lst(issues), "human", SITE, True)
     assert out.count("\x1b]8;;http") == out.count("\x1b]8;;\x1b\\")
     plain = OSC.sub(lambda m: m.group(2), out)
-    offs = [cell_len(ln.split("In Progress")[0]) for ln in plain.splitlines() if "In Progress" in ln]
+    offs = []
+    for ln, (_, _, summ) in zip([ln for ln in plain.splitlines() if ln.startswith("  ")], cases):
+        head = ln[: ln.index(summ[:3])]
+        offs.append(cell_len(head))
     assert len(set(offs)) == 1 and len(offs) == 3
 
 
@@ -93,3 +109,24 @@ def test_injection_stripped():
     assert "\x1b" not in render(r, "json", SITE, True)
     assert "\x1b" not in render(r, "csv", SITE, True)
     assert "\x1b" not in render(IssueDetail(issue=mk("DEMO-1", evil)), "human", SITE, False)
+
+
+def test_project_list_alignment_with_and_without_links():
+    from jbench.results import ProjectList
+    pl = ProjectList(projects=[Project(id="1", key="DEMO", name="Alpha"),
+                               Project(id="2", key="OPS", name="Beta")])
+    plain = render(pl, "human", SITE, False).splitlines()
+    linked = [OSC.sub(lambda m: m.group(2), ln) for ln in render(pl, "human", SITE, True).splitlines()]
+    assert "\x1b" in render(pl, "human", SITE, True)
+    assert linked == plain
+    assert [ln.index(n) for ln, n in zip(plain, ("Alpha", "Beta"))] == [14, 14]
+
+
+def test_render_error_sanitized():
+    from jbench.cli.render import render_error
+    from jbench.errors import ExitCode, JbenchError
+    evil = "\x1b]8;;https://evil.example\x07x\x1b]8;;\x07"
+    e = JbenchError(ExitCode.REJECTED, "rejected", evil, detail=evil, n=[evil], k=1)
+    for as_json in (False, True):
+        assert "\x1b" not in render_error(e, as_json)
+    assert json.loads(render_error(e, True))["error"]["k"] == 1
