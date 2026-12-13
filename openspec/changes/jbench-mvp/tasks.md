@@ -24,7 +24,7 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 - [x] 2.8 `jbench init` (plan Task 13) — verify `tests/services/test_init.py` passes
 - [x] 2.9 `jbench doctor` and identity verification (plan Task 14) — verify `tests/services/test_doctor.py` passes
 - [x] 2.10 License, README, verification register, support matrix, CI, hygiene test (plan Task 15) — verify `uv run pytest && uv run ruff check` pass
-- [ ] 2.11 Slice 1 acceptance (AC1–AC3) and CLI performance baseline (plan Task 16) — verify `tests/acceptance` passes and `openspec validate jbench-mvp` is valid
+- [x] 2.11 Slice 1 acceptance (AC1–AC3) and CLI performance baseline (plan Task 16) — verify `tests/acceptance` passes and `openspec validate jbench-mvp` is valid
 
 ## 3. Slice 2 — Split workspace
 
