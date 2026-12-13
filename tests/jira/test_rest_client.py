@@ -133,3 +133,30 @@ async def test_auth_header_never_in_error_message():
                 await c._request("GET", path, idempotent=True)
             blob = f"{e.value} {e.value.message} {e.value.extra} {e.value.__cause__!r}"
             assert TOKEN not in blob and "Basic" not in blob and "authorization" not in blob.lower()
+
+
+@pytest.mark.parametrize("path", ["@evil.example/x", ".evil.example/x", "//evil.example/x", "x", "/a@b", "/a\\b",
+                                  "/a\nb", "/ok/../x\x00"])
+async def test_bad_path_rejected_no_request(path):
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as r:
+        c, _ = client()
+        with pytest.raises(ValueError):
+            await c._request("GET", path, idempotent=True)
+        assert len(r.calls) == 0
+
+
+async def test_path_at_in_query_is_allowed():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/p").respond(200, json={})
+        c, _ = client()
+        await c._request("GET", "/p?q=a@b", idempotent=True)
+
+
+@pytest.mark.parametrize("kw", [{"follow_redirects": True}, {"auth": ("a", "b")},
+                                {"headers": {"authorization": "x"}}])
+async def test_trust_overrides_rejected(kw):
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as r:
+        c, _ = client()
+        with pytest.raises(ValueError):
+            await c._request("GET", "/p", idempotent=True, **kw)
+        assert len(r.calls) == 0

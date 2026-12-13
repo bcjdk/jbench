@@ -33,6 +33,17 @@ def _retry_after(r: httpx.Response) -> float:
         return 1.0
 
 
+def _check_request(path: str, kw: dict) -> None:
+    """Programming-error guards: the path must not change host; kw must not override trust settings."""
+    head = path.split("?", 1)[0].split("#", 1)[0]
+    if (not path.startswith("/") or path.startswith("//") or "@" in head or "\\" in head
+            or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path)):
+        raise ValueError(f"invalid request path: {path!r}")
+    if {"follow_redirects", "auth"} & kw.keys() or any(
+            k.lower() == "authorization" for k in kw.get("headers") or {}):
+        raise ValueError("request may not override client trust settings")
+
+
 class RestJira:
     def __init__(self, api_base: str, email: str, token: str,
                  transport: httpx.AsyncBaseTransport | None = None,
@@ -49,6 +60,7 @@ class RestJira:
         await self._client.aclose()
 
     async def _request(self, method: str, path: str, *, idempotent: bool, **kw) -> Any:
+        _check_request(path, kw)
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
                 r = await self._client.request(method, self._base + path, **kw)
