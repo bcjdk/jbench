@@ -90,8 +90,8 @@ def test_clear_force(tmp_path):
 
 def test_op_ids_sortable_and_unique():
     ids = [new_op_id() for _ in range(500)]
-    assert all(len(i) == 10 for i in ids) and len(set(ids)) == 500
-    assert new_op_id()[:6] >= ids[0][:6]
+    assert all(len(i) == 13 for i in ids) and len(set(ids)) == 500
+    assert new_op_id()[:9] >= ids[0][:9]
 
 
 async def test_auth_failure_logged(tmp_path):
@@ -133,3 +133,61 @@ def test_log_command_shows_last_lines(tmp_path, capsys):
     assert main(["log", "clear"], f, True, True) == ExitCode.USAGE
     assert main(["log", "clear", "--force"], f, True, True) == 0
     assert log.lines(10) == []
+
+
+def test_torn_last_line_not_glued(tmp_path):
+    log = mk(tmp_path)
+    log.append("P1", "create", "sent", summary="x")
+    with open(log.path, "ab") as f:
+        f.write(b'2026-12-13T17:02:11Z op=P3 action=create state=sent summary="half')
+    log.append("P2", "create", "confirmed")
+    assert len(log.lines(10)) == 3
+    assert "P1" in log.unresolved_ops()
+
+
+def test_short_write_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "write", lambda fd, data: len(data) - 1)
+    with pytest.raises(OSError):
+        mk(tmp_path).append("A", "x", "sent")
+
+
+def _concurrent(tmp_path, op):
+    import threading
+    import time
+    old = mk(tmp_path, now=NOW - timedelta(days=100))
+    old.append("OLD", "create", "confirmed")
+    log, other = mk(tmp_path), mk(tmp_path)
+    real = log._all
+    threads = []
+
+    def racing():
+        out = real()
+        t = threading.Thread(target=lambda: other.append("RACE", "create", "confirmed"))
+        t.start()
+        threads.append(t)
+        time.sleep(0.3)
+        return out
+    log._all = racing
+    op(log)
+    threads[0].join()
+    assert any("op=RACE" in ln for ln in log.lines(10))
+
+
+def test_prune_serialized_with_append(tmp_path):
+    _concurrent(tmp_path, lambda log: log.prune())
+
+
+def test_clear_serialized_with_append(tmp_path):
+    _concurrent(tmp_path, lambda log: log.clear(force=True))
+
+
+def test_op_id_sortable_across_old_wrap():
+    def at(ms):
+        return lambda: datetime.fromtimestamp(ms / 1000, timezone.utc)
+    assert new_op_id(at(2**30 - 1))[:9] < new_op_id(at(2**30))[:9]
+
+
+@pytest.mark.parametrize("key", ["x\nop", "a b", "a=b", "ts", "A", "1a"])
+def test_bad_keys_rejected(tmp_path, key):
+    with pytest.raises(ValueError):
+        mk(tmp_path).append("A", "x", "sent", **{key: "v"})

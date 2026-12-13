@@ -15,6 +15,7 @@ from .links import sanitize
 _SECRET = re.compile(r"token|password|authorization|secret", re.I)
 _PAIR = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
 _B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford
+_KEY = re.compile(r"[a-z][a-z0-9_]*")
 _TS = "%Y-%m-%dT%H:%M:%SZ"
 _OPEN = {"sent", "unknown"}
 
@@ -23,9 +24,9 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def new_op_id() -> str:
-    ms = int(_utcnow().timestamp() * 1000)
-    head = "".join(_B32[(ms >> s) & 31] for s in range(25, -1, -5))  # 6 chars, 30 bits of ms
+def new_op_id(clock: Callable[[], datetime] = _utcnow) -> str:
+    ms = int(clock().timestamp() * 1000)
+    head = "".join(_B32[(ms >> s) & 31] for s in range(40, -1, -5))  # 9 chars, 45 bits of ms
     return head + "".join(secrets.choice(_B32) for _ in range(4))
 
 
@@ -43,18 +44,19 @@ def _unq(v: str) -> str:
 
 
 @contextlib.contextmanager
-def _win_lock(path: Path):
-    if sys.platform != "win32":
+def _lock(path: Path):
+    """Exclusive inter-process lock on <path>.lock, held across append and prune/clear."""
+    fd = os.open(f"{path}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if sys.platform == "win32":
+            import msvcrt  # ponytail: untested in CI (macOS/Linux only)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
-        return
-    import msvcrt  # ponytail: untested in CI (macOS/Linux only)
-    with open(f"{path}.lock", "a+b") as lk:
-        msvcrt.locking(lk.fileno(), msvcrt.LK_LOCK, 1)
-        try:
-            yield
-        finally:
-            lk.seek(0)
-            msvcrt.locking(lk.fileno(), msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)  # closing releases the lock
 
 
 class ActionLog:
@@ -66,15 +68,21 @@ class ActionLog:
 
     def append(self, op: str, action: str, state: str, **fields: object) -> None:
         for k in fields:
+            if not _KEY.fullmatch(k) or k == "ts":
+                raise ValueError(f"invalid log key {k!r}")
             if _SECRET.search(k):
                 raise ValueError(f"refusing to log secret-like key {k!r}")
         parts = [self._clock().strftime(_TS), f"op={_val(op)}", f"action={_val(action)}",
                  f"state={_val(state)}"] + [f"{k}={_val(v)}" for k, v in fields.items()]
         data = (" ".join(parts) + "\n").encode()
-        with _win_lock(self.path):
-            fd = os.open(self.path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+        with _lock(self.path):
+            fd = os.open(self.path, os.O_APPEND | os.O_CREAT | os.O_RDWR, 0o600)
             try:
-                os.write(fd, data)  # single write; O_APPEND keeps concurrent lines whole
+                size = os.fstat(fd).st_size
+                if size and os.pread(fd, 1, size - 1) != b"\n":
+                    data = b"\n" + data  # torn last line: don't glue onto it
+                if os.write(fd, data) != len(data):  # single write; O_APPEND
+                    raise OSError("short write to action log")
                 os.fsync(fd)
             finally:
                 os.close(fd)
@@ -120,27 +128,27 @@ class ActionLog:
             raise
 
     def prune(self) -> int:
-        lines = self._all()
-        keep_ops = set(self._unresolved(lines))
-        cutoff = (self._clock() - timedelta(days=self.retention_days)).strftime(_TS)
-        keep = []
-        for ln in lines:
-            d = self.parse(ln)
-            # ISO timestamps sort lexically; unparseable lines are kept
-            if d["ts"] >= cutoff or d.get("op") in keep_ops or not re.fullmatch(
-                    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", d["ts"]):
-                keep.append(ln)
-        removed = len(lines) - len(keep)
-        if removed:
-            with _win_lock(self.path):
+        with _lock(self.path):
+            lines = self._all()
+            keep_ops = set(self._unresolved(lines))
+            cutoff = (self._clock() - timedelta(days=self.retention_days)).strftime(_TS)
+            keep = []
+            for ln in lines:
+                d = self.parse(ln)
+                # ISO timestamps sort lexically; unparseable lines are kept
+                if d["ts"] >= cutoff or d.get("op") in keep_ops or not re.fullmatch(
+                        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", d["ts"]):
+                    keep.append(ln)
+            removed = len(lines) - len(keep)
+            if removed:
                 self._rewrite(keep)
-        return removed
+            return removed
 
     def clear(self, force: bool) -> None:
-        pending = self.unresolved_ops()
-        if pending and not force:
-            raise JbenchError(ExitCode.USAGE, "unresolved_ops",
-                              f"{len(pending)} unresolved operations; "
-                              "see `jbench log pending` or use --force")
-        with _win_lock(self.path):
+        with _lock(self.path):
+            pending = self.unresolved_ops()
+            if pending and not force:
+                raise JbenchError(ExitCode.USAGE, "unresolved_ops",
+                                  f"{len(pending)} unresolved operations; "
+                                  "see `jbench log pending` or use --force")
             self._rewrite([])
