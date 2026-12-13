@@ -8,7 +8,7 @@ HOSTS_OK = {"example.atlassian.net", "example-b.atlassian.net"}
 EMAIL_OK = {"noreply@anthropic.com"}
 EMAIL_DOMAINS_OK = {"example.com", "example.org"}
 HOST_RE = re.compile(r"(?<![\w.-])[A-Za-z0-9][A-Za-z0-9.-]*\.atlassian\.net\b", re.IGNORECASE)
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")  # TLD must be alphabetic (skips npm pkg@1.2.3)
 
 
 def _skip(rel: str) -> bool:
