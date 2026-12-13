@@ -1,0 +1,61 @@
+from typing import ClassVar, Literal
+
+from pydantic import BaseModel
+
+
+class CommandRequest(BaseModel):
+    needs: ClassVar[Literal["none", "config", "adapter"]] = "none"
+
+
+class ShowRequest(CommandRequest):
+    needs = "adapter"
+    key: str
+
+
+class ListRequest(CommandRequest):
+    needs = "adapter"
+    created: bool = False
+    projects: list[str] = []
+
+
+class SearchRequest(CommandRequest):
+    needs = "adapter"
+    text: str
+
+
+class ProjectsRequest(CommandRequest):
+    needs = "adapter"
+    all: bool = False
+
+
+class OpenRequest(CommandRequest):
+    needs = "adapter"
+    ref: str
+
+
+class LogRequest(CommandRequest):
+    needs = "config"
+    limit: int = 50
+
+
+class LogClearRequest(CommandRequest):
+    needs = "config"
+    force: bool = False
+
+
+class DoctorRequest(CommandRequest):
+    needs = "none"
+
+
+class InitRequest(CommandRequest):
+    needs = "none"
+    site: str | None = None
+    email: str | None = None
+    token_env: str | None = None
+    scoped: bool | None = None
+    yes: bool = False
+    import_jira_cli: bool = False
+
+
+class VersionRequest(CommandRequest):
+    needs = "none"
