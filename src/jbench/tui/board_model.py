@@ -1,0 +1,194 @@
+"""Pure board layout model: issues + view state -> lanes/columns/cards and selection movement."""
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from jbench.models import Issue, Project
+
+COLUMNS = ("TO DO", "IN PROGRESS", "DONE · last 7 days")
+VISIBLE_ROWS = 3
+_COLUMN = {"new": 0, "indeterminate": 1, "done": 2, "unknown": 0}
+
+
+def column_of(issue: Issue) -> int:
+    return _COLUMN[issue.status_category]
+
+
+@dataclass(frozen=True)
+class CardModel:
+    issue: Issue
+    column: int
+    flagged: bool
+    child_of: str | None
+    parent_label: str | None
+
+
+@dataclass(frozen=True)
+class LaneModel:
+    project: Project
+    collapsed: bool
+    expanded: bool
+    columns: tuple[tuple[CardModel, ...], ...]
+    counts: tuple[int, int, int]
+
+    def visible(self, column: int) -> tuple[CardModel, ...]:
+        cards = self.columns[column]
+        return cards if self.expanded else cards[:VISIBLE_ROWS]
+
+    def signature(self) -> int:
+        """Hash of everything drawn; hidden (undrawn) cards only count via `counts`."""
+        return hash((
+            self.project.key, self.project.name, self.collapsed, self.expanded, self.counts,
+            tuple(
+                tuple((c.issue.key, c.issue.summary, c.issue.status, c.issue.priority,
+                       c.parent_label, c.flagged, c.child_of) for c in self.visible(i))
+                for i in range(len(self.columns))
+            ),
+        ))
+
+
+@dataclass(frozen=True)
+class ViewState:
+    filter_text: str = ""
+    collapsed: frozenset[str] = field(default_factory=frozenset)
+    expanded: frozenset[str] = field(default_factory=frozenset)
+    compact: bool = False
+
+
+def _matches(i: Issue, needle: str) -> bool:
+    return any(needle in s.lower() for s in (i.key, i.summary, i.project.key, i.project.name))
+
+
+def _label(i: Issue) -> str | None:
+    if i.parent is None:
+        return None
+    if i.hierarchy_level == -1:
+        return f"Sub-task of {i.parent.key}"
+    return f"Under {i.parent.key}" if i.hierarchy_level == 0 else None
+
+
+def _order(cards: list[Issue], compact: bool) -> list[tuple[Issue, str | None]]:
+    cards = sorted(cards, key=lambda i: (-i.updated.timestamp(), i.key))
+    if not compact:
+        return [(i, None) for i in cards]
+    present = {i.key for i in cards}
+    kids: dict[str, list[Issue]] = {}
+    roots = []
+    for i in cards:
+        if i.parent and i.parent.key in present and i.parent.key != i.key:
+            kids.setdefault(i.parent.key, []).append(i)
+        else:
+            roots.append(i)
+    out: list[tuple[Issue, str | None]] = []
+    seen: set[str] = set()
+
+    def walk(i: Issue, parent: str | None) -> None:
+        if i.key in seen:
+            return
+        seen.add(i.key)
+        out.append((i, parent))
+        for k in kids.get(i.key, ()):
+            walk(k, i.key)
+
+    for r in roots:
+        walk(r, None)
+    for i in cards:  # parent cycles: never drop a card
+        walk(i, None)
+    return out
+
+
+def build_lanes(issues: Iterable[Issue], view: ViewState) -> list[LaneModel]:
+    needle = view.filter_text.strip().lower()
+    by_project: dict[str, list[Issue]] = {}
+    for i in issues:
+        if not needle or _matches(i, needle):
+            by_project.setdefault(i.project.key, []).append(i)
+    lanes = []
+    for pkey in sorted(by_project):
+        group = by_project[pkey]
+        cols = []
+        for c in range(len(COLUMNS)):
+            ordered = _order([i for i in group if column_of(i) == c], view.compact)
+            cols.append(tuple(
+                CardModel(i, c, i.status_category == "unknown", parent, _label(i))
+                for i, parent in ordered))
+        lanes.append(LaneModel(
+            group[0].project, pkey in view.collapsed, pkey in view.expanded, tuple(cols),
+            (len(cols[0]), len(cols[1]), len(cols[2]))))
+    return lanes
+
+
+def column_counts(lanes: Iterable[LaneModel]) -> tuple[int, int, int]:
+    lanes = list(lanes)
+    return (sum(la.counts[0] for la in lanes), sum(la.counts[1] for la in lanes),
+            sum(la.counts[2] for la in lanes))
+
+
+def hidden_count(lane: LaneModel, column: int) -> int:
+    return len(lane.columns[column]) - len(lane.visible(column))
+
+
+@dataclass(frozen=True)
+class Selection:
+    lane: int
+    column: int
+    row: int
+
+
+def selected_issue(lanes: list[LaneModel], sel: Selection) -> Issue | None:
+    if 0 <= sel.lane < len(lanes) and 0 <= sel.column < len(COLUMNS):
+        cards = lanes[sel.lane].columns[sel.column]
+        if 0 <= sel.row < len(cards):
+            return cards[sel.row].issue
+    return None
+
+
+def _selectable(lane: LaneModel, column: int) -> bool:
+    return not lane.collapsed and bool(lane.columns[column])
+
+
+def move(lanes: list[LaneModel], sel: Selection, direction: str) -> Selection | None:
+    """Next selection, or `sel` unchanged at an edge; None when nothing is selectable.
+
+    A returned row beyond the visible rows means the caller should mark the lane expanded.
+    """
+    if not any(_selectable(la, c) for la in lanes for c in range(len(COLUMNS))):
+        return None
+    if not (0 <= sel.lane < len(lanes)):
+        return None
+    lane, col, row = sel.lane, sel.column, sel.row
+    n = len(lanes[lane].columns[col])
+    if direction == "down":
+        if row + 1 < n:
+            return Selection(lane, col, row + 1)
+        for j in range(lane + 1, len(lanes)):
+            if _selectable(lanes[j], col):
+                return Selection(j, col, 0)
+    elif direction == "up":
+        if row > 0:
+            return Selection(lane, col, min(row, n) - 1)
+        for j in range(lane - 1, -1, -1):
+            if _selectable(lanes[j], col):
+                return Selection(j, col, max(len(lanes[j].visible(col)) - 1, 0))
+    elif direction in ("left", "right"):
+        step = 1 if direction == "right" else -1
+        for c in range(col + step, len(COLUMNS) if step > 0 else -1, step):
+            if _selectable(lanes[lane], c):
+                return Selection(lane, c, min(row, max(len(lanes[lane].visible(c)) - 1, 0)))
+    return sel
+
+
+def reselect(lanes: list[LaneModel], issue_id: str, fallback: Selection | None = None) -> Selection | None:
+    """Locate `issue_id`; else clamp `fallback` to the nearest existing card; else None."""
+    for li, lane in enumerate(lanes):
+        for ci, cards in enumerate(lane.columns):
+            for ri, card in enumerate(cards):
+                if card.issue.id == issue_id:
+                    return Selection(li, ci, ri)
+    if fallback is None or not lanes:
+        return None
+    li = min(max(fallback.lane, 0), len(lanes) - 1)
+    cols = [c for c in range(len(COLUMNS)) if lanes[li].columns[c]]
+    if not cols:
+        return None
+    ci = min(cols, key=lambda c: abs(c - fallback.column))
+    return Selection(li, ci, min(max(fallback.row, 0), len(lanes[li].columns[ci]) - 1))

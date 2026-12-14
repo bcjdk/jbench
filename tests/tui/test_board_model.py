@@ -1,0 +1,168 @@
+from datetime import UTC, datetime, timedelta
+
+from jbench.models import IssueRef, Project
+from jbench.tui.board_model import (
+    COLUMNS,
+    Selection,
+    ViewState,
+    build_lanes,
+    column_counts,
+    column_of,
+    hidden_count,
+    move,
+    reselect,
+    selected_issue,
+)
+from tests.helpers import DEMO, mk
+
+OPS = Project(id="11", key="OPS", name="Operations")
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def iss(n, project=DEMO, cat="new", level=None, parent=None, age=0, summary="s", **kw):
+    i = mk(n, summary=summary, project=project)
+    upd = {"status_category": cat, "hierarchy_level": level, "updated": T0 - timedelta(days=age),
+           "parent": IssueRef(key=parent) if parent else None}
+    return i.model_copy(update={**upd, **kw})
+
+
+def keys(lane, col):
+    return [c.issue.key for c in lane.columns[col]]
+
+
+def test_columns_by_category():
+    assert len(COLUMNS) == 3
+    assert [column_of(iss(1, cat=c)) for c in ("new", "indeterminate", "done", "unknown")] == [0, 1, 2, 0]
+    (lane,) = build_lanes([iss(1), iss(2, cat="indeterminate"), iss(3, cat="done")], ViewState())
+    assert lane.counts == (1, 1, 1)
+    assert column_counts([lane]) == (1, 1, 1)
+
+
+def test_unknown_category_flagged():
+    (lane,) = build_lanes([iss(1, cat="unknown"), iss(2)], ViewState())
+    assert [(c.issue.key, c.flagged) for c in lane.columns[0]] == [("DEMO-1", True), ("DEMO-2", False)]
+
+
+def test_lanes_sorted_by_key_and_empty_hidden():
+    lanes = build_lanes([iss(1, project=OPS), iss(2)], ViewState())
+    assert [la.project.key for la in lanes] == ["DEMO", "OPS"]
+    assert build_lanes([], ViewState()) == []
+    assert build_lanes([iss(1)], ViewState(filter_text="zzz")) == []
+
+
+def test_filter_matches_key_summary_project():
+    issues = [iss(1, summary="Fix Router"), iss(2, project=OPS, summary="x")]
+    f = lambda t: [c.issue.key for la in build_lanes(issues, ViewState(filter_text=t))
+                   for col in la.columns for c in col]
+    assert f("router") == ["DEMO-1"]
+    assert f("ops-2") == ["OPS-2"]
+    assert f("operations") == ["OPS-2"]
+    assert f("demo") == ["DEMO-1"]
+
+
+def test_ordering_updated_desc_then_key():
+    (lane,) = build_lanes([iss(3, age=1), iss(2, age=0), iss(1, age=0)], ViewState())
+    assert keys(lane, 0) == ["DEMO-1", "DEMO-2", "DEMO-3"]
+    (lane,) = build_lanes([iss(1, age=5), iss(2, age=0)], ViewState())
+    assert keys(lane, 0) == ["DEMO-2", "DEMO-1"]
+
+
+def test_compact_groups_child_only_same_lane_column():
+    issues = [
+        iss(1, age=0), iss(2, age=3), iss(3, age=1, level=-1, parent="DEMO-1"),
+        iss(4, age=9, level=-1, parent="DEMO-1"),
+        iss(5, age=2, level=-1, parent="DEMO-1", cat="done"),  # other column
+        iss(6, project=OPS, level=-1, parent="DEMO-1"),  # other lane
+    ]
+    (demo, ops) = build_lanes(issues, ViewState(compact=True))
+    assert keys(demo, 0) == ["DEMO-1", "DEMO-3", "DEMO-4", "DEMO-2"]
+    assert [c.child_of for c in demo.columns[0]] == [None, "DEMO-1", "DEMO-1", None]
+    assert demo.columns[2][0].child_of is None
+    assert ops.columns[0][0].child_of is None
+    (plain,) = build_lanes(issues[:4], ViewState())
+    assert keys(plain, 0) == ["DEMO-1", "DEMO-3", "DEMO-2", "DEMO-4"]
+    assert all(c.child_of is None for c in plain.columns[0])
+
+
+def test_parent_labels_subtask_and_epic_child():
+    issues = [iss(1, level=-1, parent="DEMO-9"), iss(2, level=0, parent="DEMO-8"),
+              iss(3, level=0), iss(4, level=1)]
+    (lane,) = build_lanes(issues, ViewState())
+    labels = {c.issue.key: c.parent_label for c in lane.columns[0]}
+    assert labels == {"DEMO-1": "Sub-task of DEMO-9", "DEMO-2": "Under DEMO-8",
+                      "DEMO-3": None, "DEMO-4": None}
+
+
+def many(n):
+    return [iss(i, age=i) for i in range(1, n + 1)]
+
+
+def test_visible_rows_and_hidden_count():
+    (lane,) = build_lanes(many(5), ViewState())
+    assert hidden_count(lane, 0) == 2 and hidden_count(lane, 1) == 0
+    (lane,) = build_lanes(many(5), ViewState(expanded=frozenset({"DEMO"})))
+    assert lane.expanded and hidden_count(lane, 0) == 0
+    assert lane.counts[0] == 5
+
+
+def test_move_into_hidden_rows_requests_expand():
+    lanes = build_lanes(many(5), ViewState())
+    sel = move(lanes, Selection(0, 0, 2), "down")
+    assert sel == Selection(0, 0, 3)
+    assert sel.row >= 3 and not lanes[0].expanded
+    expanded = build_lanes(many(5), ViewState(expanded=frozenset({"DEMO"})))
+    assert move(expanded, Selection(0, 0, 4), "down") == Selection(0, 0, 4)  # clamps
+    assert move(expanded, Selection(0, 0, 0), "up") == Selection(0, 0, 0)
+
+
+def test_move_skips_collapsed_and_empty():
+    issues = [iss(1), iss(2, cat="done"), iss(3, project=OPS), iss(4, project=OPS, cat="done")]
+    lanes = build_lanes(issues, ViewState(collapsed=frozenset({"OPS"})))
+    assert move(lanes, Selection(0, 0, 0), "right") == Selection(0, 2, 0)  # skips empty col 1
+    assert move(lanes, Selection(0, 2, 0), "left") == Selection(0, 0, 0)
+    assert move(lanes, Selection(0, 0, 0), "down") == Selection(0, 0, 0)  # collapsed lane skipped
+    assert move(lanes, Selection(0, 0, 0), "left") == Selection(0, 0, 0)
+
+
+def test_move_crosses_lanes():
+    issues = [iss(1), iss(2, project=OPS), iss(3, project=OPS, age=1), iss(4, project=OPS, cat="done")]
+    lanes = build_lanes(issues, ViewState())
+    assert move(lanes, Selection(0, 0, 0), "down") == Selection(1, 0, 0)
+    assert move(lanes, Selection(1, 0, 1), "up") == Selection(1, 0, 0)
+    assert move(lanes, Selection(1, 0, 0), "up") == Selection(0, 0, 0)
+    # column 2 only has cards in OPS: down from DEMO col 0 stays; up lands on last visible row
+    lanes = build_lanes([iss(1, project=OPS)] + many(5), ViewState())
+    assert move(lanes, Selection(1, 0, 0), "up") == Selection(0, 0, 2)
+    assert move([], Selection(0, 0, 0), "down") is None
+
+
+def test_reselect_same_issue_and_nearest():
+    lanes = build_lanes([iss(1), iss(2, cat="done"), iss(3, project=OPS)], ViewState())
+    assert reselect(lanes, "3") == Selection(1, 0, 0)
+    assert selected_issue(lanes, Selection(0, 2, 0)).key == "DEMO-2"
+    assert reselect(lanes, "gone") is None
+    assert reselect(lanes, "gone", Selection(5, 1, 4)) == Selection(1, 0, 0)
+    assert reselect(lanes, "gone", Selection(0, 1, 0)) in (Selection(0, 0, 0), Selection(0, 2, 0))
+    assert reselect([], "x", Selection(0, 0, 0)) is None
+    assert selected_issue(lanes, Selection(9, 0, 0)) is None
+
+
+def test_signature_changes_only_when_rendered_content_changes():
+    base = [iss(1), iss(2, level=-1, parent="DEMO-1")]
+    sig = lambda issues, **v: build_lanes(issues, ViewState(**v))[0].signature()
+    s0 = sig(base)
+    assert sig(list(base)) == s0
+    assert sig([base[0].model_copy(update={"updated": T0 + timedelta(days=1)}), base[1]]) == s0
+    for change in ({"summary": "new"}, {"status": "Blocked"}, {"priority": "High"},
+                   {"status_category": "unknown"}):
+        assert sig([base[0].model_copy(update=change), base[1]]) != s0, change
+    assert sig([base[0], base[1].model_copy(update={"parent": IssueRef(key="DEMO-7")})]) != s0
+    assert sig(base, collapsed=frozenset({"DEMO"})) != s0
+    assert sig(base, expanded=frozenset({"DEMO"})) != s0
+    assert sig(base, compact=True) != s0
+    assert sig(base + [iss(3)]) != s0
+    # a card hidden beyond the visible rows does not change the drawn signature unless counts do
+    five = many(5)
+    h = five[4].model_copy(update={"summary": "changed"})
+    assert sig(five[:4] + [h]) == sig(five)
+    assert sig(five + [iss(6, age=6)]) != sig(five)
