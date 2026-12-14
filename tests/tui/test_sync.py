@@ -375,3 +375,35 @@ async def wait_for(pilot, cond, timeout: float = 10.0) -> None:
     while not cond():
         assert loop.time() < end, "condition not met within timeout"
         await pilot.pause(0.05)
+
+
+async def _refresh_output(syncer_setup, before=None) -> str:
+    fake, ctx, store, syncer, _clock = syncer_setup
+    app = JbenchApp(ctx, store, syncer_factory=lambda c, s: syncer)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await wait_for(pilot, lambda: store.state in ("complete", "blocked"))
+        if before:
+            before(fake)
+        app.query_one("#console-input").value = "refresh"
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: "> refresh" in log_text(app)
+                       and not app.query_one("Console").busy)
+        return log_text(app).split("> refresh", 1)[1]
+
+
+async def test_refresh_command_reports_success():
+    out = await _refresh_output(setup(park=True))
+    assert "synced 0s ago" in out and "error" not in out
+
+
+async def test_refresh_command_reports_failure():
+    def fail(fake):
+        fake.search_error = JbenchError(ExitCode.NETWORK, "network", "cannot reach Jira")
+    out = await _refresh_output(setup(park=True), fail)
+    assert "error: refresh failed: cannot reach Jira" in out and "Refreshed" not in out
+
+
+async def test_refresh_command_reports_blocked():
+    out = await _refresh_output(setup(account_id=OTHER, park=True))
+    assert "error: blocked: token belongs to a different account" in out
+    assert "Refreshed" not in out

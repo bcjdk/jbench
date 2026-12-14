@@ -17,6 +17,7 @@ from textual.widgets import Footer, Input, Static
 
 from ..config import UiSettings, save_config
 from ..context import AppContext
+from ..errors import ExitCode, JbenchError
 from ..executor import default_executor
 from ..requests import ModeRequest, QuitRequest, RefreshRequest
 from ..results import Message
@@ -26,7 +27,7 @@ from .board_model import ViewState
 from .console import BUSY, Console, ConsoleInput
 from .help import HelpScreen
 from .preview import ContextMenu, PreviewScreen
-from .sync import Syncer
+from .sync import IDENTITY_FAILED, Syncer
 from .theme import resolve, variables
 
 CHROME = 2  # header + footer rows
@@ -297,7 +298,12 @@ class JbenchApp(App):
         if self.syncer is None:
             return Message(text="Nothing to refresh")
         await self.syncer.refresh_now()
-        return Message(text="Refreshed")
+        status, state = self.syncer.status(), self.store.state
+        if state in ("auth_failed", "blocked"):
+            raise JbenchError(ExitCode.AUTH, state, status)
+        if state == "failed" or status.startswith(IDENTITY_FAILED):
+            raise JbenchError(ExitCode.NETWORK, "refresh_failed", status)
+        return Message(text=f"Refreshed · {status}")
 
     async def _do_mode(self, req: ModeRequest, ctx, ui) -> Message:
         self.action_set_mode(req.mode)

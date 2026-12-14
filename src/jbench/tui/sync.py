@@ -21,6 +21,7 @@ from ..store import BoardStore
 BACKOFF_START, BACKOFF_MAX = 60, 600
 BLOCKED = "blocked: token belongs to a different account — run jbench init"
 AUTH_FAILED = "auth failed — run jbench init"
+IDENTITY_FAILED = "identity check failed"
 
 
 def _ago(secs: float) -> str:
@@ -91,7 +92,7 @@ class Syncer:
         if st.state == "blocked":
             return BLOCKED
         if self._identity_error is not None:
-            return f"identity check failed: {self._identity_error} · retrying"
+            return f"{IDENTITY_FAILED}: {self._identity_error} · retrying"
         if st.state == "auth_failed":
             return AUTH_FAILED
         if st.state == "failed":
