@@ -122,8 +122,8 @@ async def test_right_click_on_key_menu_not_browser():
         await click(pilot, app, "DEMO", "DEMO-2", button=3)
         assert app.msgs == [("menu", "2")]
         await click(pilot, app, "OPS", "Operations", button=3)  # header: no card, no link
-        await click(pilot, app, "DEMO", "DEMO-2", button=2)
-        assert app.msgs == [("menu", "2"), ("menu", "2")]
+        await click(pilot, app, "DEMO", "DEMO-2", button=2)  # middle: nothing at all
+        assert app.msgs == [("menu", "2")]
         assert board.selected_issue().key == "DEMO-1"
 
 

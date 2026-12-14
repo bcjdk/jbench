@@ -7,7 +7,7 @@ from textual.app import App
 from jbench.models import IssueRef, Project
 from jbench.results import IssueList
 from jbench.store import BoardStore
-from jbench.tui.board import Board, Lane
+from jbench.tui.board import Board, Lane, lane_height
 from tests.helpers import DEMO, mk
 
 OPS = Project(id="11", key="OPS", name="Operations")
@@ -316,3 +316,37 @@ async def test_lane_removed_when_project_has_no_issues():
         store.apply_collection(store.token(), IssueList(issues=keep, complete=True, title="t"))
         await wait_for(pilot, lambda: "WEB" not in lanes(app))
         assert sorted(lanes(app)) == ["DEMO", "OPS"]
+
+
+async def _assert_header_one_line(name, size, compact=False):
+    proj = Project(id="20", key="LONG", name=name)
+    issues = [iss(n, project=proj, cat=("new", "indeterminate", "done")[n % 3]) for n in range(1, 7)]
+    app = Host(make_store(issues))
+    async with app.run_test(size=size) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        if compact:
+            board.focus()
+            await pilot.press("v")
+            await settle(pilot)
+        la = lanes(app)["LONG"]
+        lines = la.text.plain.splitlines()
+        width = board.scrollable_content_region.width
+        assert len(lines) == lane_height(la.lane, compact) == la.size.height
+        assert max(cell_len(ln) for ln in lines) <= width
+        assert lines[0].startswith("▾ LONG  ") and lines[0].rstrip().endswith("  6")
+        if not compact:
+            assert la.text.plain.count("└") == 6  # every card's bottom border is present
+        actions = {s.style.meta["@click"] for s in la.text.spans
+                   if hasattr(s.style, "meta") and "@click" in s.style.meta and s.start < len(lines[0])}
+        assert actions == {"open_ref('LONG')"}
+
+
+async def test_long_project_name_header_is_one_line():
+    await _assert_header_one_line("A very long project name " * 3, (60, 40))
+    await _assert_header_one_line("A very long project name " * 6, (120, 40))
+    await _assert_header_one_line("A very long project name " * 3, (60, 40), compact=True)
+
+
+async def test_cjk_project_name_header_is_one_line():
+    await _assert_header_one_line("日本語のとても長いプロジェクト名です" * 3, (60, 40))

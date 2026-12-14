@@ -150,8 +150,12 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     p = lane.project
     n = sum(lane.counts)
     mark = "»" if sel and sel[1] < 0 else ""
-    key, name = sanitize(p.key), sanitize(p.name)
-    text = Text(f"{'▸' if lane.collapsed else '▾'} {mark}{key}  {name}  {n}", style="bold")
+    key = sanitize(p.key)
+    head, tail = f"{'▸' if lane.collapsed else '▾'} {mark}{key}  ", f"  {n}"
+    room = width - cell_len(head) - cell_len(tail)
+    name = fit(sanitize(p.name), room).rstrip() if room > 0 else ""
+    # exactly one line: `lane_height` (placeholders, culling, reveal) assumes it
+    text = Text(fit(head + name + tail, width).rstrip(), style="bold")
     text.stylize(Style(meta={"header": True}))
     if (link := _link(p.key, PROJECT_RE)):
         k0 = 2 + len(mark)
@@ -203,12 +207,13 @@ class Lane(Static):
         self.update(self.text)
 
     def on_click(self, event: Click) -> None:
-        """Non-primary buttons never follow links; primary on a link span is handled by
-        Textual's `@click` broker (Widget._on_click); anything else bubbles to the Board."""
+        """Non-primary buttons never follow links (only the right button opens the card menu);
+        primary on a link span is handled by Textual's `@click` broker (Widget._on_click);
+        anything else bubbles to the Board."""
         if event.button != 1:
             event.prevent_default()
             event.stop()
-            if (iid := event.style.meta.get("card")):
+            if event.button == 3 and (iid := event.style.meta.get("card")):
                 self.post_message(Board.ContextMenuRequested(iid, event.screen_x, event.screen_y))
 
     def action_open_ref(self, ref: str) -> None:
