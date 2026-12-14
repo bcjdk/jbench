@@ -38,9 +38,9 @@ text markers). Ordered by impact.
    placeholder `jbench command (help)`). Proposal: reserve the prompt prefix slot now (`jbench ›` in
    `$jb-context` green) so adding `[KEY]` later is not a layout change; keep browsing-lane highlight distinct
    from write context.
-4. **Console `list` output columns collide.** In console-only, key and status run together
-   (`P25-25In Progress`, `P28-28To Do`); column width is not padded to the longest key. This is output
-   formatting, not styling; flagged for a follow-up (pad key column to max width + 2) rather than fixed here.
+4. **Console `list` output columns collide — not a bug.** In the console-only SVG, key and status appear to
+   run together (`P25-25In Progress`). The text has the gap: `list` pads keys to 12 cells, so the SVG
+   rasterizer's font fallback swallowed it. Cosmetic only: keys of 12 or more cells get a single space.
 5. **Muted text is too faint.** `+1 more (↓ to expand)` and the `/ filter` placeholder use
    `ansi_bright_black`, which falls below readable contrast on the dark panel (and is nearly invisible on some
    terminals). Proposal: default `muted` to `ansi_white` with dim, or `#8b8b8b`-class grey via the theme
@@ -82,7 +82,7 @@ unchanged; screenshots above regenerated).
    space (`» KEY`, also on the lane header); the selected key is explicitly bold, so selection survives NO_COLOR.
 3. **Prompt.** `jbench ›` prefix (`#console-prompt`) in `$jb-context` (bold while the console has focus), muted
    otherwise; reserved slot for the slice-3 `[KEY]`. Input placeholder is now `help`.
-4. Not in this task (formatting bug, `list` columns).
+4. Not a bug (SVG rasterization artefact; keys of 12+ cells get a single space, cosmetic). No change.
 5. **Muted.** Default `muted` is `ansi_white` (was `ansi_bright_black`); the `+N more` hint is no longer dim;
    the Input placeholder uses `$jb-muted`.
 6. **Lane header.** `$panel` band across the full width, key bold, name capped at 40 cells with `…`, count

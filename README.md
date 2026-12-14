@@ -138,9 +138,9 @@ the macOS Mission Control `ctrl+arrow` shortcuts. Right-click a card for a menu.
 
 Links: issue keys, titles and project keys on the board and in the preview are
 clickable and open the native Jira page; the preview also numbers every
-reference so the keyboard can open it (`1`-`9`, or `tab` then `enter`). Inside
-the workspace `--links never` only controls terminal OSC 8 hyperlinks in
-standalone output; in-app click targets stay inside the workspace. When no
+reference so the keyboard can open it (`1`-`9`, or `tab` then `enter`).
+`--links never` controls only OSC 8 links in standalone CLI output; in-app
+click targets are unaffected. When no
 usable GUI browser exists (SSH session, headless Linux, text browsers) jbench
 prints the URL instead of launching anything.
 
