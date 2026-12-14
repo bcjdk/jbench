@@ -135,7 +135,7 @@ async def test_history_clear_in_workspace_clears_file_and_memory():
             await submit(pilot, app, "projects")
             await wait_for(pilot, lambda: not app.query_one("Console").busy)
             await submit(pilot, app, "history clear")
-            await wait_for(pilot, lambda: log_text(app).count("History cleared") == n + 1)
+            await wait_for(pilot, lambda n=n: log_text(app).count("History cleared") == n + 1)
             await wait_for(pilot, lambda: not app.query_one("Console").busy)
             await settle(pilot)
             assert disk() == []
