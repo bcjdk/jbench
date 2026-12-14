@@ -4,7 +4,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import VerticalScroll
-from textual.screen import ModalScreen
+from textual.screen import ModalScreen, Screen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
@@ -64,9 +64,9 @@ class HelpScreen(ModalScreen[None]):
     HelpScreen > VerticalScroll { width: 70; max-height: 80%; border: round $accent; padding: 0 1; }
     """
 
-    def __init__(self, layer: Literal["board", "console", "overlay"]):
+    def __init__(self, layer: Literal["board", "console", "overlay"], source: Screen | None = None):
         super().__init__()
-        self.help_layer = layer
+        self.help_layer, self.source = layer, source  # source: the overlay F1 was pressed on
 
     @staticmethod
     def _rows(bindings) -> Text:
@@ -85,9 +85,8 @@ class HelpScreen(ModalScreen[None]):
         from .app import JbenchApp
         from .board import Board
         from .console import ConsoleInput
-        from .preview import PreviewScreen
         layer = {"board": ("Board", Board), "console": ("Console", ConsoleInput),
-                 "overlay": ("Overlay", PreviewScreen)}[self.help_layer]
+                 "overlay": ("Overlay", type(self.source))}[self.help_layer]
         with VerticalScroll():
             yield Static(Text(f"{layer[0]} keys", style="bold"))
             yield Static(self._rows(layer[1].BINDINGS))

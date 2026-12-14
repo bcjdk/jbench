@@ -65,7 +65,7 @@ class JbenchApp(App):
         Binding("slash", "focus_filter", "Filter", key_display="/"),
         Binding("escape", "focus_board", "Board", show=False),
         Binding("question_mark", "board_help", "Help", key_display="?"),
-        Binding("f1", "show_help", "Help", show=False),
+        Binding("f1", "show_help", "Help", show=False, priority=True),
     ]
     mode: reactive[str] = reactive("split", init=False)
 
@@ -319,7 +319,7 @@ class JbenchApp(App):
 
     def action_show_help(self) -> None:
         layer = "overlay" if len(self.screen_stack) > 1 else (self._pane() or "board")
-        self.push_screen(HelpScreen(layer))  # dismissing restores focus to the origin
+        self.push_screen(HelpScreen(layer, self.screen))  # dismissing restores focus to the origin
 
     def action_focus_console(self) -> None:
         self._focus_pane("console")

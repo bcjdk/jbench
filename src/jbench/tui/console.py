@@ -63,14 +63,15 @@ class ConsoleInput(Input):
 
     def action_complete(self) -> None:
         cands = self._candidates()
-        start = self.cursor_position - len(self.value[:self.cursor_position].split(" ")[-1])
+        head = self.value[:self.cursor_position]
+        start = len(head) - (0 if not head or head[-1].isspace() else len(head.split()[-1]))
         word = self.value[start:self.cursor_position]
         fill = os.path.commonprefix(cands)
         if len(fill) > len(word) or len(cands) == 1:
             self.value = self.value[:start] + fill + self.value[self.cursor_position:]
             self.cursor_position = start + len(fill)
         if len(cands) > 1:
-            self.screen.query_one(Console).log_line("  ".join(cands), dim=True)
+            self.screen.query_one(Console).log_line(sanitize("  ".join(cands)), dim=True)
 
     def action_history(self, step: int) -> None:
         if self._pos is None:

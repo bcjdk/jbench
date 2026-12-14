@@ -4,6 +4,7 @@ from collections.abc import Iterable
 import click
 
 from ..cli.commands import cli
+from ..links import ISSUE_RE, PROJECT_RE
 from ..requests import CommandRequest
 
 _PROJECT_FLAGS = {"-p", "--project"}
@@ -21,12 +22,23 @@ def complete(line: str, cursor: int, issue_keys: Iterable[str],
     words = head.split()
     word = "" if not words or head[-1].isspace() else words.pop()
     cmd: click.Command = cli
+    npos, skip = 0, False  # positional words given to the resolved command
     for w in words:
         if isinstance(cmd, click.Group) and (sub := cmd.commands.get(w)):
             if cmd is cli and w in _standalone_only():
                 return []
-            cmd = sub
+            cmd, npos = sub, 0
+        elif skip:
+            skip = False
+        elif w.startswith("-"):
+            opt = next((p for p in cmd.params if isinstance(p, click.Option)
+                        and w in (*p.opts, *p.secondary_opts)), None)
+            skip = opt is not None and not opt.is_flag
+        else:
+            npos += 1
     prev = words[-1] if words else ""
+    args = [p for p in cmd.params if isinstance(p, click.Argument)]
+    arg = args[npos] if npos < len(args) else None
     if prev in _PROJECT_FLAGS:
         pool = list(project_keys)
     elif word.startswith("-"):
@@ -34,12 +46,17 @@ def complete(line: str, cursor: int, issue_keys: Iterable[str],
                 for o in (*p.opts, *p.secondary_opts)]
     elif isinstance(cmd, click.Group):
         pool = [n for n in cmd.commands if cmd is not cli or n not in _standalone_only()]
-    elif cmd.name == "help" and prev == "help":
+    elif arg is not None and isinstance(arg.type, click.Choice):
+        pool = list(arg.type.choices)
+    elif arg is not None and arg.name == "command":
         pool = [n for n in cli.commands if n not in _standalone_only()]
-    elif cmd.name == "show":
-        pool = list(issue_keys)
-    elif cmd.name == "open":
-        pool = [*issue_keys, *project_keys]
+    elif arg is not None and arg.name == "key":
+        pool = [k for k in issue_keys if ISSUE_RE.fullmatch(k)]
+    elif arg is not None and arg.name == "ref":
+        pool = [k for k in issue_keys if ISSUE_RE.fullmatch(k)] + [
+            k for k in project_keys if PROJECT_RE.fullmatch(k)]
     else:
         pool = []
+    if prev in _PROJECT_FLAGS:
+        pool = [k for k in pool if PROJECT_RE.fullmatch(k)]
     return sorted({p for p in pool if p.startswith(word)})

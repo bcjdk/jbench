@@ -65,3 +65,36 @@ async def test_tab_without_candidates_moves_focus():
         inp.cursor_position = 3
         await pilot.press("tab")
         assert app.focused is not inp and inp.value == "zzz"
+
+
+def test_complete_choice_and_key_arguments():
+    assert c("mode b") == ["board"]
+    assert c("mode ") == ["board", "console", "split"]
+    assert c("show --json ") == ["DEMO-1", "DEMO-12", "OPS-3"]
+    assert c("show DEMO-1 ") == []  # first argument already given
+
+
+def test_complete_rejects_malformed_keys():
+    bad = complete("show ", 5, ["BAD KEY\x1b[31m", "OK-1"], ["x y", "OK"])
+    assert bad == ["OK-1"]
+    assert complete("list -p ", 8, [], ["x y", "OK"]) == ["OK"]
+    assert complete("open ", 5, ["a-1"], ["x y", "OK"]) == ["OK"]
+
+
+async def test_tab_midline_keeps_tail_and_hostile_keys_never_surface():
+    app, _, store = make()
+    store.apply_issue(store.token(), mk(1, assignee=ME))
+    bad = mk(2, assignee=ME).model_copy(update={"key": "BAD KEY\x1b[31m"})
+    store.apply_issue(store.token(), bad)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_console")
+        inp = app.query_one("#console-input")
+        inp.value = "proj --json"
+        inp.cursor_position = 4
+        await pilot.press("tab")
+        assert inp.value == "projects --json" and inp.cursor_position == 8
+        inp.value = "show "
+        inp.cursor_position = 5
+        await pilot.press("tab")
+        assert "BAD" not in inp.value and "\x1b" not in log_text(app)

@@ -34,3 +34,27 @@ async def test_help_screen_board_and_console_layers():
         await pilot.press("escape")
         await settle(pilot)
         assert app.focused is app.query_one("#console-input")
+
+
+async def test_help_over_history_search_and_context_menu():
+    from jbench.tui.help import HistorySearchScreen
+    from jbench.tui.preview import ContextMenu
+    app, _, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_console")
+        await pilot.press("ctrl+r")
+        await settle(pilot)
+        assert isinstance(app.screen, HistorySearchScreen)
+        await pilot.press("f1")
+        await settle(pilot)
+        t = text(app)
+        assert app.screen.help_layer == "overlay" and "escape        Cancel\n" in t and "Open issue" not in t
+        await pilot.press("escape", "escape")
+        await settle(pilot)
+        app.push_screen(ContextMenu("1"))
+        await settle(pilot)
+        await pilot.press("f1")
+        await settle(pilot)
+        t = text(app)
+        assert "escape        Close\n" in t and "escape        Cancel\n" not in t and "Open issue" not in t
