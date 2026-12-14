@@ -7,10 +7,11 @@ from typing import ClassVar
 
 from rich.style import Style
 from rich.text import Text
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
+from textual.dom import NoScreen
 from textual.widget import Widget
 from textual.widgets import Input, RichLog, Static
 from textual.worker import Worker
@@ -124,6 +125,7 @@ class Console(Widget):
         self._worker: Worker | None = None
         self._started: Worker | None = None  # last worker whose _run began
         self._line = ""
+        self._typed = False
         self.history: History | None = None
         self._hist_lock = asyncio.Lock()  # one load-then-rewrite at a time
         # Set by the app: lets `show KEY` refresh a board card (token taken before the call).
@@ -195,21 +197,21 @@ class Console(Widget):
         event.input.value = ""  # cleared while running; restored if the command fails
         self.log_line(f"> {line}")
         self._record(line)
-        self.start(line)
+        self.start(line, typed=True)
 
-    def start(self, line: str) -> bool:
+    def start(self, line: str, typed: bool = False) -> bool:
         """Run `line` as a command (typed, or issued by a board action); False when busy."""
         if self.busy:
             self.log_line(BUSY)
             return False
-        self._line = line
+        self._line, self._typed = line, typed
         # A callable, not a coroutine object: a worker cancelled before its first step
         # would otherwise leave an un-awaited coroutine behind.
-        self._worker = self.run_worker(partial(self._run, line), group="command",
+        self._worker = self.run_worker(partial(self._run, line, typed), group="command",
                                        exit_on_error=False)
         return True
 
-    async def _run(self, line: str) -> None:
+    async def _run(self, line: str, typed: bool = False) -> None:
         self._started = worker = self._worker  # busy-gating: only the latest worker can start
         try:
             parsed = parse_line(split_line(line))
@@ -230,20 +232,26 @@ class Console(Widget):
             if isinstance(result, Opened) and not result.launched:  # console may be hidden
                 self.notify(render(result, "human", site, links=False), markup=False)
         except asyncio.CancelledError:
-            with contextlib.suppress(NoMatches):  # app shutting down: widgets already gone
-                self._fail("cancelled", line, worker)  # after the command has unwound
+            # App shutting down: widgets/screens already gone.
+            with contextlib.suppress(NoMatches, NoScreen, ScreenStackError):
+                self._fail("cancelled", line, worker, typed)  # after the command has unwound
             raise
         except Cancelled:
-            self._fail("cancelled", line, worker)
+            self._fail("cancelled", line, worker, typed)
         except JbenchError as e:
-            self._fail(render_error(e, as_json=False), line, worker)
+            self._fail(render_error(e, as_json=False), line, worker, typed)
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self._fail(f"error: {sanitize(str(e))}", line, worker)
+            self._fail(f"error: {sanitize(str(e))}", line, worker, typed)
 
-    def _fail(self, message: str, line: str, worker: Worker | None) -> None:
-        """Log a failure and give the user back the line they submitted, unless a newer
-        submission has replaced this worker (a late unwind must not resurrect an old line)."""
+    def _fail(self, message: str, line: str, worker: Worker | None, typed: bool) -> None:
+        """Log a failure and give the user back the line they typed, unless a newer
+        submission has replaced this worker (a late unwind must not resurrect an old line).
+        Board-started commands never fill the input; hidden or covered, they toast."""
         self.log_line(message)
+        if not typed:
+            if not self.display or self.screen is not self.app.screen:
+                self.notify(message, severity="error", markup=False)  # message is sanitized
+            return
         inp = self.query_one("#console-input", Input)
         if self._worker is worker and not inp.value:  # never clobber text typed while it ran
             inp.value = line
@@ -253,4 +261,4 @@ class Console(Widget):
         if self.busy:
             w.cancel()  # TuiUi.choose dismisses any open prompt
             if self._started is not w:  # cancelled before its first step: _run never runs
-                self._fail("cancelled", self._line, w)
+                self._fail("cancelled", self._line, w, self._typed)

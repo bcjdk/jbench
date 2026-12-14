@@ -214,3 +214,57 @@ async def test_failed_show_does_not_call_on_issue():
         await submit(pilot, app, "show DEMO-9")
         await wait_for(pilot, lambda: "error: issue DEMO-9 not found" in log_text(app))
         assert calls == [] and store.issues() == []
+
+
+def toasts(app) -> list[tuple[str, str]]:
+    return [(n.message, n.severity) for n in app._notifications]
+
+
+async def test_failed_board_open_toasts_in_board_mode_and_keeps_input_empty(monkeypatch):
+    fake_browser(monkeypatch)
+    app, _, store = make(cfg=CFG.model_copy(update={"ui": UiSettings(mode="board")}))
+    store.apply_issue(store.token(), mk(5, assignee=ME))  # on the board, unknown to Jira
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        assert shown(app) == (True, False)
+        await app.run_action("focus_board")
+        await pilot.press("o")
+        await wait_for(pilot, lambda: ("error: issue DEMO-5 not found", "error") in toasts(app))
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)
+        assert app.query_one("#console-input").value == ""
+
+
+async def test_failed_board_open_in_split_mode_logs_without_toast(monkeypatch):
+    fake_browser(monkeypatch)
+    app, _, store = make()
+    store.apply_issue(store.token(), mk(5, assignee=ME))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_board")
+        await pilot.press("o")
+        await wait_for(pilot, lambda: "error: issue DEMO-5 not found" in log_text(app))
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)
+        assert app.query_one("#console-input").value == "" and toasts(app) == []
+
+
+async def test_failed_typed_command_still_restores_line():
+    app, *_ = make(cfg=CFG.model_copy(update={"ui": UiSettings(mode="console")}))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "show DEMO-9")
+        await wait_for(pilot, lambda: "error: issue DEMO-9 not found" in log_text(app))
+        assert app.query_one("#console-input").value == "show DEMO-9" and toasts(app) == []
+
+
+async def test_failed_open_from_preview_toasts_over_the_modal(monkeypatch):
+    fake_browser(monkeypatch)
+    app, _, store = make()
+    store.apply_issue(store.token(), mk(5, assignee=ME))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_board")
+        await pilot.press("enter")  # preview
+        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        await pilot.press("o")
+        await wait_for(pilot, lambda: ("error: issue DEMO-5 not found", "error") in toasts(app))
+        assert app.query_one("#console-input").value == ""
