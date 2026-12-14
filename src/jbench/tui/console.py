@@ -18,7 +18,7 @@ from ..errors import Cancelled, JbenchError
 from ..executor import Executor
 from ..links import sanitize
 from ..models import Issue
-from ..results import IssueDetail
+from ..results import IssueDetail, Opened
 from .board import RefLinks
 from .rich_render import render_rich
 from .tui_ui import TuiUi
@@ -112,6 +112,8 @@ class Console(Widget):
                           else render(result, parsed.output, site, links=False))
             for w in render_warnings(result):
                 self.log_line(w)
+            if isinstance(result, Opened) and not result.launched:  # console may be hidden
+                self.notify(render(result, "human", site, links=False), markup=False)
         except asyncio.CancelledError:
             with contextlib.suppress(NoMatches):  # app shutting down: widgets already gone
                 self._fail("cancelled", line, worker)  # after the command has unwound

@@ -198,3 +198,17 @@ async def test_board_open_uses_executor(monkeypatch):
         await wait_for(pilot, lambda: "error: issue DEMO-1 not found" in log_text(app))
         assert urls == [] and ("get_issue", "DEMO-1") in fake.calls
         assert "› open DEMO-1   (from board)" in log_text(app)
+
+
+async def test_open_not_launched_toasts_url_in_board_mode():
+    app, *_ = make_app()
+    app.ctx.env = {"SSH_CONNECTION": "10.0.0.1 50000 10.0.0.2 22"}  # no usable browser
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("set_mode('board')")
+        await settle(pilot)
+        assert not app.query_one(Console).display
+        await pilot.press("o")
+        msg = f"Open in your browser: {SITE}DEMO-1"
+        await wait_for(pilot, lambda: any(n.message == msg for n in app._notifications))
+        assert msg in log_text(app)  # still logged in the (hidden) console

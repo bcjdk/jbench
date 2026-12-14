@@ -6,11 +6,12 @@ import pytest
 from jbench.cli.main import main
 from jbench.errors import JbenchError
 from jbench.jira.fake import FakeJira
+from jbench.opener import browser_usable, open_url
 from jbench.tui.board import RefLinks
-from jbench.tui.open import browser_usable, open_url
 from tests.cli.test_read_commands import mkctx
 from tests.helpers import DEMO, ME, fake_browser, mk
 
+REAL_GET = webbrowser.get  # conftest replaces it per test with a blocking controller
 GUI = object()  # stands in for a GUI controller (MacOSXOSAScript, WindowsDefault, Chrome…)
 URL = "https://example.atlassian.net/browse/DEMO-1"
 
@@ -28,6 +29,10 @@ URL = "https://example.atlassian.net/browse/DEMO-1"
     ({"BROWSER": "firefox:elinks"}, "darwin", GUI, False),
     ({"DISPLAY": ":0"}, "linux", webbrowser.GenericBrowser("w3m"), False),
     ({"DISPLAY": ":0"}, "linux", webbrowser.BackgroundBrowser("xdg-open"), True),
+    ({"DISPLAY": ":0"}, "linux", webbrowser.Elinks("elinks"), False),  # UnixBrowser, foreground
+    ({"DISPLAY": ":0"}, "linux", webbrowser.BackgroundBrowser("w3m"), False),
+    ({"DISPLAY": ":0"}, "linux", webbrowser.GenericBrowser("firefox"), False),  # waits in foreground
+    ({"DISPLAY": ":0"}, "linux", webbrowser.Chrome("google-chrome"), True),
 ])
 def test_open_guard_matrix(env, platform, browser, ok):
     assert browser_usable(env, platform=platform, browser=browser) is ok
@@ -40,9 +45,26 @@ def test_open_guard_no_browser_registered(monkeypatch):
     assert browser_usable({}, platform="darwin") is False
 
 
+class Rec(webbrowser.BaseBrowser):
+    def __init__(self, name, result, calls):
+        super().__init__(name)
+        self.result, self.calls = result, calls
+
+    def open(self, url, new=0, autoraise=True):
+        self.calls.append((self.name, url))
+        return self.result
+
+
+def registry(monkeypatch, *controllers):
+    """Real `webbrowser.get()` over a fake `_tryorder` of controllers."""
+    monkeypatch.setattr(webbrowser, "get", REAL_GET)
+    monkeypatch.setattr(webbrowser, "_tryorder", [c.name for c in controllers])
+    monkeypatch.setattr(webbrowser, "_browsers", {c.name: [None, c] for c in controllers})
+
+
 def test_open_without_gui_prints_url(monkeypatch, capsys):
     calls = []
-    monkeypatch.setattr(webbrowser, "open", lambda u: calls.append(u) or True)
+    registry(monkeypatch, Rec("gui", True, calls))
     f = FakeJira([mk(1, assignee=ME)], [DEMO])
     assert main(["open", "DEMO-1"], mkctx(f, env={"SSH_CONNECTION": "x"})) == 0
     assert capsys.readouterr().out.strip() == f"Open in your browser: {URL}"
@@ -52,11 +74,25 @@ def test_open_without_gui_prints_url(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == f"Opened {URL}" and urls == [URL]
 
 
-async def test_open_url_launch_result(monkeypatch):
-    urls = fake_browser(monkeypatch)
-    assert await open_url(URL, {}) is True and urls == [URL]
-    monkeypatch.setattr(webbrowser, "open", lambda u: False)  # no browser could be launched
-    assert await open_url(URL, {}) is False
+async def test_open_url_launches_the_checked_controller(monkeypatch):
+    calls = []
+    registry(monkeypatch, Rec("gui", True, calls), Rec("backup", True, calls))
+    assert await open_url(URL, {"DISPLAY": ":0"}) is True
+    assert calls == [("gui", URL)]
+
+
+async def test_failing_controller_does_not_fall_through(monkeypatch):
+    calls = []
+    registry(monkeypatch, Rec("gui", False, calls), Rec("elinks", True, calls))
+    assert await open_url(URL, {"DISPLAY": ":0"}) is False  # URL is printed instead
+    assert calls == [("gui", URL)]
+
+
+async def test_text_browser_first_in_order_is_rejected(monkeypatch):
+    calls = []
+    registry(monkeypatch, Rec("elinks", True, calls), Rec("gui", True, calls))
+    assert await open_url(URL, {"DISPLAY": ":0"}) is False
+    assert calls == []
 
 
 async def test_open_ref_invalid_rejected(monkeypatch):
@@ -78,3 +114,10 @@ async def test_open_ref_invalid_rejected(monkeypatch):
     W().action_open_ref("DEMO-1")
     W().action_open_ref("OPS")
     assert [m.ref for m in posted] == ["DEMO-1", "OPS"]
+
+
+async def test_open_url_launch_result(monkeypatch):
+    urls = fake_browser(monkeypatch)
+    assert await open_url(URL, {}) is True and urls == [URL]
+    fake_browser(monkeypatch, launched=False)  # the controller could not launch a browser
+    assert await open_url(URL, {}) is False

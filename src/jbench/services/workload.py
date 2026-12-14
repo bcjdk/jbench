@@ -4,8 +4,8 @@ from ..errors import ExitCode, JbenchError
 from ..jira.adapter import JiraAdapter
 from ..links import ISSUE_RE, PROJECT_RE, issue_url, project_url
 from ..models import Issue, Project
+from ..opener import open_url
 from ..results import IssueDetail, IssueList, Opened, ProjectList
-from ..tui.open import open_url
 
 DONE_WINDOW = "statusCategoryChangedDate >= -7d"
 DONE_WINDOW_FALLBACK = "resolutiondate >= -7d"

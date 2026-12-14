@@ -14,10 +14,14 @@ def mk(n, summary="s", assignee=None, creator=None, project=DEMO):
                  updated=datetime(2026, 1, 1, tzinfo=UTC))
 
 
-def fake_browser(monkeypatch) -> list[str]:
-    """Pretend a GUI browser is usable and record the URLs that would be opened."""
+def fake_browser(monkeypatch, launched: bool = True) -> list[str]:
+    """Pretend a usable GUI browser controller exists and record the URLs it is asked to open."""
     import webbrowser
     urls: list[str] = []
-    monkeypatch.setattr("jbench.tui.open.browser_usable", lambda *a, **k: True)
-    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+
+    class Recorder(webbrowser.BaseBrowser):
+        def open(self, url, new=0, autoraise=True):
+            urls.append(url)
+            return launched
+    monkeypatch.setattr("jbench.opener.usable_browser", lambda *a, **k: Recorder("fake"))
     return urls

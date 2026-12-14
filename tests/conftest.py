@@ -65,6 +65,12 @@ def _isolate(monkeypatch, tmp_path):
 
     monkeypatch.setattr(webbrowser, "open", no_browser)
 
+    class Blocked(webbrowser.BaseBrowser):  # jbench launches via webbrowser.get().open()
+        def open(self, *a, **kw):
+            raise RuntimeError("browser blocked in tests")
+
+    monkeypatch.setattr(webbrowser, "get", lambda *a, **kw: Blocked("blocked"))
+
     keyring.set_keyring(MemoryKeyring())
 
     for name in ("config", "cache", "data"):
