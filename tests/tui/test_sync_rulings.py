@@ -18,6 +18,7 @@ async def test_capability_save_warning_logged(monkeypatch):
     fake.fail_next("search", JbenchError(ExitCode.REJECTED, "rejected",
                                          "Field 'statusCategoryChangedDate' does not exist"))
     import jbench.config as cfgmod
+    cfgmod.save_config(syncer.ctx.require_config())  # a save merges into the file on disk
 
     def bad(cfg):
         raise OSError("ro")

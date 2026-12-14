@@ -3,7 +3,7 @@ import asyncio
 
 from textual.widgets import Input, Static
 
-from jbench.config import UiSettings
+from jbench.config import UiSettings, load_config, save_config
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
 from jbench.store import BoardStore
@@ -11,7 +11,7 @@ from jbench.tui.app import JbenchApp
 from jbench.tui.board import Board
 from jbench.tui.console import Console
 from tests.cli.test_read_commands import CFG
-from tests.helpers import DEMO, ME, mk
+from tests.helpers import DEMO, ME, OTHER, mk
 from tests.tui.test_board_render import OPS, iss, wait_for
 
 
@@ -240,8 +240,9 @@ async def test_filter_header_and_clear():
 
 
 async def test_layout_saved_on_quit(monkeypatch):
+    save_config(CFG)
     saved = []
-    monkeypatch.setattr("jbench.tui.app.save_config", saved.append)
+    monkeypatch.setattr("jbench.config.save_config", saved.append)
     app = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
@@ -252,9 +253,33 @@ async def test_layout_saved_on_quit(monkeypatch):
     assert app.ctx.config_or_none().ui == saved[0].ui
 
 
+async def test_quit_keeps_external_config_edits():
+    save_config(CFG)
+    app = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        save_config(CFG.model_copy(update={"theme": {"failed": "red"},
+                                           "ui": UiSettings(console_height=12)}))
+        await pilot.press("f3")
+    disk = load_config()
+    assert disk.theme == {"failed": "red"}  # edited while the workspace ran: kept
+    assert disk.ui == UiSettings(mode="board", console_height=12)  # only `mode` changed here
+
+
+async def test_quit_does_not_save_over_another_account():
+    other = CFG.model_copy(update={"account_id": OTHER})
+    save_config(other)
+    app = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await pilot.press("f3")
+    assert load_config() == other
+
+
 async def test_unchanged_layout_not_saved_and_failed_save_does_not_block(monkeypatch):
+    save_config(CFG)
     saved = []
-    monkeypatch.setattr("jbench.tui.app.save_config", saved.append)
+    monkeypatch.setattr("jbench.config.save_config", saved.append)
     app = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
@@ -263,7 +288,7 @@ async def test_unchanged_layout_not_saved_and_failed_save_does_not_block(monkeyp
     def boom(cfg):
         raise OSError("read-only")
 
-    monkeypatch.setattr("jbench.tui.app.save_config", boom)
+    monkeypatch.setattr("jbench.config.save_config", boom)
     app = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.press("f8")

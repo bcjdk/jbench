@@ -15,7 +15,7 @@ from textual.geometry import Size
 from textual.reactive import reactive
 from textual.widgets import Footer, Input, Static
 
-from ..config import UiSettings, save_config
+from ..config import Config, UiSettings, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import default_executor
@@ -151,13 +151,15 @@ class JbenchApp(App):
         if cfg is None:
             return
         compact = cfg.ui.compact if self._small else self._compact  # auto-compact is not a preference
-        ui = cfg.ui.model_copy(update={"mode": self.mode, "console_height": self.console_height,
-                                       "compact": compact})
-        if ui == cfg.ui:
+        now = {"mode": self.mode, "console_height": self.console_height, "compact": compact}
+        changed = {k: v for k, v in now.items() if getattr(cfg.ui, k) != v}
+        if not changed:
             return
-        new = cfg.model_copy(update={"ui": ui})
-        await asyncio.to_thread(save_config, new)
-        self.ctx.set_config(new)
+
+        def apply(c: Config) -> Config:  # only what changed here; the file may have been edited
+            return c.model_copy(update={"ui": c.ui.model_copy(update=changed)})
+        await asyncio.to_thread(update_config, cfg, apply)
+        self.ctx.set_config(apply(cfg))
 
     # -- header / summary ----------------------------------------------------------------
     def sync_status(self) -> str:

@@ -1,7 +1,7 @@
 import json
 
 from jbench.cli.main import main
-from jbench.config import Config
+from jbench.config import Config, load_config, save_config
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
@@ -56,6 +56,7 @@ def test_scoped_config_links_use_site(capsys):
 
 
 def test_done_window_fallback_persisted(monkeypatch, capsys):
+    save_config(CFG)  # a save merges into the config file on disk
     saved = []
     monkeypatch.setattr("jbench.config.save_config", lambda c: saved.append(c))
     f = FakeJira([mk(1, assignee=ME)], [DEMO])
@@ -127,6 +128,7 @@ def _reject_done_window(f):
 
 
 def test_projects_relevant_mode_persists_fallback(monkeypatch, capsys):
+    save_config(CFG)  # a save merges into the config file on disk
     saved = []
     monkeypatch.setattr("jbench.config.save_config", lambda c: saved.append(c))
     f = FakeJira([mk(1, assignee=ME)], [DEMO])
@@ -139,6 +141,7 @@ def test_projects_relevant_mode_persists_fallback(monkeypatch, capsys):
 
 
 def test_capability_save_failure_still_prints(monkeypatch, capsys):
+    save_config(CFG)  # a save merges into the config file on disk
     def fail(c):
         raise OSError("disk full")
 
@@ -160,3 +163,16 @@ async def test_capability_fallback_updates_cached_config(monkeypatch):
     ctx = mkctx(f)()
     await default_executor(ctx).run(ListRequest(), TtyUi(False))
     assert ctx.config_or_none().capabilities == {"done_window_field": False}
+
+
+def test_capability_save_keeps_external_edits_and_other_accounts(capsys):
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    _reject_done_window(f)
+    save_config(CFG.model_copy(update={"theme": {"failed": "red"}}))  # edited after startup
+    assert main(["list"], mkctx(f)) == 0
+    disk = load_config()
+    assert disk.capabilities == {"done_window_field": False} and disk.theme == {"failed": "red"}
+    other = CFG.model_copy(update={"account_id": "557058:00000000-0000-0000-0000-0000000000bb"})
+    save_config(other)
+    assert main(["list"], mkctx(f)) == 0
+    assert load_config() == other  # never written with this account's capability

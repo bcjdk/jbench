@@ -59,10 +59,13 @@ async def remember_capabilities[R: (IssueList, ProjectList)](ctx: AppContext, re
     cfg = ctx.config_or_none()
     if not result.capabilities_changed or cfg is None:
         return result
-    cfg = cfg.model_copy(update={"capabilities": {**cfg.capabilities, **result.capabilities_changed}})
-    ctx.set_config(cfg)
+    changed = result.capabilities_changed
+
+    def merge(c: config_mod.Config) -> config_mod.Config:
+        return c.model_copy(update={"capabilities": {**c.capabilities, **changed}})
+    ctx.set_config(merge(cfg))
     try:
-        await asyncio.to_thread(config_mod.save_config, cfg)
+        await asyncio.to_thread(config_mod.update_config, cfg, merge)
     except Exception:  # noqa: BLE001 - the capability is re-detected next run
         result.warnings.append("could not save the detected site capability to the config file")
     return result

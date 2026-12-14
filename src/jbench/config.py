@@ -2,6 +2,7 @@ import os
 import re
 import tempfile
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -124,6 +125,21 @@ def save_config(cfg: Config) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def update_config(running: Config, change: Callable[[Config], Config]) -> Config | None:
+    """Apply `change` to the config file as it is on disk now (it may have been edited since
+    `running` was loaded) and save it. Skipped (None) when the file is missing, invalid or
+    names another account than `running`."""
+    try:
+        current = load_config()
+    except JbenchError:
+        return None
+    if current is None or (current.cloud_id, current.account_id) != (running.cloud_id, running.account_id):
+        return None
+    new = change(current)
+    save_config(new)
+    return new
 
 
 def identity_dir(kind: Literal["cache", "data"], identity: Identity) -> Path:
