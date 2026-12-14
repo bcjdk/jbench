@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import os
 from collections.abc import Callable
 from functools import partial
 from typing import ClassVar
@@ -21,6 +22,7 @@ from ..links import sanitize
 from ..models import Issue
 from ..results import IssueDetail, Opened
 from .board import RefLinks
+from .complete import complete
 from .help import HistorySearchScreen
 from .rich_render import render_rich
 from .tui_ui import TuiUi
@@ -38,6 +40,8 @@ class ConsoleInput(Input):
         Binding("up", "history(-1)", show=False),
         Binding("down", "history(1)", show=False),
         Binding("ctrl+r", "search", "History search"),
+        # Priority so it beats focus traversal; check_action lets it fire only with candidates.
+        Binding("tab", "complete", "Complete", priority=True),
     ]
 
     def __init__(self, *a, **kw):
@@ -45,6 +49,28 @@ class ConsoleInput(Input):
         self.entries: list[str] = []
         self._pos: int | None = None  # None: not browsing
         self._draft = ""
+        # Set by the app: () -> (issue keys, project keys) for completion.
+        self.sources: Callable[[], tuple[list[str], list[str]]] = lambda: ([], [])
+
+    def _candidates(self) -> list[str]:
+        keys, projects = self.sources()
+        return complete(self.value, self.cursor_position, keys, projects)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "complete":
+            return bool(self._candidates())
+        return True
+
+    def action_complete(self) -> None:
+        cands = self._candidates()
+        start = self.cursor_position - len(self.value[:self.cursor_position].split(" ")[-1])
+        word = self.value[start:self.cursor_position]
+        fill = os.path.commonprefix(cands)
+        if len(fill) > len(word) or len(cands) == 1:
+            self.value = self.value[:start] + fill + self.value[self.cursor_position:]
+            self.cursor_position = start + len(fill)
+        if len(cands) > 1:
+            self.screen.query_one(Console).log_line("  ".join(cands), dim=True)
 
     def action_history(self, step: int) -> None:
         if self._pos is None:

@@ -23,7 +23,8 @@ from ..results import Message
 from ..store import BoardStore
 from .board import Board
 from .board_model import ViewState
-from .console import BUSY, Console
+from .console import BUSY, Console, ConsoleInput
+from .help import HelpScreen
 from .preview import ContextMenu, PreviewScreen
 from .sync import Syncer
 
@@ -63,7 +64,8 @@ class JbenchApp(App):
         Binding("colon", "focus_console", "Console", key_display=":"),
         Binding("slash", "focus_filter", "Filter", key_display="/"),
         Binding("escape", "focus_board", "Board", show=False),
-        Binding("question_mark", "show_help_panel", "Help", key_display="?"),
+        Binding("question_mark", "board_help", "Help", key_display="?"),
+        Binding("f1", "show_help", "Help", show=False),
     ]
     mode: reactive[str] = reactive("split", init=False)
 
@@ -110,6 +112,8 @@ class JbenchApp(App):
         self.store.subscribe(self._on_store)
         console = self.query_one(Console)
         console.on_issue, console.token = self.store.apply_issue, self.store.token
+        self.query_one("#console-input", ConsoleInput).sources = lambda: (
+            [i.key for i in self.store.issues()], sorted({i.project.key for i in self.store.issues()}))
         self.watch(self.query_one(Board), "view", self._on_view, init=False)
         self._apply_layout()
         self._refresh_header()
@@ -250,10 +254,12 @@ class JbenchApp(App):
             return False
         if action == "cancel_command":  # idle ctrl+c falls through (e.g. Input copy)
             return console.busy
-        if action in ("focus_console", "focus_filter", "show_help_panel"):
+        if action in ("focus_console", "focus_filter", "board_help"):
             return self._pane() == "board"  # single-key shortcuts only with board focus
         if action == "focus_board":
             return self._pane() == "console"
+        if action == "show_help":
+            return not isinstance(self.screen, HelpScreen)
         if action in ("set_mode", "key_mode", "toggle_focus", "resize_console"):
             return len(self.screen_stack) == 1 and not (
                 action == "toggle_focus" and self._too_small())
@@ -307,6 +313,13 @@ class JbenchApp(App):
         self.console_height = max(MIN_CONSOLE, min(self._console_rows() + int(delta),
                                                     self._term.height - BOARD_RESERVE))
         self._apply_layout()
+
+    def action_board_help(self) -> None:
+        self.action_show_help()
+
+    def action_show_help(self) -> None:
+        layer = "overlay" if len(self.screen_stack) > 1 else (self._pane() or "board")
+        self.push_screen(HelpScreen(layer))  # dismissing restores focus to the origin
 
     def action_focus_console(self) -> None:
         self._focus_pane("console")

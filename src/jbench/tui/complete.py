@@ -1,0 +1,45 @@
+"""Console completion, derived from the Click command tree (no hand-written command list)."""
+from collections.abc import Iterable
+
+import click
+
+from ..cli.commands import cli
+from ..requests import CommandRequest
+
+_PROJECT_FLAGS = {"-p", "--project"}
+
+
+def _standalone_only() -> set[str]:
+    return {c.__name__.removesuffix("Request").lower() for c in CommandRequest.__subclasses__()
+            if c.scope == "standalone"}
+
+
+def complete(line: str, cursor: int, issue_keys: Iterable[str],
+             project_keys: Iterable[str]) -> list[str]:
+    """Candidates for the word ending at `cursor` (text after the cursor is ignored)."""
+    head = line[:cursor]
+    words = head.split()
+    word = "" if not words or head[-1].isspace() else words.pop()
+    cmd: click.Command = cli
+    for w in words:
+        if isinstance(cmd, click.Group) and (sub := cmd.commands.get(w)):
+            if cmd is cli and w in _standalone_only():
+                return []
+            cmd = sub
+    prev = words[-1] if words else ""
+    if prev in _PROJECT_FLAGS:
+        pool = list(project_keys)
+    elif word.startswith("-"):
+        pool = [o for p in cmd.params if isinstance(p, click.Option)
+                for o in (*p.opts, *p.secondary_opts)]
+    elif isinstance(cmd, click.Group):
+        pool = [n for n in cmd.commands if cmd is not cli or n not in _standalone_only()]
+    elif cmd.name == "help" and prev == "help":
+        pool = [n for n in cli.commands if n not in _standalone_only()]
+    elif cmd.name == "show":
+        pool = list(issue_keys)
+    elif cmd.name == "open":
+        pool = [*issue_keys, *project_keys]
+    else:
+        pool = []
+    return sorted({p for p in pool if p.startswith(word)})

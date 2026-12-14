@@ -1,0 +1,67 @@
+"""Slice 2 / Task 12: console completion."""
+from jbench.cli.commands import cli
+from jbench.tui.complete import complete
+from tests.helpers import ME, mk
+from tests.tui.test_app_layout import log_text, settle
+from tests.tui.test_scopes_echo import make
+
+KEYS, PROJECTS = ["DEMO-1", "DEMO-12", "OPS-3"], ["DEMO", "OPS"]
+
+
+def c(line, cursor=None):
+    return complete(line, len(line) if cursor is None else cursor, KEYS, PROJECTS)
+
+
+def test_complete_commands_flags_projects_keys():
+    assert c("li") == ["list"]
+    assert {"show", "list", "log", "mode"} <= set(c(""))
+    assert c("list --cr") == ["--created"]
+    assert {"--json", "--project", "-p"} <= set(c("list -"))
+    assert c("list -p D") == ["DEMO"]
+    assert c("list --project ") == ["DEMO", "OPS"]
+    assert c("show DEMO-1") == ["DEMO-1", "DEMO-12"]
+    assert c("open O") == ["OPS", "OPS-3"]
+    assert c("log c") == ["clear"]
+    assert c("cache ") == ["clear"]
+    assert c("help sh") == ["show"]
+    assert c("li", 1) == ["list", "log"]  # only text before the cursor counts
+
+
+def test_complete_excludes_standalone_only():
+    assert "init" not in c("") and c("in") == []
+    assert "init" in cli.commands  # derived from click, so the exclusion is by scope
+    assert c("init --") == []
+
+
+async def test_tab_completes_unique_and_lists_ambiguous():
+    app, _, store = make()
+    store.apply_issue(store.token(), mk(1, assignee=ME))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_console")
+        inp = app.query_one("#console-input")
+        inp.value = "proj"
+        inp.cursor_position = 4
+        await pilot.press("tab")
+        assert inp.value == "projects"
+        inp.value = "l"
+        inp.cursor_position = 1
+        await pilot.press("tab")
+        assert inp.value == "l"  # list / log: no common prefix beyond "l"
+        assert "list" in log_text(app) and "log" in log_text(app)
+        inp.value = "show "
+        inp.cursor_position = 5
+        await pilot.press("tab")
+        assert inp.value == f"show {store.issues()[0].key}"
+
+
+async def test_tab_without_candidates_moves_focus():
+    app, _, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_console")
+        inp = app.query_one("#console-input")
+        inp.value = "zzz"
+        inp.cursor_position = 3
+        await pilot.press("tab")
+        assert app.focused is not inp and inp.value == "zzz"

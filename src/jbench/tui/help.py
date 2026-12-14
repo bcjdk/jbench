@@ -1,10 +1,11 @@
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
+from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Input, OptionList
+from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 
@@ -52,3 +53,44 @@ class HistorySearchScreen(ModalScreen[str | None]):
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.entries[int(event.option.id)])
+
+
+class HelpScreen(ModalScreen[None]):
+    """Key bindings for the layer you came from, plus the global ones. Plain Text only."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "dismiss", "Close")]
+    DEFAULT_CSS = """
+    HelpScreen { align: center middle; }
+    HelpScreen > VerticalScroll { width: 70; max-height: 80%; border: round $accent; padding: 0 1; }
+    """
+
+    def __init__(self, layer: Literal["board", "console", "overlay"]):
+        super().__init__()
+        self.help_layer = layer
+
+    @staticmethod
+    def _rows(bindings) -> Text:
+        out = Text()
+        seen = set()
+        for b in bindings:
+            if isinstance(b, Binding) and b.description and not b.system:
+                row = (b.key_display or b.key.replace(",", " / "), b.description)
+                if row not in seen:
+                    seen.add(row)
+                    out.append(f"  {row[0]:<14}{row[1]}\n")
+        return out
+
+    def compose(self) -> ComposeResult:
+        # Lazy: board/console/app import this module.
+        from .app import JbenchApp
+        from .board import Board
+        from .console import ConsoleInput
+        from .preview import PreviewScreen
+        layer = {"board": ("Board", Board), "console": ("Console", ConsoleInput),
+                 "overlay": ("Overlay", PreviewScreen)}[self.help_layer]
+        with VerticalScroll():
+            yield Static(Text(f"{layer[0]} keys", style="bold"))
+            yield Static(self._rows(layer[1].BINDINGS))
+            yield Static(Text("Global keys", style="bold"))
+            yield Static(self._rows(JbenchApp.BINDINGS))
+            yield Static(Text("esc closes this help", style="dim"))
