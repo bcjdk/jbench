@@ -1,6 +1,7 @@
 """Safe browser opening: never take over the terminal (SSH session, headless Linux, text browser)."""
 import asyncio
 import os
+import subprocess
 import sys
 import webbrowser
 from collections.abc import Mapping
@@ -55,9 +56,28 @@ def _launch(url: str, env: Mapping[str, str]) -> bool:
     if b is None:
         return False
     try:
-        return bool(b.open(url))
-    except (webbrowser.Error, OSError):
+        return _detached_open(b, url)
+    except Exception:  # noqa: BLE001 - any controller failure: not launched, the URL is shown
         return False
+
+
+def _detached_open(b: webbrowser.BaseBrowser, url: str) -> bool:
+    """Open without handing the launched process the terminal's stdio: inside the TUI its
+    output would corrupt the screen. Background UnixBrowsers already use DEVNULL."""
+    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if isinstance(b, webbrowser.BackgroundBrowser):
+        cmd = [b.name, *(a.replace("%s", url) for a in b.args)]
+        if not sys.platform.startswith("win"):
+            quiet["start_new_session"] = True
+        return subprocess.Popen(cmd, close_fds=True, **quiet).poll() is None
+    osa = getattr(webbrowser, "MacOSXOSAScript", None)  # osascript errors go to inherited stderr
+    if osa is not None and isinstance(b, osa):  # same script as the stdlib controller
+        url = url.replace('"', "%22")
+        script = (f'open location "{url}"' if b.name == "default" else
+                  f'tell application "{b.name}"\nactivate\nopen location "{url}"\nend')
+        return subprocess.run(["osascript"], input=script, text=True, timeout=30, check=False,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    return bool(b.open(url))
 
 
 async def open_url(url: str, env: Mapping[str, str]) -> bool:
