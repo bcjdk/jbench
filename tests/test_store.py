@@ -1,0 +1,186 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from jbench.cache import Snapshot
+from jbench.results import IssueList
+from jbench.store import BoardStore
+from tests.helpers import mk
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+NOW = datetime(2026, 6, 1, tzinfo=UTC)
+
+
+class Clk:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+@pytest.fixture
+def clk():
+    return Clk()
+
+
+@pytest.fixture
+def store(clk):
+    return BoardStore(clock=clk, now=lambda: NOW)
+
+
+def run(*issues, complete=True):
+    return IssueList(issues=list(issues), complete=complete, title="t")
+
+
+def upd(issue, minutes):
+    return issue.model_copy(update={"updated": T0 + timedelta(minutes=minutes)})
+
+
+def keys(s):
+    return [i.key for i in s.issues()]
+
+
+def test_complete_replaces_set(store):
+    store.apply_collection(1.0, run(mk(1), mk(2)))
+    store.apply_collection(2.0, run(mk(2), mk(3)))
+    assert keys(store) == ["DEMO-2", "DEMO-3"]
+    assert store.state == "complete" and store.get("1") is None and store.get("2")
+
+
+def test_partial_removes_nothing(store):
+    store.apply_collection(1.0, run(mk(1), mk(2)))
+    store.apply_collection(2.0, run(mk(3), complete=False))
+    assert keys(store) == ["DEMO-1", "DEMO-2", "DEMO-3"]
+    assert store.state == "partial"
+
+
+def test_synced_at_only_on_complete(clk):
+    times = iter([datetime(2026, 2, 1, tzinfo=UTC), datetime(2026, 3, 1, tzinfo=UTC)])
+    s = BoardStore(clock=clk, now=lambda: next(times))
+    assert s.synced_at is None
+    s.apply_collection(1.0, run(mk(1), complete=False))
+    assert s.synced_at is None and s.last_applied_collection_start == float("-inf")
+    s.apply_collection(2.0, run(mk(1)))
+    assert s.synced_at == datetime(2026, 2, 1, tzinfo=UTC)
+    s.apply_collection(3.0, run(mk(1), complete=False))
+    assert s.synced_at == datetime(2026, 2, 1, tzinfo=UTC)
+    assert s.last_applied_collection_start == 2.0
+
+
+def test_older_complete_run_after_newer_ignored(store):
+    store.apply_collection(5.0, run(mk(1)))
+    store.apply_collection(3.0, run(mk(2)))
+    assert keys(store) == ["DEMO-1"]
+
+
+def test_equal_start_token_is_applied_but_removes_nothing(store):
+    store.apply_collection(5.0, run(mk(1)))
+    store.apply_collection(5.0, run(mk(2)))
+    assert keys(store) == ["DEMO-1", "DEMO-2"]  # strict `<`: never remove on a tie
+
+
+def test_complete_removes_only_records_older_than_run(store):
+    store.apply_collection(1.0, run(mk(1)))
+    store.apply_issue(10.0, mk(2))  # produced after the run below started
+    store.apply_collection(5.0, run(mk(3)))
+    assert keys(store) == ["DEMO-2", "DEMO-3"]
+
+
+def test_reordered_refresh_never_regresses(store):
+    new, old = upd(mk(1, "new"), 10), upd(mk(1, "old"), 1)
+    store.apply_collection(2.0, run(new))
+    store.apply_issue(1.0, old)  # slower, earlier-started response arrives late
+    store.apply_collection(1.5, run(old))
+    assert store.get("1").summary == "new"
+    store.apply_issue(3.0, old)  # later start but older `updated`
+    assert store.get("1").summary == "new"
+
+
+def test_older_updated_ignored(store):
+    store.apply_issue(1.0, upd(mk(1, "b"), 5))
+    store.apply_issue(2.0, upd(mk(1, "a"), 4))
+    assert store.get("1").summary == "b"
+    store.apply_issue(3.0, upd(mk(1, "c"), 5))  # equal updated is accepted
+    assert store.get("1").summary == "c"
+
+
+def test_ack_blocks_request_started_before_it(store, clk):
+    store.apply_issue(1.0, mk(1, "old"))
+    store.note_ack("1", 10.0)
+    store.apply_issue(9.0, mk(1, "stale"))
+    assert store.get("1").summary == "old"
+    store.apply_issue(11.0, mk(1, "fresh"))
+    assert store.get("1").summary == "fresh"
+
+
+def test_recent_ack_kept_when_missing_from_complete(store, clk):
+    store.apply_collection(1.0, run(mk(1)))
+    store.note_ack("1")  # at clk = 100
+    clk.t = 700.0  # exactly 600 s later
+    store.apply_collection(650.0, run(mk(2)))
+    assert keys(store) == ["DEMO-1", "DEMO-2"]
+
+
+def test_ack_retention_expires_after_600s(store, clk):
+    store.apply_collection(1.0, run(mk(1)))
+    store.note_ack("1")
+    clk.t = 700.5
+    store.apply_collection(701.0, run(mk(2)))
+    assert keys(store) == ["DEMO-2"]
+
+
+def test_snapshot_records_removed_by_complete_run(store):
+    store.load_snapshot(Snapshot(issues=[mk(1), mk(2)], synced_at=T0))
+    assert store.state == "stale" and store.synced_at == T0 and keys(store) == ["DEMO-1", "DEMO-2"]
+    store.apply_collection(0.0, run(mk(2)))  # even a start of 0 beats -inf
+    assert keys(store) == ["DEMO-2"] and store.state == "complete"
+
+
+def test_snapshot_loses_to_any_fetch(store):
+    store.load_snapshot(Snapshot(issues=[upd(mk(1, "snap"), 5)], synced_at=T0))
+    store.apply_issue(-1000.0, upd(mk(1, "net"), 6))
+    assert store.get("1").summary == "net"
+
+
+def test_begin_collection_returns_clock(store, clk):
+    clk.t = 42.0
+    assert store.begin_collection() == 42.0
+
+
+def test_fail_keeps_cards(store):
+    store.apply_collection(1.0, run(mk(1)))
+    store.fail("auth_failed", "expired")
+    assert keys(store) == ["DEMO-1"] and store.state == "auth_failed" and store.error == "expired"
+
+
+def test_clear_removes_cards(store):
+    store.apply_collection(1.0, run(mk(1)))
+    store.clear("blocked", "other account")
+    assert keys(store) == [] and store.state == "blocked" and store.error == "other account"
+    store.clear("empty", None)
+    assert store.state == "empty" and store.error is None
+
+
+def test_complete_clears_error(store):
+    store.fail("failed", "boom")
+    store.apply_collection(1.0, run(mk(1)))
+    assert store.error is None
+
+
+def test_subscribers_called_once_per_mutation(store):
+    n = []
+    store.subscribe(lambda: n.append(1))
+    calls = [
+        lambda: store.load_snapshot(Snapshot(issues=[mk(1)], synced_at=T0)),
+        lambda: store.apply_collection(1.0, run(mk(1), mk(2))),
+        lambda: store.apply_collection(2.0, run(mk(3), complete=False)),
+        lambda: store.apply_issue(3.0, mk(4)),
+        lambda: store.note_ack("4"),
+        lambda: store.fail("failed", "x"),
+        lambda: store.clear("empty", None),
+    ]
+    for c in calls:
+        n.clear()
+        c()
+        assert len(n) == 1
