@@ -1,0 +1,234 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+from textual.app import App
+
+from jbench.models import IssueRef, Project
+from jbench.store import BoardStore
+from jbench.tui.board import Board, Lane
+from tests.helpers import DEMO, mk
+
+OPS = Project(id="11", key="OPS", name="Operations")
+WEB = Project(id="12", key="WEB", name="Website")
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+SIZE = (120, 40)
+
+
+def iss(n, project=DEMO, cat="new", age=0, **kw):
+    upd = {"status_category": cat, "updated": T0 - timedelta(days=age)}
+    return mk(n, summary=kw.pop("summary", f"summary {n}"), project=project).model_copy(update={**upd, **kw})
+
+
+class Host(App):
+    def __init__(self, store, **kw):
+        super().__init__()
+        self.store, self.kw = store, kw
+        self.msgs = []
+
+    def compose(self):
+        yield Board(self.store, "example.atlassian.net")
+
+    def on_board_preview_requested(self, m):
+        self.msgs.append(("preview", m.issue_id))
+
+    def on_board_open_requested(self, m):
+        self.msgs.append(("open", m.ref))
+
+    def on_board_refresh_requested(self, m):
+        self.msgs.append(("refresh",))
+
+    def on_board_context_menu_requested(self, m):
+        self.msgs.append(("menu", m.issue_id))
+
+
+def make_store(issues):
+    s = BoardStore()
+    for i in issues:
+        s.apply_issue(s.token(), i)
+    return s
+
+
+def base_issues():
+    return [
+        iss(1, summary="first demo card", priority="High", issue_type="Task"),
+        iss(2, cat="indeterminate", summary="sub work", hierarchy_level=-1, parent=IssueRef(key="DEMO-123")),
+        iss(3, project=OPS, cat="done", summary="ops done", hierarchy_level=0, parent=IssueRef(key="DEMO-100")),
+        iss(4, project=OPS, cat="unknown", status="Weird", summary="odd one"),
+        iss(5, project=WEB, summary="web thing"),
+    ]
+
+
+async def settle(pilot):
+    await pilot.pause()
+    await pilot.pause()
+
+
+def lanes(app):
+    return {la.lane.project.key: la for la in app.query(Lane)}
+
+
+def lane_text(app, key):
+    return lanes(app)[key].text.plain
+
+
+async def wait_for(pilot, cond, timeout=10.0):
+    end = asyncio.get_running_loop().time() + timeout
+    while not cond():
+        assert asyncio.get_running_loop().time() < end, "condition not met"
+        await pilot.pause(0.05)
+
+
+async def test_lanes_columns_and_counts():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        assert sorted(lanes(app)) == ["DEMO", "OPS", "WEB"]
+        assert [str(w.id) for w in app.query(Lane)] == ["lane-DEMO", "lane-OPS", "lane-WEB"]
+        head = app.query_one(Board).header_text
+        assert "TO DO  3" in head and "IN PROGRESS  1" in head and "DONE · last 7 days  1" in head
+        t = lane_text(app, "OPS")
+        assert t.splitlines()[0].startswith("▾ OPS  Operations  2")
+
+
+async def test_postit_card_content():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        d = lane_text(app, "DEMO")
+        assert "┌─ »DEMO-1" in d  # first card selected
+        assert "first demo card" in d
+        assert "Task · High" in d
+        assert "Sub-task of DEMO-123" in d
+        assert "Under DEMO-100" in lane_text(app, "OPS")
+        la = lanes(app)["DEMO"]
+        metas = {s.style.meta["card"] for s in la.text.spans if hasattr(s.style, "meta") and s.style.meta}
+        assert metas == {"1", "2"}
+
+
+async def test_unknown_category_marker():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        assert "⚠ Weird" in lane_text(app, "OPS")
+
+
+async def test_compact_toggle_and_grouping():
+    issues = [iss(1, summary="parent"), iss(2, summary="kid", hierarchy_level=-1, parent=IssueRef(key="DEMO-1")),
+              iss(3, summary="orphan", hierarchy_level=-1, parent=IssueRef(key="DEMO-99"))]
+    app = Host(make_store(issues))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        await pilot.press("v")
+        await settle(pilot)
+        lines = lane_text(app, "DEMO").splitlines()
+        assert len(lines) == 4  # header + 3 one-line cards
+        assert any("└ DEMO-2" in ln for ln in lines)
+        assert any("DEMO-3 ↑DEMO-99" in ln for ln in lines)
+        await pilot.press("v")
+        await settle(pilot)
+        assert len(lane_text(app, "DEMO").splitlines()) == 1 + 4 * 3
+
+
+async def test_selection_marker_and_moves():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        assert board.selected_issue().key == "DEMO-1"
+        await pilot.press("right")
+        await settle(pilot)
+        assert board.selected_issue().key == "DEMO-2"
+        assert "»DEMO-2" in lane_text(app, "DEMO") and "»DEMO-1" not in lane_text(app, "DEMO")
+        await pilot.press("left", "j")
+        await settle(pilot)
+        assert board.selected_issue().key == "OPS-4"
+        await pilot.press("enter")
+        await settle(pilot)
+        assert app.msgs[-1] == ("preview", "4")
+        await pilot.press("o")
+        await settle(pilot)
+        assert app.msgs[-1] == ("open", "OPS-4")
+        await pilot.press("R")
+        await settle(pilot)
+        assert app.msgs[-1] == ("refresh",)
+
+
+async def test_collapse_and_expand_lane():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        await pilot.press("z")
+        await settle(pilot)
+        t = lane_text(app, "DEMO")
+        assert t.startswith("▸ DEMO  Demo  2") and len(t.splitlines()) == 1
+        assert board.selected_issue().key == "OPS-4"  # reselected out of collapsed lane
+        await pilot.press("up")
+        await pilot.press("z")
+        await settle(pilot)
+
+
+async def test_plus_n_more_and_auto_expand_on_down():
+    issues = [iss(n, age=n, summary=f"card {n}") for n in range(1, 7)]
+    app = Host(make_store(issues))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        assert "+3 more (enter to expand)" in lane_text(app, "DEMO")
+        assert "DEMO-4" not in lane_text(app, "DEMO")
+        await pilot.press("down", "down", "down")
+        await settle(pilot)
+        assert board.selected_issue().key == "DEMO-4"
+        assert "more" not in lane_text(app, "DEMO")
+        assert "»DEMO-4" in lane_text(app, "DEMO")
+
+
+async def test_refresh_preserves_selection_scroll_collapsed():
+    store = make_store(base_issues() + [iss(n, project=WEB, age=n, summary=f"w{n}") for n in range(10, 16)])
+    app = Host(store)
+    async with app.run_test(size=(120, 20)) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        await pilot.press("down")  # DEMO-1 -> OPS-4 (col 0)
+        await settle(pilot)
+        sel_id = board.selected_issue().id
+        await pilot.press("down")
+        await pilot.press("down")
+        await settle(pilot)
+        sel_id = board.selected_issue().id
+        before_lane = lanes(app)["DEMO"]
+        ops_before = lanes(app)["OPS"]
+        scroll = board.scroll_y
+        assert scroll > 0
+        store.apply_issue(store.token(), iss(5, project=WEB, summary="web thing changed"))
+        await settle(pilot)
+        assert lanes(app)["DEMO"] is before_lane and lanes(app)["OPS"] is ops_before
+        assert board.selected_issue().id == sel_id
+        assert board.scroll_y == scroll
+        assert "web thing changed" in lane_text(app, "WEB")
+        # unchanged lane objects were not re-rendered
+        rendered = before_lane.text
+        store.apply_issue(store.token(), iss(5, project=WEB, summary="again"))
+        await settle(pilot)
+        assert before_lane.text is rendered
+        # a gone lane is removed, a new one mounted
+        store.apply_issue(store.token(), iss(77, project=Project(id="13", key="NEW", name="N")))
+        await settle(pilot)
+        assert "NEW" in lanes(app)
+
+
+async def test_card_untrusted_text_literal():
+    evil = "[bold red]x[/] \x1b]8;;http://evil\x1b\\click\x1b]8;;\x1b\\ \u202eabc [link=http://e]z"
+    app = Host(make_store([iss(1, summary=evil)]))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        t = lane_text(app, "DEMO")
+        assert "[bold red]x[/]" in t
+        assert "\x1b" not in t and "\u202e" not in t
+        assert app.is_running
