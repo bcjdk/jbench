@@ -1,4 +1,5 @@
 """Text-rendered board: one `Lane` widget per project, each a single `rich.text.Text`."""
+import re
 from dataclasses import replace
 from typing import ClassVar
 
@@ -7,13 +8,14 @@ from rich.style import Style
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import VerticalScroll
-from textual.events import MouseDown, Resize
+from textual.events import Click, Resize
 from textual.geometry import Region
 from textual.message import Message
 from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widgets import Static
 
-from jbench.links import fit, sanitize
+from jbench.links import ISSUE_RE, PROJECT_RE, fit, sanitize
 from jbench.store import BoardStore
 from jbench.tui.board_model import (
     COLUMNS,
@@ -39,10 +41,30 @@ def col_width(width: int) -> int:
     return max((width - 2 * len(SEP)) // len(COLUMNS), 10)
 
 
-def _row(content: str, width: int, issue_id: str | None, style: str = "") -> Text:
+FILTER_DEBOUNCE = 0.15
+
+Span = tuple[int, int, Style | None]
+
+
+def _link(ref: str | None, pattern: re.Pattern[str]) -> Style | None:
+    """Security boundary: only a fully validated ASCII key may reach an action string."""
+    if ref is None or not pattern.fullmatch(ref):
+        return None
+    return Style(meta={"@click": f"open_ref('{ref}')"})
+
+
+def _issue_link(key: str | None) -> Style | None:
+    return _link(key, ISSUE_RE)
+
+
+def _row(content: str, width: int, issue_id: str | None, style: str = "",
+         links: tuple[Span, ...] = ()) -> Text:
     t = Text(fit(content, width), style=style)
     if issue_id is not None:
         t.stylize(Style(meta={"card": issue_id}))
+    for start, end, link in links:  # truncation keeps char offsets; Text clips past the end
+        if link is not None and end > start:
+            t.stylize(link, start, end)
     return t
 
 
@@ -69,29 +91,47 @@ def _postit(card: CardModel, width: int, selected: bool) -> list[Text]:
     chunks += [""] * (2 - len(chunks))
     top = _edge("┌", ("»" if selected else "") + key, "┐", width)
     style = "bold reverse" if selected else ""
+    link = _issue_link(card.issue.key)
+    k0 = 3 + selected
+    bottom = _bottom(card)
+    parent = card.issue.parent.key if card.parent_label and not card.flagged and card.issue.parent else None
     return [
-        _row(top, width, iid, style),
-        *[_row(f"│ {fit(c, inner)} │", width, iid, "bold" if selected else "") for c in chunks],
-        _row(_edge("└", _bottom(card), "┘", width), width, iid, style),
+        _row(top, width, iid, style, ((k0, k0 + len(key), link),)),
+        *[_row(f"│ {fit(c, inner)} │", width, iid, "bold" if selected else "",
+               ((2, 2 + len(c.rstrip()), link),)) for c in chunks],
+        _row(_edge("└", bottom, "┘", width), width, iid, style, ((3, 3 + len(bottom), _issue_link(parent)),)),
     ]
 
 
 def _compact(card: CardModel, width: int, selected: bool) -> list[Text]:
     i = card.issue
-    parts = [("»" if selected else " ")]
+    link = _issue_link(i.key)
+    parts: list[tuple[str, Style | None]] = [("»" if selected else " ", None)]
     if card.child_of:
-        parts.append("└ ")
-    parts.append(sanitize(i.key))
+        parts.append(("└ ", None))
+    parts.append((sanitize(i.key), link))
     if not card.child_of and i.hierarchy_level == -1 and i.parent:
-        parts.append(f" ↑{sanitize(i.parent.key)}")
+        parts += [(" ", None), (f"↑{sanitize(i.parent.key)}", _issue_link(i.parent.key))]
     if card.flagged:
-        parts.append(" ⚠")
-    parts.append(" " + sanitize(i.summary))
-    return [_row("".join(parts), width, i.id, "bold reverse" if selected else "")]
+        parts.append((" ⚠", None))
+    parts += [(" ", None), (sanitize(i.summary), link)]
+    spans, pos = [], 0
+    for text, style in parts:
+        spans.append((pos, pos + len(text), style))
+        pos += len(text)
+    return [_row("".join(t for t, _ in parts), width, i.id, "bold reverse" if selected else "", tuple(spans))]
 
 
 def card_height(compact: bool) -> int:
     return 1 if compact else POSTIT_LINES
+
+
+def lane_height(lane: LaneModel, compact: bool) -> int:
+    """Line count of `render_lane` output, computed without rendering."""
+    if lane.collapsed:
+        return 1
+    h = card_height(compact)
+    return 1 + max(len(lane.visible(c)) * h + (1 if hidden_count(lane, c) else 0) for c in range(len(COLUMNS)))
 
 
 def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | None) -> list[Text]:
@@ -100,7 +140,9 @@ def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | N
         build = _compact if compact else _postit
         out += build(card, width, r == sel_row)
     if (n := hidden_count(lane, c)):
-        out.append(_row(f"+{n} more (↓ to expand)", width, None, "dim"))
+        more = _row(f"+{n} more (↓ to expand)", width, None, "dim")
+        more.stylize(Style(meta={"more": True}))
+        out.append(more)
     return out
 
 
@@ -108,7 +150,13 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     p = lane.project
     n = sum(lane.counts)
     mark = "»" if sel and sel[1] < 0 else ""
-    text = Text(f"{'▸' if lane.collapsed else '▾'} {mark}{sanitize(p.key)}  {sanitize(p.name)}  {n}", style="bold")
+    key, name = sanitize(p.key), sanitize(p.name)
+    text = Text(f"{'▸' if lane.collapsed else '▾'} {mark}{key}  {name}  {n}", style="bold")
+    text.stylize(Style(meta={"header": True}))
+    if (link := _link(p.key, PROJECT_RE)):
+        k0 = 2 + len(mark)
+        text.stylize(link, k0, k0 + len(key))
+        text.stylize(link, k0 + len(key) + 2, k0 + len(key) + 2 + len(name))
     if lane.collapsed:
         return text
     cw = col_width(width)
@@ -124,23 +172,48 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
 
 
 class Lane(Static):
-    """One project row. Re-renders only when (signature, selection, width) changes."""
+    """One project row. Re-renders only when (signature, selection, width) changes, and only
+    while near the viewport; otherwise it is an empty placeholder of the right height."""
 
     def __init__(self, project_key: str):
-        super().__init__("", id=f"lane-{project_key}", markup=False)
+        # untrusted key: only a validated one may become a widget id (else BadIdentifier)
+        super().__init__("", id=f"lane-{project_key}" if PROJECT_RE.fullmatch(project_key) else None, markup=False)
         self.lane: LaneModel | None = None
         self.text = Text("")
         self._key: tuple | None = None
+        self._height = -1
 
     def update_model(self, lane: LaneModel, selection_row: tuple[int, int] | None,
-                     width: int, compact: bool = False) -> None:
+                     width: int, compact: bool = False, visible: bool = True) -> None:
         key = (lane.signature(), selection_row, width, compact)
         self.lane = lane
         if key == self._key:
             return
-        self._key = key
-        self.text = render_lane(lane, selection_row, width, compact)
+        height = lane_height(lane, compact)
+        if visible:
+            self._key = key
+            self.text = render_lane(lane, selection_row, width, compact)
+        elif self._key is None and height == self._height:
+            return  # already an up-to-date placeholder
+        else:
+            self._key, self.text = None, Text("")
+        if height != self._height:
+            self._height = height
+            self.styles.height = height
         self.update(self.text)
+
+    def on_click(self, event: Click) -> None:
+        """Non-primary buttons never follow links; primary on a link span is handled by
+        Textual's `@click` broker (Widget._on_click); anything else bubbles to the Board."""
+        if event.button != 1:
+            event.prevent_default()
+            event.stop()
+            if (iid := event.style.meta.get("card")):
+                self.post_message(Board.ContextMenuRequested(iid, event.screen_x, event.screen_y))
+
+    def action_open_ref(self, ref: str) -> None:
+        if ISSUE_RE.fullmatch(ref) or PROJECT_RE.fullmatch(ref):
+            self.post_message(Board.OpenRequested(ref))
 
 
 class Board(VerticalScroll, can_focus=True):
@@ -189,6 +262,7 @@ class Board(VerticalScroll, can_focus=True):
         self._widgets: dict[str, Lane] = {}
         self._header = Static("", id="board-header", markup=False)
         self._width = _DEFAULT_WIDTH
+        self._filter_timer: Timer | None = None
 
     def on_mount(self) -> None:
         self.mount(self._header)
@@ -204,6 +278,18 @@ class Board(VerticalScroll, can_focus=True):
 
     def on_resize(self, event: Resize) -> None:
         self._rebuild()
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        if round(old_value) != round(new_value) and self.is_attached:
+            self._sync_lanes()
+
+    def set_filter(self, text: str) -> None:
+        """Debounced filter (the header Input will call this)."""
+        if self._filter_timer is not None:
+            self._filter_timer.stop()
+        self._filter_timer = self.set_timer(
+            FILTER_DEBOUNCE, lambda: setattr(self, "view", replace(self.view, filter_text=text)))
 
     def selected_issue(self):
         return selected_issue(self._lanes, self.selection) if self.selection else None
@@ -245,21 +331,33 @@ class Board(VerticalScroll, can_focus=True):
         self.header_text = SEP.join(
             fit(f"{name}  {n}", cw) for name, n in zip(COLUMNS, counts, strict=True)).rstrip()
         self._header.update(Text(self.header_text))
+        self._sync_lanes()
+        self.call_after_refresh(self._reveal)
+
+    def _sync_lanes(self) -> None:
+        """Mount/remove/update lanes; only lanes within one screen of the viewport render."""
+        w, compact = self._width, self.view.compact
+        screen = self.scrollable_content_region.height or self.app.size.height
+        lo, hi = self.scroll_y - screen, self.scroll_y + 2 * screen
         keys = [la.project.key for la in self._lanes]
         for k in [k for k in self._widgets if k not in keys]:
             self._widgets.pop(k).remove()
+        y = 0
         for li, la in enumerate(self._lanes):
             k = la.project.key
-            sel = (self.selection.column, self.selection.row) if self.selection and self.selection.lane == li else None
+            here = self.selection is not None and self.selection.lane == li
+            sel = (self.selection.column, self.selection.row) if here else None
+            h = lane_height(la, compact)
+            visible = here or (y < hi and y + h > lo)
+            y += h + 1  # Lane margin-bottom
             widget = self._widgets.get(k)
             if widget is None:
                 widget = self._widgets[k] = Lane(k)
                 nxt = next((self._widgets[x] for x in keys[li + 1:] if x in self._widgets), None)
-                widget.update_model(la, sel, w, self.view.compact)
+                widget.update_model(la, sel, w, compact, visible)
                 self.mount(widget, before=nxt) if nxt else self.mount(widget)
             else:
-                widget.update_model(la, sel, w, self.view.compact)
-        self.call_after_refresh(self._reveal)
+                widget.update_model(la, sel, w, compact, visible)
 
     def _reveal(self) -> None:
         s = self.selection
@@ -313,6 +411,20 @@ class Board(VerticalScroll, can_focus=True):
     def action_refresh_board(self) -> None:
         self.post_message(self.RefreshRequested())
 
-    def on_mouse_down(self, event: MouseDown) -> None:
-        if event.button == 3 and (iid := event.style.meta.get("card")):
-            self.post_message(self.ContextMenuRequested(iid, event.screen_x, event.screen_y))
+    def on_click(self, event: Click) -> None:
+        """Primary click that no link consumed: select a card / collapsed header, expand '+N more'."""
+        lane = event.widget
+        if event.button != 1 or not isinstance(lane, Lane) or lane.lane is None:
+            return
+        meta = event.style.meta
+        li = next((i for i, la in enumerate(self._lanes) if la.project.key == lane.lane.project.key), None)
+        if li is None:
+            return
+        la = self._lanes[li]
+        if (iid := meta.get("card")):
+            if (sel := reselect(self._lanes, iid)):
+                self._select(sel)
+        elif meta.get("more"):
+            self.view = replace(self.view, expanded=self.view.expanded | {la.project.key})
+        elif meta.get("header") and la.collapsed:
+            self._select(Selection(li, 0, -1))

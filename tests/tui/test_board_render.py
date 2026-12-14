@@ -103,7 +103,7 @@ async def test_postit_card_content():
         assert "Sub-task of DEMO-123" in d
         assert "Under DEMO-100" in lane_text(app, "OPS")
         la = lanes(app)["DEMO"]
-        metas = {s.style.meta["card"] for s in la.text.spans if hasattr(s.style, "meta") and s.style.meta}
+        metas = {s.style.meta["card"] for s in la.text.spans if hasattr(s.style, "meta") and "card" in s.style.meta}
         assert metas == {"1", "2"}
 
 

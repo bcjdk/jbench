@@ -30,3 +30,4 @@ packages = ["src/jbench"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["slow: large-dataset tests; CI runs them only on ubuntu/3.13"]
