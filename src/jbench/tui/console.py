@@ -89,6 +89,7 @@ class Console(Widget):
         self._started: Worker | None = None  # last worker whose _run began
         self._line = ""
         self.history: History | None = None
+        self._hist_lock = asyncio.Lock()  # one load-then-rewrite at a time
         # Set by the app: lets `show KEY` upsert the board store (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
@@ -112,8 +113,12 @@ class Console(Widget):
         if entry is None:
             return
         self.query_one(ConsoleInput).remember(entry)
-        self.run_worker(partial(asyncio.to_thread, h.append, entry), group="history",
-                        exit_on_error=False)
+
+        async def write() -> None:
+            async with self._hist_lock:
+                await asyncio.to_thread(h.append, entry)
+
+        self.run_worker(write, group="history", exit_on_error=False)
 
     def log_line(self, text: str | Text, dim: bool = False) -> None:
         # Always a literal Text: Jira content must never be parsed as markup.

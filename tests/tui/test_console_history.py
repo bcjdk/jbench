@@ -97,3 +97,29 @@ async def test_ctrl_r_search_and_escape():
         await pilot.press("enter")
         await settle(pilot)
         assert inp.value == "projects"
+
+
+async def test_search_renders_markup_like_entries_literally():
+    odd = ["[/x] y", "[bold]a", "[@click=app.quit]z"]
+    seed(odd)
+    app, _, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await ready(pilot, app)
+        await pilot.press("ctrl+r")
+        await settle(pilot)
+        ol = app.screen.query_one("OptionList")
+        assert [o.prompt.plain for o in ol.options] == odd[::-1]
+        await pilot.press("enter")  # first match: newest entry
+        await settle(pilot)
+        assert app.query_one("#console-input").value == odd[-1]
+        assert app.is_running
+
+
+async def test_rapid_submissions_all_persisted():
+    app, _, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await ready(pilot, app)
+        con = app.query_one("Console")
+        for line in ("list", "projects", "show DEMO-1", "context"):
+            con._record(line)
+        await wait_for(pilot, lambda: disk() == ["list", "projects", "show DEMO-1", "context"])

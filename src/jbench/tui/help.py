@@ -1,5 +1,6 @@
 from typing import ClassVar
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.screen import ModalScreen
@@ -31,7 +32,7 @@ class HistorySearchScreen(ModalScreen[str | None]):
 
     def _options(self, q: str) -> list[Option]:
         q = q.casefold()
-        return [Option(e, id=str(i)) for i, e in enumerate(self.entries) if q in e.casefold()]
+        return [Option(Text(e), id=str(i)) for i, e in enumerate(self.entries) if q in e.casefold()]
 
     def on_input_changed(self, event: Input.Changed) -> None:
         ol = self.query_one(OptionList)
@@ -47,7 +48,7 @@ class HistorySearchScreen(ModalScreen[str | None]):
         event.stop()
         ol = self.query_one(OptionList)
         i = ol.highlighted if ol.highlighted is not None else (0 if ol.option_count else None)
-        self.dismiss(None if i is None else str(ol.get_option_at_index(i).prompt))
+        self.dismiss(None if i is None else self.entries[int(ol.get_option_at_index(i).id)])
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        self.dismiss(str(event.option.prompt))
+        self.dismiss(self.entries[int(event.option.id)])
