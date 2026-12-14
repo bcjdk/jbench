@@ -1,4 +1,5 @@
 """In-process source of truth for the board (design §4.6). Pure: no I/O, no Textual."""
+import math
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -24,6 +25,8 @@ class BoardStore:
         self.synced_at: datetime | None = None
         self.error: str | None = None
         self.last_applied_collection_start = _NEVER
+        self._floor = _NEVER  # requests started at or before the last clear() are dead
+        self._last_token = _NEVER
 
     def subscribe(self, fn: Callable[[], None]) -> None:
         self._subs.append(fn)
@@ -39,11 +42,16 @@ class BoardStore:
         rec = self._records.get(issue_id)
         return rec[0] if rec else None
 
+    def _token(self) -> float:
+        """Strictly increasing, so same-tick requests/acks never tie."""
+        self._last_token = max(self._clock(), math.nextafter(self._last_token, math.inf))
+        return self._last_token
+
     def begin_collection(self) -> float:
-        return self._clock()
+        return self._token()
 
     def note_ack(self, issue_id: str, at: float | None = None) -> None:
-        self._acks[issue_id] = self._clock() if at is None else at
+        self._acks[issue_id] = self._token() if at is None else at
         self._notify()
 
     def load_snapshot(self, snap: Snapshot) -> None:
@@ -53,7 +61,7 @@ class BoardStore:
 
     def _upsert(self, started: float, issue: Issue) -> bool:
         rec = self._records.get(issue.id)
-        if started <= self._acks.get(issue.id, _NEVER):
+        if started <= self._floor or started <= self._acks.get(issue.id, _NEVER):
             return False
         if rec and (started <= rec[1] or issue.updated < rec[0].updated):
             return False
@@ -61,11 +69,12 @@ class BoardStore:
         return True
 
     def apply_issue(self, started: float, issue: Issue) -> None:
-        if self._upsert(started, issue):
+        if self.state != "blocked" and self._upsert(started, issue):
             self._notify()
 
     def apply_collection(self, started: float, result: IssueList) -> None:
-        if started < self.last_applied_collection_start:
+        if (self.state == "blocked" or started <= self._floor
+                or started < self.last_applied_collection_start):
             return
         received = {i.id for i in result.issues}
         for issue in result.issues:
@@ -87,11 +96,14 @@ class BoardStore:
         self._notify()
 
     def fail(self, state: Literal["failed", "auth_failed"], error: str) -> None:
+        if self.state == "blocked":  # sticky until clear("empty")
+            return
         self.state, self.error = state, error
         self._notify()
 
     def clear(self, state: Literal["blocked", "empty"], error: str | None) -> None:
         self._records.clear()
         self._acks.clear()
+        self._floor = self.last_applied_collection_start = self._token()
         self.state, self.error = state, error
         self._notify()

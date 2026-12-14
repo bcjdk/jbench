@@ -74,7 +74,7 @@ def test_older_complete_run_after_newer_ignored(store):
     assert keys(store) == ["DEMO-1"]
 
 
-def test_equal_start_token_is_applied_but_removes_nothing(store):
+def test_equal_start_token_collection_applies_without_removing(store):
     store.apply_collection(5.0, run(mk(1)))
     store.apply_collection(5.0, run(mk(2)))
     assert keys(store) == ["DEMO-1", "DEMO-2"]  # strict `<`: never remove on a tie
@@ -184,3 +184,47 @@ def test_subscribers_called_once_per_mutation(store):
         n.clear()
         c()
         assert len(n) == 1
+
+
+def test_clear_ignores_requests_started_before_it(store, clk):
+    old = store.begin_collection()
+    store.clear("blocked", "other account")
+    store.apply_issue(old, mk(5))
+    store.apply_collection(old, run(mk(6)))
+    assert keys(store) == [] and store.state == "blocked" and store.error == "other account"
+    store.clear("empty", None)
+    store.apply_issue(old, mk(7))
+    assert keys(store) == []  # still a pre-clear request
+
+
+def test_blocked_sticky_against_fail_and_results(store):
+    store.clear("blocked", "other account")
+    n = []
+    store.subscribe(lambda: n.append(1))
+    store.fail("failed", "boom")
+    store.apply_issue(store.begin_collection(), mk(1))
+    store.apply_collection(store.begin_collection(), run(mk(2)))
+    assert keys(store) == [] and store.state == "blocked" and store.error == "other account"
+    assert n == []
+
+
+def test_clear_empty_unblocks(store):
+    store.clear("blocked", "x")
+    store.clear("empty", None)
+    store.apply_collection(store.begin_collection(), run(mk(1)))
+    assert keys(store) == ["DEMO-1"] and store.state == "complete"
+
+
+def test_ack_and_reread_in_same_tick_keeps_issue(store):
+    store.apply_issue(store.begin_collection(), mk(1, "old"))
+    store.note_ack("1")
+    store.apply_issue(store.begin_collection(), mk(1, "reread"))  # constant clock
+    assert store.get("1").summary == "reread"
+
+
+def test_same_tick_collections_ordered(store):
+    a, b = store.begin_collection(), store.begin_collection()
+    assert a < b
+    store.apply_collection(b, run(mk(2)))
+    store.apply_collection(a, run(mk(1)))  # older, ignored
+    assert keys(store) == ["DEMO-2"]
