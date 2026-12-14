@@ -16,6 +16,7 @@ from jbench.tui.board_model import (
 from tests.helpers import DEMO, mk
 
 OPS = Project(id="11", key="OPS", name="Operations")
+WEB = Project(id="12", key="WEB", name="Website")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -120,7 +121,7 @@ def test_move_skips_collapsed_and_empty():
     lanes = build_lanes(issues, ViewState(collapsed=frozenset({"OPS"})))
     assert move(lanes, Selection(0, 0, 0), "right") == Selection(0, 2, 0)  # skips empty col 1
     assert move(lanes, Selection(0, 2, 0), "left") == Selection(0, 0, 0)
-    assert move(lanes, Selection(0, 0, 0), "down") == Selection(0, 0, 0)  # collapsed lane skipped
+    assert move(lanes, Selection(0, 0, 0), "down") == Selection(1, 0, -1)  # collapsed lane = header
     assert move(lanes, Selection(0, 0, 0), "left") == Selection(0, 0, 0)
 
 
@@ -176,3 +177,25 @@ def test_filter_casefolds():
     for t in ("SS", "strasse", "STRASSE"):
         assert len(build_lanes(issues, ViewState(filter_text=t))) == 1, t
     assert build_lanes([iss(2, summary="SS")], ViewState(filter_text="ß")) != []
+
+
+def test_collapsed_lane_header_navigation():
+    issues = [iss(1), iss(2, project=OPS), iss(3, project=OPS, cat="done"), iss(4, project=WEB)]
+    lanes = build_lanes(issues, ViewState(collapsed=frozenset({"OPS"})))
+    hdr = Selection(1, 0, -1)
+    assert move(lanes, Selection(0, 0, 0), "down") == hdr
+    assert move(lanes, hdr, "down") == Selection(2, 0, 0)
+    assert move(lanes, hdr, "up") == Selection(0, 0, 0)
+    assert move(lanes, hdr, "left") == hdr and move(lanes, hdr, "right") == hdr
+    assert move(lanes, Selection(2, 0, 0), "up") == hdr
+    assert selected_issue(lanes, hdr) is None
+    only = build_lanes([iss(1)], ViewState(collapsed=frozenset({"DEMO"})))
+    assert move(only, Selection(0, 0, -1), "down") == Selection(0, 0, -1)
+
+
+def test_reselect_falls_back_to_collapsed_header():
+    lanes = build_lanes([iss(1), iss(2, project=OPS)], ViewState(collapsed=frozenset({"DEMO"})))
+    assert reselect(lanes, "1", Selection(0, 0, 0)) == Selection(0, 0, -1)  # hidden card -> header
+    assert reselect(lanes, "gone", Selection(0, 0, 0)) == Selection(0, 0, -1)
+    open_ = build_lanes([iss(1)], ViewState())
+    assert reselect(open_, "gone", Selection(0, 0, -1)) == Selection(0, 0, 0)  # expanded -> first card

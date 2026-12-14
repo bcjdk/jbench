@@ -100,14 +100,15 @@ def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | N
         build = _compact if compact else _postit
         out += build(card, width, r == sel_row)
     if (n := hidden_count(lane, c)):
-        out.append(_row(f"+{n} more (enter to expand)", width, None, "dim"))
+        out.append(_row(f"+{n} more (↓ to expand)", width, None, "dim"))
     return out
 
 
 def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compact: bool) -> Text:
     p = lane.project
     n = sum(lane.counts)
-    text = Text(f"{'▸' if lane.collapsed else '▾'} {sanitize(p.key)}  {sanitize(p.name)}  {n}", style="bold")
+    mark = "»" if sel and sel[1] < 0 else ""
+    text = Text(f"{'▸' if lane.collapsed else '▾'} {mark}{sanitize(p.key)}  {sanitize(p.name)}  {n}", style="bold")
     if lane.collapsed:
         return text
     cw = col_width(width)
@@ -211,7 +212,7 @@ class Board(VerticalScroll, can_focus=True):
     def _first_selectable(self) -> Selection | None:
         for li, la in enumerate(self._lanes):
             if la.collapsed:
-                continue
+                return Selection(li, 0, -1)
             for c in range(len(COLUMNS)):
                 if la.columns[c]:
                     return Selection(li, c, 0)
@@ -223,9 +224,9 @@ class Board(VerticalScroll, can_focus=True):
         view = self.view
         for _ in range(2):
             lanes = build_lanes(self.store.issues(), view)
-            sel = reselect(lanes, old.id, fallback) if old else None
+            sel = reselect(lanes, old.id if old else "", fallback) if fallback else None
             self._lanes = lanes
-            if sel is None or lanes[sel.lane].collapsed:
+            if sel is None:
                 sel = self._first_selectable()
             if sel and sel.row >= VISIBLE_ROWS and lanes[sel.lane].project.key not in view.expanded:
                 view = replace(view, expanded=view.expanded | {lanes[sel.lane].project.key})
@@ -267,8 +268,8 @@ class Board(VerticalScroll, can_focus=True):
         widget = self._widgets.get(self._lanes[s.lane].project.key)
         if widget is None or not widget.is_mounted:
             return
-        h = card_height(self.view.compact)
-        y = widget.virtual_region.y + 1 + s.row * h
+        h = card_height(self.view.compact) if s.row >= 0 else 1
+        y = widget.virtual_region.y + (1 + s.row * h if s.row >= 0 else 0)
         self.scroll_to_region(Region(0, y, 1, h), animate=False, center=False, immediate=False)
 
     # -- actions -----------------------------------------------------------------------
@@ -290,7 +291,9 @@ class Board(VerticalScroll, can_focus=True):
         self._draw()
 
     def action_preview(self) -> None:
-        if (i := self.selected_issue()):
+        if self.selection and self.selection.row < 0:
+            self.action_toggle_lane()
+        elif (i := self.selected_issue()):
             self.post_message(self.PreviewRequested(i.id))
 
     def action_open(self) -> None:

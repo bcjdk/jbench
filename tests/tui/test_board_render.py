@@ -1,9 +1,11 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+from rich.cells import cell_len
 from textual.app import App
 
 from jbench.models import IssueRef, Project
+from jbench.results import IssueList
 from jbench.store import BoardStore
 from jbench.tui.board import Board, Lane
 from tests.helpers import DEMO, mk
@@ -156,7 +158,7 @@ async def test_selection_marker_and_moves():
         assert app.msgs[-1] == ("refresh",)
 
 
-async def test_collapse_and_expand_lane():
+async def test_collapse_then_expand_by_keyboard():
     app = Host(make_store(base_issues()))
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
@@ -165,11 +167,46 @@ async def test_collapse_and_expand_lane():
         await pilot.press("z")
         await settle(pilot)
         t = lane_text(app, "DEMO")
-        assert t.startswith("▸ DEMO  Demo  2") and len(t.splitlines()) == 1
-        assert board.selected_issue().key == "OPS-4"  # reselected out of collapsed lane
-        await pilot.press("up")
+        assert t.startswith("▸ »DEMO  Demo  2") and len(t.splitlines()) == 1
+        assert board.selection.row == -1 and board.selection.lane == 0
+        assert board.selected_issue() is None
         await pilot.press("z")
         await settle(pilot)
+        assert lane_text(app, "DEMO").startswith("▾ DEMO") and board.selected_issue().key == "DEMO-1"
+        await pilot.press("z", "enter")  # enter on a header expands too
+        await settle(pilot)
+        assert lane_text(app, "DEMO").startswith("▾ DEMO") and board.selected_issue().key == "DEMO-1"
+
+
+async def test_collapse_last_open_lane_keeps_header_selected():
+    app = Host(make_store([iss(1)]))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        await pilot.press("z")
+        await settle(pilot)
+        assert board.selection.row == -1 and "»DEMO" in lane_text(app, "DEMO")
+        await pilot.press("z")
+        await settle(pilot)
+        assert board.selected_issue().key == "DEMO-1"
+
+
+async def test_navigate_across_collapsed_lane_header():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        board.focus()
+        await pilot.press("down", "z")  # OPS-4 -> collapse OPS
+        await settle(pilot)
+        assert board.selection.lane == 1 and board.selection.row == -1
+        await pilot.press("down")
+        assert board.selected_issue().key == "WEB-5"
+        await pilot.press("up", "up")
+        assert board.selected_issue().key == "DEMO-1"
+        await pilot.press("down")
+        assert board.selection.row == -1 and "»OPS" in lane_text(app, "OPS")
 
 
 async def test_plus_n_more_and_auto_expand_on_down():
@@ -179,7 +216,7 @@ async def test_plus_n_more_and_auto_expand_on_down():
         await settle(pilot)
         board = app.query_one(Board)
         board.focus()
-        assert "+3 more (enter to expand)" in lane_text(app, "DEMO")
+        assert "+3 more (↓ to expand)" in lane_text(app, "DEMO")
         assert "DEMO-4" not in lane_text(app, "DEMO")
         await pilot.press("down", "down", "down")
         await settle(pilot)
@@ -212,11 +249,13 @@ async def test_refresh_preserves_selection_scroll_collapsed():
         assert board.selected_issue().id == sel_id
         assert board.scroll_y == scroll
         assert "web thing changed" in lane_text(app, "WEB")
-        # unchanged lane objects were not re-rendered
-        rendered = before_lane.text
+        # every untouched lane keeps the very same rendered Text
+        texts = {k: la.text for k, la in lanes(app).items()}
         store.apply_issue(store.token(), iss(5, project=WEB, summary="again"))
         await settle(pilot)
-        assert before_lane.text is rendered
+        now = {k: la.text for k, la in lanes(app).items()}
+        assert now["DEMO"] is texts["DEMO"] and now["OPS"] is texts["OPS"]
+        assert now["WEB"] is not texts["WEB"] and "again" in now["WEB"].plain
         # a gone lane is removed, a new one mounted
         store.apply_issue(store.token(), iss(77, project=Project(id="13", key="NEW", name="N")))
         await settle(pilot)
@@ -232,3 +271,48 @@ async def test_card_untrusted_text_literal():
         assert "[bold red]x[/]" in t
         assert "\x1b" not in t and "\u202e" not in t
         assert app.is_running
+
+
+async def test_resize_rerenders_all_lanes():
+    app = Host(make_store(base_issues()))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        before = {k: la.text for k, la in lanes(app).items()}
+        await pilot.resize_terminal(80, 40)
+        await wait_for(pilot, lambda: all(la.text is not before[k] for k, la in lanes(app).items()))
+        w = {max(cell_len(ln) for ln in la.text.plain.splitlines()) for la in app.query(Lane)}
+        assert max(w) <= 80
+        assert {la._key[2] for la in app.query(Lane)} == {app.query_one(Board).scrollable_content_region.width}
+
+
+async def test_cjk_summary_keeps_card_borders_aligned():
+    app = Host(make_store([iss(1, summary="日本語のとても長い要約テキストですよ" * 3), iss(2, summary="短い")]))
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        lines = lane_text(app, "DEMO").splitlines()[1:]
+        assert len({cell_len(ln) for ln in lines}) == 1
+
+
+async def test_selected_issue_changing_column_stays_selected():
+    store = make_store(base_issues())
+    app = Host(store)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        board = app.query_one(Board)
+        assert board.selected_issue().key == "DEMO-1"
+        moved = iss(1, cat="indeterminate", summary="first demo card", age=-1)
+        store.apply_issue(store.token(), moved)
+        await settle(pilot)
+        assert board.selected_issue().id == "1" and board.selection.column == 1
+        assert "»DEMO-1" in lane_text(app, "DEMO")
+
+
+async def test_lane_removed_when_project_has_no_issues():
+    store = make_store(base_issues())
+    app = Host(store)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot)
+        keep = [i for i in base_issues() if i.project.key != "WEB"]
+        store.apply_collection(store.token(), IssueList(issues=keep, complete=True, title="t"))
+        await wait_for(pilot, lambda: "WEB" not in lanes(app))
+        assert sorted(lanes(app)) == ["DEMO", "OPS"]

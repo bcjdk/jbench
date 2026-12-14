@@ -146,35 +146,48 @@ def _selectable(lane: LaneModel, column: int) -> bool:
     return not lane.collapsed and bool(lane.columns[column])
 
 
-def move(lanes: list[LaneModel], sel: Selection, direction: str) -> Selection | None:
-    """Next selection, or `sel` unchanged at an edge; None when nothing is selectable.
+def _header(j: int) -> Selection:
+    return Selection(j, 0, -1)
 
-    A returned row beyond the visible rows means the caller should mark the lane expanded.
-    Assumes `sel` is in a non-collapsed lane; the caller reselects after a collapse.
-    """
-    if not any(_selectable(la, c) for la in lanes for c in range(len(COLUMNS))):
+
+def _enter(lane: LaneModel, j: int, col: int | None, last: bool) -> Selection | None:
+    """Selection when stepping into lane j: its header if collapsed, else a card in `col`
+    (or, for a header origin, the first non-empty column); None if nothing to land on."""
+    if lane.collapsed:
+        return _header(j)
+    c = col if col is not None else next((c for c in range(len(COLUMNS)) if lane.columns[c]), None)
+    if c is None or not lane.columns[c]:
         return None
-    if not (0 <= sel.lane < len(lanes)):
+    return Selection(j, c, max(len(lane.visible(c)) - 1, 0) if last else 0)
+
+
+def move(lanes: list[LaneModel], sel: Selection, direction: str) -> Selection | None:
+    """Next selection, or `sel` unchanged at an edge; None when there are no lanes.
+
+    A collapsed lane is one position (its header, row -1). A returned row beyond the visible
+    rows means the caller should mark the lane expanded.
+    """
+    if not lanes or not (0 <= sel.lane < len(lanes)):
         return None
     lane, col, row = sel.lane, sel.column, sel.row
-    n = len(lanes[lane].columns[col])
-    if direction == "down":
-        if row + 1 < n:
+    if direction in ("up", "down"):
+        down = direction == "down"
+        header = row < 0
+        n = len(lanes[lane].columns[col])
+        if not header and down and row + 1 < n:
             return Selection(lane, col, row + 1)
-        for j in range(lane + 1, len(lanes)):
-            if _selectable(lanes[j], col):
-                return Selection(j, col, 0)
-    elif direction == "up":
-        if row > 0:
+        if not header and not down and row > 0:
             return Selection(lane, col, min(row, n) - 1)
-        for j in range(lane - 1, -1, -1):
-            if _selectable(lanes[j], col):
-                return Selection(j, col, max(len(lanes[j].visible(col)) - 1, 0))
-    elif direction in ("left", "right"):
-        step = 1 if direction == "right" else -1
-        for c in range(col + step, len(COLUMNS) if step > 0 else -1, step):
-            if _selectable(lanes[lane], c):
-                return Selection(lane, c, min(row, max(len(lanes[lane].visible(c)) - 1, 0)))
+        for j in (range(lane + 1, len(lanes)) if down else range(lane - 1, -1, -1)):
+            if (new := _enter(lanes[j], j, None if header else col, last=not down)):
+                return new
+        return sel
+    if row < 0:
+        return sel
+    step = 1 if direction == "right" else -1
+    for c in range(col + step, len(COLUMNS) if step > 0 else -1, step):
+        if _selectable(lanes[lane], c):
+            return Selection(lane, c, min(row, max(len(lanes[lane].visible(c)) - 1, 0)))
     return sel
 
 
@@ -187,10 +200,12 @@ def reselect(lanes: list[LaneModel], issue_id: str, fallback: Selection | None =
         for ci, cards in enumerate(lane.columns):
             for ri, card in enumerate(cards):
                 if card.issue.id == issue_id:
-                    return Selection(li, ci, ri)
+                    return _header(li) if lane.collapsed else Selection(li, ci, ri)
     if fallback is None or not lanes:
         return None
     li = min(max(fallback.lane, 0), len(lanes) - 1)
+    if lanes[li].collapsed:
+        return _header(li)
     cols = [c for c in range(len(COLUMNS)) if lanes[li].columns[c]]
     if not cols:
         return None
