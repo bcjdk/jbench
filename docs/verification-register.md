@@ -37,7 +37,7 @@ No row is `verified-live` yet.
 | V22 | `reconcileIssues` on `/search/jql` gives read-after-write consistency | assumed | none | candidate for slices 2-3 reconciliation |
 | V23 | Custom-domain Jira Cloud sites | unsupported-deferred | none | `trust` rejects non-`*.atlassian.net` hosts |
 | V24 | `--allow-host` for other hosts | unsupported-deferred | none | deferred from MVP |
-| V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | verified-synthetic (`--help`, `list` with fake adapter); echo and first frame not yet measured | design section 9 | `tests/perf/bench_cli.py`; see [Performance baseline](#performance-baseline) |
+| V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | verified-synthetic (`--help`, `list` with fake adapter; workspace keystroke, repaint and cold first frame, headless); real terminals and real Jira not measured | design section 9 | `tests/perf/bench_cli.py`, `tests/perf/bench_tui.py`; see [Performance baseline](#performance-baseline) |
 
 ## Performance baseline
 
@@ -48,4 +48,15 @@ Measured with `uv run python tests/perf/bench_cli.py`: 3 warm-ups, then 20 cold 
 | `jbench --help` | 105 ms | 88 ms | 500 ms | met |
 | `list` (fake adapter, dataset M) | 136 ms | 120 ms | 1.0 s | met |
 
-The echo (50 ms) and first-frame (1.5 s) targets belong to slice 2 and are not measured yet. The real REST path is not measured (no live Jira).
+### Workspace (slice 2)
+
+Measured with `uv run python tests/perf/bench_tui.py`: headless Textual Pilot at 120x40, `FakeJira` data (no network), one run on the same developer laptop; p95. S = 10 issues / 3 projects, M = 200 / 30, L = 2,000 / 300. Keystroke: 50 samples (board up/down alternating; console character), from the key event being dispatched until the widget state and lane text changed. Repaint: 20 samples, `store.apply_issue` until the visible lane's text shows the change. Cold first frame: 10 fresh subprocesses, process spawn until the first lane has text, snapshot injected in memory (disk read not included); includes interpreter start, imports and teardown. All of these exclude real terminal I/O, so they are lower bounds. Targets apply at M.
+
+| Case | S | M | L | Target (M) | Result |
+|---|---|---|---|---|---|
+| Keystroke, board `down`/`up` | 7 ms | 6 ms | 7 ms | 50 ms | met |
+| Keystroke, console character | 3 ms | 2 ms | 1 ms | 50 ms | met |
+| Store change to lane repaint | 5 ms | 3 ms | 6 ms | 100 ms | met |
+| Cold first frame from snapshot | 330 ms | 351 ms | 529 ms | 1.5 s | met |
+
+Not measured: a real terminal's rendering latency, the real REST path (no live Jira), and cache load from disk. Timings are a baseline, not a CI gate.

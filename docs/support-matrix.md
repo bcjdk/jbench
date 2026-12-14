@@ -18,6 +18,16 @@ synthetic fixtures and a fake adapter (see
 | Windows Terminal | not yet verified | not yet verified |
 | Inside tmux | not yet verified | not yet verified |
 
+## Workspace (TUI)
+
+| Feature | Status |
+|---|---|
+| Mouse (click, right-click menu, wheel) in each terminal above | not yet verified |
+| In-app link click (opens the Jira page) | not yet verified |
+| Terminal resize / small-terminal fallbacks (automated at 120x40, 100x24, 80x24, 60x15 only) | verified-synthetic; real terminals not yet verified |
+| F1-F8 keys inside tmux and in each terminal above | not yet verified |
+| Windows Terminal / Windows console | not yet verified |
+
 ## Shells (`jb` shorthand, not yet implemented)
 
 | Shell | Detection and install |
@@ -40,3 +50,4 @@ synthetic fixtures and a fake adapter (see
 | Check | Command | Verify | Result |
 |---|---|---|---|
 | OSC 8 link click-through (slice 1) | `uv run python tests/perf/fake_launcher.py list --links always` | In a hyperlink-capable terminal, click one issue link and one project link; each opens the matching `https://example.atlassian.net/browse/<KEY>` page (issue key or project key). | pending |
+| Workspace in a real terminal (slice 2) | `jbench` (after `jbench init` against a test site) | Resize the window; use F2/F3/F4/F7/F8; click a card link and right-click a card; repeat inside tmux. | pending |

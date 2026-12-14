@@ -111,6 +111,59 @@ Stable and safe to script against.
 Non-interactive mode (no TTY, or `--no-input`) never prompts; anything that
 would prompt exits 3. Results go to stdout, diagnostics to stderr.
 
+## Workspace
+
+Run `jbench` with no arguments in a terminal to open the workspace: a
+cross-project Kanban board (project swimlanes as rows, workflow stage columns)
+above a jbench command console. Every command in the table above also runs in
+the console without the `jbench` prefix and gives the same result. Workspace-only
+commands: `refresh`, `mode board|split|console`, `quit`. `init` runs only
+outside the workspace. The console is not a shell.
+
+| Key | Action |
+|---|---|
+| `F2` / `F3` / `F4` | console only / board only / split |
+| `ctrl+t` | switch focus between board and console (`escape` also leaves the console) |
+| `F7` / `F8` | shrink / grow the console |
+| `F1` | help for the focused pane, from any pane |
+| board: arrows or `h j k l` | move the selection |
+| board: `enter` / `o` | preview the issue / open it in Jira |
+| board: `z` / `v` / `R` | collapse lane / toggle compact cards / refresh now |
+| board: `:` / `/` / `?` | focus console / filter / help |
+| console: `Tab`, up/down, `ctrl+r` | complete (on an empty console, list commands), history, history search |
+
+Board shortcuts are single keys that work only while the board has focus:
+typing in the console never triggers them. Bindings avoid tmux's `ctrl+b` and
+the macOS Mission Control `ctrl+arrow` shortcuts. Right-click a card for a menu.
+
+Links: issue keys, titles and project keys on the board and in the preview are
+clickable and open the native Jira page; the preview also numbers every
+reference so the keyboard can open it (`1`-`9`, or `tab` then `enter`). Inside
+the workspace `--links never` only controls terminal OSC 8 hyperlinks in
+standalone output; in-app click targets stay inside the workspace. When no
+usable GUI browser exists (SSH session, headless Linux, text browsers) jbench
+prints the URL instead of launching anything.
+
+The header shows how fresh the board is, in words as well as colour:
+`loading`, `synced Ns ago`, `stale · synced ...` (cached or overdue), `partial · ...`
+(some pages failed; cards are kept), `refresh failed: ... · retrying in Ns` and
+`auth failed`. Refresh runs in the background (default every 60 s, `refresh_seconds`,
+15-3600) and on `refresh` / `R`. Changes made by another process or in Jira
+appear at the next refresh.
+
+Settings live in `config.toml` (non-secret):
+
+| Setting | Meaning |
+|---|---|
+| `[ui] mode`, `console_height`, `compact` | layout restored at the next start (updated when you quit) |
+| `[cache] enabled` | keep a per-account board snapshot for a fast, stale-marked start; `jbench cache clear` deletes it |
+| `[history] enabled`, `max_entries` | console command history per account (task text may be sensitive); `jbench history clear` deletes it |
+| `echo_commands` | show the console command equivalent of board actions |
+| `[theme]` | colour overrides by role: `selected`, `context`, `link`, `pending`, `failed`, `uncertain`, `stale`, `muted`, `lane-header`, for example `failed = "#ff5555"`; invalid entries are ignored with a warning in the console |
+
+Defaults use your terminal's own palette. `NO_COLOR` is honoured; markers
+(`»` selection, `⚠`, `stale`, `partial`) carry the meaning without colour.
+
 ## Data locations and clearing
 
 jbench stores nothing in the repository or working directory. Paths come from
@@ -121,6 +174,7 @@ jbench stores nothing in the repository or working directory. Paths come from
 |---|---|---|
 | Config (site, email, account; no secrets) | user config dir, `config.toml` | delete the file, or re-run `jbench init` |
 | Action log (`actions.log`, mode 0600, per Jira identity) | user data dir | `jbench log clear` (`--force` if operations are unresolved) |
+| Board snapshot (`board.json`, per Jira identity) and console history (`history`, 0600) | user cache dir / user data dir | `jbench cache clear`, `jbench history clear` |
 | API token | OS keychain entry `jbench`, or your own `JBENCH_API_TOKEN` | remove the keychain entry with your OS tool |
 
 The action log records Jira writes and identity events, including task
@@ -132,7 +186,6 @@ nothing is sent anywhere except your Jira site.
 Not implemented yet; do not rely on any of these. Design:
 [docs/superpowers/specs/2026-12-13-jbench-design.md](docs/superpowers/specs/2026-12-13-jbench-design.md).
 
-- The two-pane TUI workspace (Kanban board plus command console)
 - Task and subtask capture, destination resolution, context
 - Workflow transitions
 - Reconciliation of uncertain writes (`jbench reconcile`)
