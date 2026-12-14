@@ -12,3 +12,12 @@ def mk(n, summary="s", assignee=None, creator=None, project=DEMO):
                  status_category="new", issue_type="Task", hierarchy_level=None,
                  project=project, assignee_account_id=assignee, creator_account_id=creator,
                  updated=datetime(2026, 1, 1, tzinfo=UTC))
+
+
+def fake_browser(monkeypatch) -> list[str]:
+    """Pretend a GUI browser is usable and record the URLs that would be opened."""
+    import webbrowser
+    urls: list[str] = []
+    monkeypatch.setattr("jbench.tui.open.browser_usable", lambda *a, **k: True)
+    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+    return urls

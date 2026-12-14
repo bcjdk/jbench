@@ -1,4 +1,3 @@
-import webbrowser
 
 import pytest
 
@@ -10,7 +9,7 @@ from jbench.services.workload import (
     WorkloadService,
     board_jql,
 )
-from tests.helpers import DEMO, ME, OTHER, mk
+from tests.helpers import DEMO, ME, OTHER, fake_browser, mk
 
 DW = DONE_WINDOW
 
@@ -124,30 +123,28 @@ async def test_projects_relevant_order():
 
 
 async def test_open_issue_and_project(monkeypatch):
-    urls = []
-    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+    urls = fake_browser(monkeypatch)
     f = FakeJira([mk(1)], [DEMO])
     s = WorkloadService(f)
-    assert (await s.open("DEMO-1", "example.atlassian.net")).url == \
+    assert (await s.open("DEMO-1", "example.atlassian.net", {})).url == \
         "https://example.atlassian.net/browse/DEMO-1"
-    await s.open("DEMO", "example.atlassian.net")
+    await s.open("DEMO", "example.atlassian.net", {})
     assert urls == ["https://example.atlassian.net/browse/DEMO-1",
                     "https://example.atlassian.net/browse/DEMO"]
 
 
 async def test_open_rejects_invalid_ref():
     with pytest.raises(JbenchError) as e:
-        await WorkloadService(FakeJira([], [])).open("bad ref", "example.atlassian.net")
+        await WorkloadService(FakeJira([], [])).open("bad ref", "example.atlassian.net", {})
     assert e.value.code == ExitCode.USAGE
 
 
 async def test_lowercase_refs_match(monkeypatch):
-    urls = []
-    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+    urls = fake_browser(monkeypatch)
     f = FakeJira([mk(1, summary="zzz")], [DEMO])
     s = WorkloadService(f)
     assert [i.key for i in (await s.search("demo-1")).issues] == ["DEMO-1"]
-    await s.open("demo-1", "example.atlassian.net")
-    await s.open("demo", "example.atlassian.net")
+    await s.open("demo-1", "example.atlassian.net", {})
+    await s.open("demo", "example.atlassian.net", {})
     assert urls == ["https://example.atlassian.net/browse/DEMO-1",
                     "https://example.atlassian.net/browse/DEMO"]

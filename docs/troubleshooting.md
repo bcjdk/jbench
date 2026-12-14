@@ -54,6 +54,15 @@ Not every terminal supports OSC 8 hyperlinks. Force them with
 and with `--json`/`--csv` links are off by default. See the
 [support matrix](support-matrix.md) for what has been verified.
 
+## `open` prints a URL instead of opening the browser
+
+`jbench open` (and clicking a reference in the workspace) prints
+`Open in your browser: <url>` instead of launching a browser in an SSH session
+(`SSH_CONNECTION`/`SSH_TTY`), on Linux without `DISPLAY`/`WAYLAND_DISPLAY`, or
+when the browser would be a terminal browser (`lynx`, `w3m`, `links`, `elinks`,
+`www-browser`, or any command set in `BROWSER`), so the terminal is never taken
+over. Copy the URL into a browser.
+
 ## Output looks truncated
 
 Exit code 9 means a partial result (for example a failed page mid-search).

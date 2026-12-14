@@ -10,7 +10,7 @@ from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
 from jbench.tui.console import Console
 from tests.cli.test_read_commands import CFG
-from tests.helpers import DEMO, ME, mk
+from tests.helpers import DEMO, ME, fake_browser, mk
 from tests.tui.test_app_layout import focus_pane, log_text, settle, shown
 from tests.tui.test_board_render import wait_for
 
@@ -80,7 +80,7 @@ async def test_refresh_command_calls_syncer():
 
 
 async def test_command_echo_from_board(monkeypatch):
-    monkeypatch.setattr("jbench.services.workload.webbrowser.open", lambda url: True)
+    fake_browser(monkeypatch)
     app, _, store = make()
     store.apply_issue(store.token(), mk(1, assignee=ME))
     async with app.run_test(size=(120, 40)) as pilot:
@@ -100,7 +100,7 @@ async def test_command_echo_from_board(monkeypatch):
 
 
 async def test_echo_disabled_by_config(monkeypatch):
-    monkeypatch.setattr("jbench.services.workload.webbrowser.open", lambda url: True)
+    fake_browser(monkeypatch)
     app, *_ = make(cfg=CFG.model_copy(update={"echo_commands": False}))
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
@@ -168,3 +168,39 @@ async def test_escape_in_console_while_running_focuses_board():
         assert focus_pane(app) == "board" and app.query_one(Console).busy
         gate.set()
         await wait_for(pilot, lambda: not app.query_one(Console).busy)
+
+
+async def test_open_echo_skipped_while_console_busy(monkeypatch):
+    urls = fake_browser(monkeypatch)
+    gate = asyncio.Event()
+
+    class Slow(FakeJira):
+        async def get_issue(self, key, *a, **k):
+            await gate.wait()
+            return await super().get_issue(key, *a, **k)
+    store = BoardStore()
+    store.apply_issue(store.token(), mk(1, assignee=ME))
+    ctx = AppContext.for_tests(Slow([mk(1, assignee=ME)], [DEMO]), config=CFG)
+    app = JbenchApp(ctx, store, syncer_factory=lambda c, s: None)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "show DEMO-1")
+        await wait_for(pilot, lambda: app.query_one(Console).busy)
+        await app.run_action("focus_board")
+        await pilot.press("o")
+        await wait_for(pilot, lambda: "busy: a command is running" in log_text(app))
+        assert "› open DEMO-1" not in log_text(app)
+        gate.set()
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)
+        assert urls == []
+
+
+async def test_failed_show_does_not_call_on_issue():
+    app, _, store = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        calls = []
+        app.query_one(Console).on_issue = lambda *a: calls.append(a)
+        await submit(pilot, app, "show DEMO-9")
+        await wait_for(pilot, lambda: "error: issue DEMO-9 not found" in log_text(app))
+        assert calls == [] and store.issues() == []

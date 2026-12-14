@@ -1,12 +1,11 @@
 import json
-import webbrowser
 
 from jbench.cli.main import main
 from jbench.config import Config
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
-from tests.helpers import DEMO, ME, mk
+from tests.helpers import DEMO, ME, fake_browser, mk
 from tests.test_config import ACCT, CLOUD
 
 CFG = Config(site_host="example.atlassian.net",
@@ -77,8 +76,7 @@ def test_done_window_fallback_persisted(monkeypatch, capsys):
 
 
 def test_search_projects_show_open(monkeypatch, capsys):
-    urls = []
-    monkeypatch.setattr(webbrowser, "open", lambda u: urls.append(u) or True)
+    urls = fake_browser(monkeypatch)
     f = FakeJira([mk(1, summary="hello", assignee=ME)], [DEMO])
     assert main(["search", "hello"], mkctx(f)) == 0
     assert main(["projects", "--all"], mkctx(f)) == 0

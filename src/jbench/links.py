@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Literal
 
 from rich.cells import cell_len
+from rich.style import Style
 
 LinkMode = Literal["auto", "always", "never"]
 
@@ -45,6 +46,23 @@ def issue_url(site: str, key: str) -> str | None:
 
 def project_url(site: str, key: str) -> str | None:
     return _url(site, key, PROJECT_RE)
+
+
+def is_ref(ref: str | None) -> bool:
+    """A fully validated ASCII issue or project key."""
+    return ref is not None and bool(ISSUE_RE.fullmatch(ref) or PROJECT_RE.fullmatch(ref))
+
+
+def click_style(ref: str | None, pattern: re.Pattern[str] | None = None) -> Style | None:
+    """Security boundary: only a fully validated ASCII key may reach an `@click` action string."""
+    ok = is_ref(ref) if pattern is None else ref is not None and pattern.fullmatch(ref)
+    return Style(meta={"@click": f"open_ref('{ref}')"}) if ok else None
+
+
+def is_resolver_url(url: str) -> bool:
+    """True only for a URL `issue_url`/`project_url` would build."""
+    m = re.fullmatch(r"https://([^/]+)/browse/([^/]+)", url)
+    return bool(m) and url in (issue_url(*m.groups()), project_url(*m.groups()))
 
 
 def osc8(url: str, text: str) -> str:

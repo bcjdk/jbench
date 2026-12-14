@@ -1,11 +1,11 @@
-import asyncio
-import webbrowser
+from collections.abc import Mapping
 
 from ..errors import ExitCode, JbenchError
 from ..jira.adapter import JiraAdapter
 from ..links import ISSUE_RE, PROJECT_RE, issue_url, project_url
 from ..models import Issue, Project
 from ..results import IssueDetail, IssueList, Opened, ProjectList
+from ..tui.open import open_url
 
 DONE_WINDOW = "statusCategoryChangedDate >= -7d"
 DONE_WINDOW_FALLBACK = "resolutiondate >= -7d"
@@ -108,7 +108,7 @@ class WorkloadService:
         keys = sorted(counts, key=lambda k: -counts[k])  # stable: ties keep first-seen order
         return ProjectList(projects=[by_key[k] for k in keys], capabilities_changed=changed)
 
-    async def open(self, ref: str, site: str) -> Opened:
+    async def open(self, ref: str, site: str, env: Mapping[str, str]) -> Opened:
         key = ref.strip().upper()
         if ISSUE_RE.fullmatch(key):
             await self.adapter.get_issue(key)
@@ -120,5 +120,4 @@ class WorkloadService:
             raise JbenchError(ExitCode.USAGE, "usage", f"not an issue or project key: {ref!r}")
         if url is None:
             raise JbenchError(ExitCode.INTERNAL, "internal", "cannot build a Jira URL")
-        await asyncio.to_thread(webbrowser.open, url)
-        return Opened(url=url)
+        return Opened(url=url, launched=await open_url(url, env))

@@ -1,5 +1,4 @@
 """Text-rendered board: one `Lane` widget per project, each a single `rich.text.Text`."""
-import re
 from dataclasses import replace
 from typing import ClassVar
 
@@ -15,7 +14,7 @@ from textual.reactive import reactive
 from textual.timer import Timer
 from textual.widgets import Static
 
-from jbench.links import ISSUE_RE, PROJECT_RE, fit, sanitize
+from jbench.links import ISSUE_RE, PROJECT_RE, click_style, fit, is_ref, sanitize
 from jbench.store import BoardStore
 from jbench.tui.board_model import (
     COLUMNS,
@@ -46,15 +45,17 @@ FILTER_DEBOUNCE = 0.15
 Span = tuple[int, int, Style | None]
 
 
-def _link(ref: str | None, pattern: re.Pattern[str]) -> Style | None:
-    """Security boundary: only a fully validated ASCII key may reach an action string."""
-    if ref is None or not pattern.fullmatch(ref):
-        return None
-    return Style(meta={"@click": f"open_ref('{ref}')"})
-
-
 def _issue_link(key: str | None) -> Style | None:
-    return _link(key, ISSUE_RE)
+    return click_style(key, ISSUE_RE)
+
+
+class RefLinks:
+    """Widget mixin: target of `open_ref` click actions (Textual runs `@click` actions on the
+    clicked widget). Re-validates the key, then asks the app to open it via the executor."""
+
+    def action_open_ref(self, ref: str) -> None:
+        if is_ref(ref):
+            self.post_message(Board.OpenRequested(ref))  # type: ignore[attr-defined]
 
 
 def _row(content: str, width: int, issue_id: str | None, style: str = "",
@@ -157,7 +158,7 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     # exactly one line: `lane_height` (placeholders, culling, reveal) assumes it
     text = Text(fit(head + name + tail, width).rstrip(), style="bold")
     text.stylize(Style(meta={"header": True}))
-    if (link := _link(p.key, PROJECT_RE)):
+    if (link := click_style(p.key, PROJECT_RE)):
         k0 = 2 + len(mark)
         text.stylize(link, k0, k0 + len(key))
         text.stylize(link, k0 + len(key) + 2, k0 + len(key) + 2 + len(name))
@@ -175,7 +176,7 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     return text
 
 
-class Lane(Static):
+class Lane(RefLinks, Static):
     """One project row. Re-renders only when (signature, selection, width) changes, and only
     while near the viewport; otherwise it is an empty placeholder of the right height."""
 
@@ -215,10 +216,6 @@ class Lane(Static):
             event.stop()
             if event.button == 3 and (iid := event.style.meta.get("card")):
                 self.post_message(Board.ContextMenuRequested(iid, event.screen_x, event.screen_y))
-
-    def action_open_ref(self, ref: str) -> None:
-        if ISSUE_RE.fullmatch(ref) or PROJECT_RE.fullmatch(ref):
-            self.post_message(Board.OpenRequested(ref))
 
 
 class Board(VerticalScroll, can_focus=True):

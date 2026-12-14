@@ -25,6 +25,7 @@ class ProjectList(BaseModel):
 
 class Opened(BaseModel):
     url: str
+    launched: bool = True
 
 
 class Check(BaseModel):

@@ -23,7 +23,8 @@ from ..results import Message
 from ..store import BoardStore
 from .board import Board
 from .board_model import ViewState
-from .console import Console
+from .console import BUSY, Console
+from .preview import ContextMenu, PreviewScreen
 from .sync import Syncer
 
 CHROME = 2  # header + footer rows
@@ -324,14 +325,36 @@ class JbenchApp(App):
         if event.input.id == "filter":
             self.query_one(Board).set_filter(event.value)
 
+    def _open(self, ref: str) -> None:
+        """Board, preview, menu and console-output opens all run `open REF` through the console
+        (executor validates and fetches; the URL is always logged). Echo only if it started."""
+        line = f"open {shlex.quote(ref)}"
+        if self.query_one(Console).start(line):
+            self._echo(line)
+        else:
+            self.notify(BUSY, severity="warning")  # visible over an open preview
+
     def on_board_open_requested(self, message: Board.OpenRequested) -> None:
-        line = f"open {shlex.quote(message.ref)}"
-        self._echo(line)
-        self.query_one(Console).start(line)
+        self._open(message.ref)
+
+    def _preview(self, issue_id: str) -> None:
+        if (issue := self.store.get(issue_id)) is None:
+            return
+        self._echo(f"show {shlex.quote(issue.key)}")
+        self.push_screen(PreviewScreen(issue_id))  # dismissing restores focus to the board
 
     def on_board_preview_requested(self, message: Board.PreviewRequested) -> None:
-        if (issue := self.store.get(message.issue_id)) is not None:
-            self._echo(f"show {shlex.quote(issue.key)}")  # the preview itself lands in a later task
+        self._preview(message.issue_id)
+
+    def on_board_context_menu_requested(self, message: Board.ContextMenuRequested) -> None:
+        iid = message.issue_id
+
+        def chosen(choice: str | None) -> None:
+            if choice == "preview":
+                self._preview(iid)
+            elif choice == "open" and (issue := self.store.get(iid)) is not None:
+                self._open(issue.key)
+        self.push_screen(ContextMenu(iid, (message.screen_x, message.screen_y)), callback=chosen)
 
     def on_board_refresh_requested(self, message: Board.RefreshRequested) -> None:
         self._echo("refresh")

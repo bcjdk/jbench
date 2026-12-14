@@ -86,7 +86,7 @@ async def _projects(req: ProjectsRequest, ctx: AppContext, ui: Ui) -> Result:
 
 
 async def _open(req: OpenRequest, ctx: AppContext, ui: Ui) -> Result:
-    return await (await _svc(ctx)).open(req.ref, ctx.require_config().site_host)
+    return await (await _svc(ctx)).open(req.ref, ctx.require_config().site_host, ctx.env)
 
 
 async def _version(req, ctx, ui) -> Result:

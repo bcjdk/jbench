@@ -195,7 +195,7 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
             f"{' ' * max(12 - cell_len(sanitize(p.key)), 0)}  "
             f"{_link(site, links, project_url, p.key, sanitize(p.name))}" for p in result.projects)
     if isinstance(result, Opened):
-        return f"Opened {sanitize(result.url)}"
+        return f"{'Opened' if result.launched else 'Open in your browser:'} {sanitize(result.url)}"
     if isinstance(result, DoctorReport):
         return "\n".join(f"{'✓' if c.ok else '✗'} {sanitize(c.name)} — {sanitize(c.detail)}"
                          for c in result.checks)
