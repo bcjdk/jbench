@@ -58,7 +58,7 @@ async def test_click_body_selects():
         board = app.query_one(Board)
         await click(pilot, app, "DEMO", "│ sub work")  # left border of the DEMO-2 card
         assert board.selected_issue().key == "DEMO-2"
-        assert "»DEMO-2" in lane_text(app, "DEMO")
+        assert "» DEMO-2" in lane_text(app, "DEMO")
         assert opens(app) == []
 
 
@@ -71,7 +71,7 @@ async def test_click_collapsed_header_selects_it():
         await settle(pilot)
         await click(pilot, app, "OPS", "▸")
         assert board.selection.lane == 1 and board.selection.row == -1
-        assert "»OPS" in lane_text(app, "OPS") and opens(app) == []
+        assert "» OPS" in lane_text(app, "OPS") and opens(app) == []
 
 
 async def test_click_more_line_expands_lane():
@@ -219,7 +219,7 @@ async def test_board_large_dataset_navigation():
             sel = board.selected_issue()
             assert board.selection.lane > 5 and sel is not None
             key = board._lanes[board.selection.lane].project.key
-            assert f"»{sel.key}" in lane_text(app, key)
+            assert f"» {sel.key}" in lane_text(app, key)
             assert board.scroll_y > 0
             region = lanes(app)[key].region
             assert board.region.contains_region(region) or board.region.overlaps(region)

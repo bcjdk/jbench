@@ -68,3 +68,30 @@ text markers). Ordered by impact.
 What works: state markers are text-first (`»`, `⚠`, `Sub-task of`, `Under`), the long project name and CJK
 summary do not break layout, compact and small-terminal modes degrade to a readable one-line card, and
 overlays (preview, menu) are legible and show their key hints.
+
+## Applied
+
+Task 14 steps 3-5 (styling only; link spans, `@click` actions, key bindings, layout modes and data are
+unchanged; screenshots above regenerated).
+
+1. **Links.** Link spans/actions untouched. `Lane` now has no widget-wide link colour (`link_style` /
+   `link_style_hover` overridden; CSS `link-style: none; link-style-hover: underline`). Link colour
+   (`$jb-link`) sits on key spans only (card key, parent key, lane key); summaries and lane names stay in the
+   default foreground and underline on hover.
+2. **Selection.** All four card rows (and compact rows) carry the selection style; `» ` is followed by one
+   space (`» KEY`, also on the lane header); the selected key is explicitly bold, so selection survives NO_COLOR.
+3. **Prompt.** `jbench ›` prefix (`#console-prompt`) in `$jb-context` (bold while the console has focus), muted
+   otherwise; reserved slot for the slice-3 `[KEY]`. Input placeholder is now `help`.
+4. Not in this task (formatting bug, `list` columns).
+5. **Muted.** Default `muted` is `ansi_white` (was `ansi_bright_black`); the `+N more` hint is no longer dim;
+   the Input placeholder uses `$jb-muted`.
+6. **Lane header.** `$panel` band across the full width, key bold, name capped at 40 cells with `…`, count
+   right-aligned in muted as `(7)`. The header style now covers the header line only (previously the whole lane
+   text was bold bright-white).
+7. **Ragged borders: not reproduced, borders kept.** Every card line of every lane has the same `cell_len`
+   at widths 60, 80, 100, 120 and 160 (incl. CJK summaries and 200-char summaries); the raggedness was an SVG
+   font-fallback artefact. No border change.
+8. **Separators.** One glyph/role (muted, dim, not bold) on every body row and in the column header.
+9. **Footer.** `ENABLE_COMMAND_PALETTE = False`; no `^p palette` hint.
+10. **Console frame.** Input border titled `Console`; the prompt colour/weight changes with focus (not colour only).
+11. **Priority.** Words stay; `Highest` uses `$jb-failed`, `High` uses `$jb-pending` (unselected cards only).

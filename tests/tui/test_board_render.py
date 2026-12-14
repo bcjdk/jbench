@@ -89,7 +89,7 @@ async def test_lanes_columns_and_counts():
         head = app.query_one(Board).header_text
         assert "TO DO  3" in head and "IN PROGRESS  1" in head and "DONE · last 7 days  1" in head
         t = lane_text(app, "OPS")
-        assert t.splitlines()[0].startswith("▾ OPS  Operations  2")
+        assert t.splitlines()[0].startswith("▾ OPS  Operations")
 
 
 async def test_postit_card_content():
@@ -97,7 +97,7 @@ async def test_postit_card_content():
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot)
         d = lane_text(app, "DEMO")
-        assert "┌─ »DEMO-1" in d  # first card selected
+        assert "┌─ » DEMO-1" in d  # first card selected
         assert "first demo card" in d
         assert "Task · High" in d
         assert "Sub-task of DEMO-123" in d
@@ -143,7 +143,7 @@ async def test_selection_marker_and_moves():
         await pilot.press("right")
         await settle(pilot)
         assert board.selected_issue().key == "DEMO-2"
-        assert "»DEMO-2" in lane_text(app, "DEMO") and "»DEMO-1" not in lane_text(app, "DEMO")
+        assert "» DEMO-2" in lane_text(app, "DEMO") and "» DEMO-1" not in lane_text(app, "DEMO")
         await pilot.press("left", "j")
         await settle(pilot)
         assert board.selected_issue().key == "OPS-4"
@@ -167,7 +167,7 @@ async def test_collapse_then_expand_by_keyboard():
         await pilot.press("z")
         await settle(pilot)
         t = lane_text(app, "DEMO")
-        assert t.startswith("▸ »DEMO  Demo  2") and len(t.splitlines()) == 1
+        assert t.startswith("▸ » DEMO  Demo") and len(t.splitlines()) == 1
         assert board.selection.row == -1 and board.selection.lane == 0
         assert board.selected_issue() is None
         await pilot.press("z")
@@ -186,7 +186,7 @@ async def test_collapse_last_open_lane_keeps_header_selected():
         board.focus()
         await pilot.press("z")
         await settle(pilot)
-        assert board.selection.row == -1 and "»DEMO" in lane_text(app, "DEMO")
+        assert board.selection.row == -1 and "» DEMO" in lane_text(app, "DEMO")
         await pilot.press("z")
         await settle(pilot)
         assert board.selected_issue().key == "DEMO-1"
@@ -206,7 +206,7 @@ async def test_navigate_across_collapsed_lane_header():
         await pilot.press("up", "up")
         assert board.selected_issue().key == "DEMO-1"
         await pilot.press("down")
-        assert board.selection.row == -1 and "»OPS" in lane_text(app, "OPS")
+        assert board.selection.row == -1 and "» OPS" in lane_text(app, "OPS")
 
 
 async def test_plus_n_more_and_auto_expand_on_down():
@@ -222,7 +222,7 @@ async def test_plus_n_more_and_auto_expand_on_down():
         await settle(pilot)
         assert board.selected_issue().key == "DEMO-4"
         assert "more" not in lane_text(app, "DEMO")
-        assert "»DEMO-4" in lane_text(app, "DEMO")
+        assert "» DEMO-4" in lane_text(app, "DEMO")
 
 
 async def test_refresh_preserves_selection_scroll_collapsed():
@@ -304,7 +304,7 @@ async def test_selected_issue_changing_column_stays_selected():
         store.apply_issue(store.token(), moved)
         await settle(pilot)
         assert board.selected_issue().id == "1" and board.selection.column == 1
-        assert "»DEMO-1" in lane_text(app, "DEMO")
+        assert "» DEMO-1" in lane_text(app, "DEMO")
 
 
 async def test_lane_removed_when_project_has_no_issues():
@@ -334,7 +334,7 @@ async def _assert_header_one_line(name, size, compact=False):
         width = board.scrollable_content_region.width
         assert len(lines) == lane_height(la.lane, compact) == la.size.height
         assert max(cell_len(ln) for ln in lines) <= width
-        assert lines[0].startswith("▾ LONG  ") and lines[0].rstrip().endswith("  6")
+        assert lines[0].startswith("▾ LONG  ") and lines[0].rstrip().endswith("(6)")
         if not compact:
             assert la.text.plain.count("└") == 6  # every card's bottom border is present
         actions = {s.style.meta["@click"] for s in la.text.spans

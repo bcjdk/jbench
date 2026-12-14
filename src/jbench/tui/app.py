@@ -52,7 +52,7 @@ class JbenchApp(App):
     #notice { background: $warning; color: $text; }
     #board { height: 1fr; }
     #board > #board-header { color: $jb-lane-header; }
-    Lane { link-color: $jb-link; }
+    Input > .input--placeholder { color: $jb-muted; text-style: none; }
     #console { height: 9; }
     """
     # ctrl+c is non-priority: it reaches the app from any focus (e.g. the board) unless a widget
@@ -73,6 +73,7 @@ class JbenchApp(App):
         Binding("question_mark", "board_help", "Help", key_display="?"),
         Binding("f1", "show_help", "Help", show=False, priority=True),
     ]
+    ENABLE_COMMAND_PALETTE = False  # design §3.4: no separate palette; the console is the palette
     mode: reactive[str] = reactive("split", init=False)
 
     def __init__(self, ctx: AppContext, store: BoardStore | None = None,

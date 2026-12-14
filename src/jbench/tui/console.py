@@ -9,9 +9,10 @@ from rich.style import Style
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
+from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.widget import Widget
-from textual.widgets import Input, RichLog
+from textual.widgets import Input, RichLog, Static
 from textual.worker import Worker
 
 from ..cli.commands import check_scope, parse_line, split_line
@@ -109,6 +110,11 @@ class Console(Widget):
     DEFAULT_CSS = """
     Console { height: 1fr; }
     Console > RichLog { height: 1fr; }
+    #console-row { height: 3; }
+    #console-prompt { width: auto; height: 3; padding: 0 1; content-align: left middle;
+                      color: $jb-muted; }
+    Console:focus-within #console-prompt { color: $jb-context; text-style: bold; }
+    #console-input { width: 1fr; }
     """
 
     def __init__(self, executor: Executor, **kw):
@@ -125,9 +131,13 @@ class Console(Widget):
 
     def compose(self) -> ComposeResult:
         yield ConsoleLog(id="console-output", wrap=True, markup=False, highlight=False)
-        yield ConsoleInput(placeholder="jbench command (help)", id="console-input")
+        with Horizontal(id="console-row"):
+            # Reserved slot: a working-context `[KEY]` joins the prompt in slice 3.
+            yield Static("jbench ›", id="console-prompt", markup=False)
+            yield ConsoleInput(placeholder="help", id="console-input")
 
     async def on_mount(self) -> None:
+        self.query_one(ConsoleInput).border_title = "Console"
         cfg = self.executor.ctx.config_or_none()
         if cfg is not None:
             self.history = History.for_identity(cfg.identity, cfg.history)

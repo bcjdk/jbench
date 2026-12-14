@@ -9,7 +9,7 @@ ROLES = ("selected", "context", "link", "pending", "failed", "uncertain", "stale
 DEFAULTS = {
     "selected": "ansi_bright_cyan", "context": "ansi_bright_green", "link": "ansi_blue",
     "pending": "ansi_yellow", "failed": "ansi_red", "uncertain": "ansi_magenta",
-    "stale": "ansi_yellow", "muted": "ansi_bright_black", "lane-header": "ansi_bright_white",
+    "stale": "ansi_yellow", "muted": "ansi_white", "lane-header": "ansi_bright_white",
 }
 
 
@@ -34,5 +34,10 @@ def variables(overrides: dict[str, str]) -> dict[str, str]:
 
 def role_styles(css_variables: dict[str, str]) -> dict[str, Style]:
     """Rich foreground styles for text built outside CSS (cards, lane headers)."""
-    return {r: Style(color=Color.parse(css_variables.get(f"jb-{r}", DEFAULTS[r])).rich_color)
-            for r in ROLES}
+    out = {r: Style(color=Color.parse(css_variables.get(f"jb-{r}", DEFAULTS[r])).rich_color) for r in ROLES}
+    if (panel := css_variables.get("panel")):  # lane-header band; not a themable role
+        try:
+            out["band"] = Style(bgcolor=Color.parse(panel).rich_color)
+        except ColorParseError:
+            pass
+    return out

@@ -34,7 +34,12 @@ from jbench.tui.theme import role_styles
 
 SEP = " │ "
 POSTIT_LINES = 4
+NAME_MAX = 40  # lane header project-name cap, cells
 _DEFAULT_WIDTH = 80
+
+
+def _sep_style(roles: dict[str, Style]) -> Style:
+    return roles.get("muted", Style()) + Style(dim=True, bold=False)
 
 
 def col_width(width: int) -> int:
@@ -84,36 +89,58 @@ def _edge(left: str, label: str, right: str, width: int) -> str:
     return left + "─ " + label + " " + "─" * max(width - cell_len(label) - 5, 0) + right
 
 
-def _postit(card: CardModel, width: int, selected: bool, sel: Style) -> list[Text]:
+def _keyed(link: Style | None, roles: dict[str, Style], selected: bool) -> Style | None:
+    """Link span for a key: link colour (not on the selected band) plus the unchanged `@click` meta."""
+    if link is None:
+        return None
+    return link + (Style(bold=True) if selected else roles.get("link", Style()))
+
+
+_PRIORITY_ROLE = {"Highest": "failed", "High": "pending"}
+
+
+def _postit(card: CardModel, width: int, selected: bool, sel: Style,
+            roles: dict[str, Style] | None = None) -> list[Text]:
+    roles = roles or {}
     iid, key = card.issue.id, sanitize(card.issue.key)
     inner = width - 4
     chunks = chop_cells(sanitize(card.issue.summary), inner) or [""]
     if len(chunks) > 2:
         chunks = [chunks[0], fit(chunks[1] + chunks[2], inner)]
     chunks += [""] * (2 - len(chunks))
-    top = _edge("┌", ("»" if selected else "") + key, "┐", width)
+    top = _edge("┌", ("» " if selected else "") + key, "┐", width)
     style = sel if selected else Style()
     link = _issue_link(card.issue.key)
-    k0 = 3 + selected
+    k0 = 3 + 2 * selected
     bottom = _bottom(card)
     parent = card.issue.parent.key if card.parent_label and not card.flagged and card.issue.parent else None
+    plink = _issue_link(parent)
+    last = _row(_edge("└", bottom, "┘", width), width, iid, style, ((3, 3 + len(bottom), plink),))
+    if plink is not None and parent and not selected and (at := bottom.rfind(sanitize(parent))) >= 0:
+        last.stylize(roles.get("link", Style()), 3 + at, 3 + at + len(sanitize(parent)))
+    prio = card.issue.priority
+    if not selected and not card.flagged and not card.parent_label and prio in _PRIORITY_ROLE:
+        at = 3 + len(sanitize(card.issue.issue_type)) + 3
+        last.stylize(roles.get(_PRIORITY_ROLE[prio], Style()), at, at + len(sanitize(prio)))
     return [
-        _row(top, width, iid, style, ((k0, k0 + len(key), link),)),
-        *[_row(f"│ {fit(c, inner)} │", width, iid, Style(bold=True) if selected else Style(),
+        _row(top, width, iid, style, ((k0, k0 + len(key), _keyed(link, roles, selected)),)),
+        *[_row(f"│ {fit(c, inner)} │", width, iid, style,
                ((2, 2 + len(c.rstrip()), link),)) for c in chunks],
-        _row(_edge("└", bottom, "┘", width), width, iid, style, ((3, 3 + len(bottom), _issue_link(parent)),)),
+        last,
     ]
 
 
-def _compact(card: CardModel, width: int, selected: bool, sel: Style) -> list[Text]:
+def _compact(card: CardModel, width: int, selected: bool, sel: Style,
+             roles: dict[str, Style] | None = None) -> list[Text]:
+    roles = roles or {}
     i = card.issue
     link = _issue_link(i.key)
-    parts: list[tuple[str, Style | None]] = [("»" if selected else " ", None)]
+    parts: list[tuple[str, Style | None]] = [("» " if selected else "  ", None)]
     if card.child_of:
         parts.append(("└ ", None))
-    parts.append((sanitize(i.key), link))
+    parts.append((sanitize(i.key), _keyed(link, roles, selected)))
     if not card.child_of and i.hierarchy_level == -1 and i.parent:
-        parts += [(" ", None), (f"↑{sanitize(i.parent.key)}", _issue_link(i.parent.key))]
+        parts += [(" ", None), (f"↑{sanitize(i.parent.key)}", _keyed(_issue_link(i.parent.key), roles, selected))]
     if card.flagged:
         parts.append((" ⚠", None))
     parts += [(" ", None), (sanitize(i.summary), link)]
@@ -141,9 +168,9 @@ def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | N
     out: list[Text] = []
     for r, card in enumerate(lane.visible(c)):
         build = _compact if compact else _postit
-        out += build(card, width, r == sel_row, Style(bold=True, reverse=True) + roles.get("selected", Style()))
+        out += build(card, width, r == sel_row, Style(bold=True, reverse=True) + roles.get("selected", Style()), roles)
     if (n := hidden_count(lane, c)):
-        more = _row(f"+{n} more (↓ to expand)", width, None, roles.get("muted", Style()) + Style(dim=True))
+        more = _row(f"+{n} more (↓ to expand)", width, None, roles.get("muted", Style()))
         more.stylize(Style(meta={"more": True}))
         out.append(more)
     return out
@@ -153,18 +180,23 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
                 roles: dict[str, Style] | None = None) -> Text:
     p = lane.project
     n = sum(lane.counts)
-    mark = "»" if sel and sel[1] < 0 else ""
+    mark = "» " if sel and sel[1] < 0 else ""
     key = sanitize(p.key)
-    head, tail = f"{'▸' if lane.collapsed else '▾'} {mark}{key}  ", f"  {n}"
-    room = width - cell_len(head) - cell_len(tail)
+    head, tail = f"{'▸' if lane.collapsed else '▾'} {mark}{key}  ", f" ({n})"
+    room = min(width - cell_len(head) - cell_len(tail), NAME_MAX)
     name = fit(sanitize(p.name), room).rstrip() if room > 0 else ""
     # exactly one line: `lane_height` (placeholders, culling, reveal) assumes it
     roles = roles or {}
-    text = Text(fit(head + name + tail, width).rstrip(), style=Style(bold=True) + roles.get("lane-header", Style()))
+    pad = max(width - cell_len(head + name + tail), 0)
+    band = roles.get("band", Style())
+    text = Text(fit(head + name + " " * pad + tail, width))
+    text.stylize(Style(bold=True) + roles.get("lane-header", Style()) + band, 0, len(text))  # header line only
     text.stylize(Style(meta={"header": True}))
+    k0 = 2 + len(mark)
+    text.stylize(Style(bold=False), k0 + len(key), len(text))
+    text.stylize(roles.get("muted", Style()), len(head + name), len(text))  # the count
     if (link := click_style(p.key, PROJECT_RE)):
-        k0 = 2 + len(mark)
-        text.stylize(link, k0, k0 + len(key))
+        text.stylize(link + roles.get("link", Style()), k0, k0 + len(key))
         text.stylize(link, k0 + len(key) + 2, k0 + len(key) + 2 + len(name))
     if lane.collapsed:
         return text
@@ -175,7 +207,7 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
         text.append("\n")
         for c, col in enumerate(cols):
             if c:
-                text.append(SEP, style=roles.get("muted", Style()) + Style(dim=True))
+                text.append(SEP, style=_sep_style(roles))
             text.append_text(col[y] if y < len(col) else Text(" " * cw))
     return text
 
@@ -214,6 +246,16 @@ class Lane(RefLinks, Static):
     def _roles(self) -> dict[str, Style]:
         return role_styles(self.app.get_css_variables())
 
+    # Link colour lives on the key spans (see `_keyed`); the widget-level link style carries no
+    # colour so summaries stay in the default foreground, and hover only adds an underline.
+    @property
+    def link_style(self) -> Style:
+        return self.styles.link_style
+
+    @property
+    def link_style_hover(self) -> Style:
+        return self.styles.link_style_hover
+
     def on_click(self, event: Click) -> None:
         """Non-primary buttons never follow links (only the right button opens the card menu);
         primary on a link span is handled by Textual's `@click` broker (Widget._on_click);
@@ -240,7 +282,7 @@ class Board(VerticalScroll, can_focus=True):
     DEFAULT_CSS = """
     Board { height: 1fr; }
     Board > #board-header { dock: top; height: 1; background: $panel; text-style: bold; }
-    Lane { height: auto; margin-bottom: 1; }
+    Lane { height: auto; margin-bottom: 1; link-style: none; link-style-hover: underline; }
     """
     view: reactive[ViewState] = reactive(ViewState(), init=False)
 
@@ -339,7 +381,13 @@ class Board(VerticalScroll, can_focus=True):
         cw = col_width(w)
         self.header_text = SEP.join(
             fit(f"{name}  {n}", cw) for name, n in zip(COLUMNS, counts, strict=True)).rstrip()
-        self._header.update(Text(self.header_text))
+        sep = _sep_style(role_styles(self.app.get_css_variables()))
+        head = Text()
+        for i, (name, n) in enumerate(zip(COLUMNS, counts, strict=True)):
+            if i:
+                head.append(SEP, style=sep)
+            head.append(fit(f"{name}  {n}", cw))
+        self._header.update(head)
         self._sync_lanes()
         self.call_after_refresh(self._reveal)
 
