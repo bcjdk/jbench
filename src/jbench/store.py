@@ -47,6 +47,11 @@ class BoardStore:
         self._last_token = max(self._clock(), math.nextafter(self._last_token, math.inf))
         return self._last_token
 
+    def token(self) -> float:
+        """Start token for any request. Every `started` passed to apply_issue/apply_collection
+        must come from token() or begin_collection()."""
+        return self._token()
+
     def begin_collection(self) -> float:
         return self._token()
 
@@ -55,6 +60,8 @@ class BoardStore:
         self._notify()
 
     def load_snapshot(self, snap: Snapshot) -> None:
+        if self.state == "blocked":
+            return
         self._records = {i.id: (i, _NEVER) for i in snap.issues}
         self.state, self.synced_at, self.error = "stale", snap.synced_at, None
         self._notify()

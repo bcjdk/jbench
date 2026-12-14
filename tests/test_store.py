@@ -228,3 +228,17 @@ def test_same_tick_collections_ordered(store):
     store.apply_collection(b, run(mk(2)))
     store.apply_collection(a, run(mk(1)))  # older, ignored
     assert keys(store) == ["DEMO-2"]
+
+
+def test_load_snapshot_ignored_while_blocked(store):
+    store.clear("blocked", "other account")
+    n = []
+    store.subscribe(lambda: n.append(1))
+    store.load_snapshot(Snapshot(issues=[mk(1)], synced_at=T0))
+    assert keys(store) == [] and store.state == "blocked" and store.synced_at is None and n == []
+
+
+def test_apply_issue_with_token_after_clear_accepted(store):
+    store.clear("empty", None)
+    store.apply_issue(store.token(), mk(1))
+    assert keys(store) == ["DEMO-1"]
