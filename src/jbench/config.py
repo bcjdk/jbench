@@ -7,7 +7,7 @@ from typing import Literal
 
 import platformdirs
 import tomli_w
-from pydantic import BaseModel, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .errors import ExitCode, JbenchError
 from .links import SITE_RE
@@ -26,6 +26,21 @@ def _check(rx: re.Pattern[str], v: str, what: str) -> str:
     return v
 
 
+class CacheSettings(BaseModel):
+    enabled: bool = True
+
+
+class HistorySettings(BaseModel):
+    enabled: bool = True
+    max_entries: int = Field(default=1000, ge=0, le=100000)
+
+
+class UiSettings(BaseModel):
+    mode: Literal["split", "board", "console"] = "split"
+    console_height: int = 9
+    compact: bool = False
+
+
 class Config(BaseModel):
     site_host: str
     api_base: str
@@ -37,6 +52,12 @@ class Config(BaseModel):
     token_env: str = "JBENCH_API_TOKEN"
     links: Literal["auto", "always", "never"] = "auto"
     capabilities: dict[str, bool] = {}
+    cache: CacheSettings = CacheSettings()
+    history: HistorySettings = HistorySettings()
+    ui: UiSettings = UiSettings()
+    theme: dict[str, str] = {}
+    refresh_seconds: int = Field(default=60, ge=15, le=3600)
+    echo_commands: bool = True
 
     @field_validator("site_host")
     @classmethod

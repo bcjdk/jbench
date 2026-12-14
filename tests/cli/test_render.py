@@ -74,7 +74,7 @@ def test_csv_header_no_escape_and_formula_guard():
     out = render(lst([mk("DEMO-1", '=HYPERLINK("x")')]), "csv", SITE, True)
     assert "\x1b" not in out
     rows = list(csv.reader(io.StringIO(out)))
-    assert rows[0] == ["key", "project", "status", "status_category", "type", "summary", "url", "parent", "updated"]
+    assert rows[0] == ["key", "project", "status", "status_category", "type", "summary", "url", "parent", "updated", "priority"]
     assert rows[1][5] == "'=HYPERLINK(\"x\")"
 
 
@@ -135,3 +135,14 @@ def test_render_error_sanitized():
 def test_empty_project_list_human():
     from jbench.results import ProjectList
     assert render(ProjectList(projects=[]), "human", None, False) == "No projects."
+
+
+def test_priority_in_human_json_and_csv():
+    import json as _json
+
+    from jbench.results import IssueDetail
+    from tests.helpers import mk
+    r = IssueDetail(issue=mk(1).model_copy(update={"priority": "High"}))
+    assert "Priority: High" in render(r, "human", None, False)
+    assert _json.loads(render(r, "json", None, False))["priority"] == "High"
+    assert render(r, "csv", None, False).splitlines()[1].endswith(",High")

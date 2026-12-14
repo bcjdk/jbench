@@ -8,8 +8,10 @@ import click
 
 from ..errors import ExitCode, JbenchError
 from ..requests import (
+    CacheClearRequest,
     CommandRequest,
     DoctorRequest,
+    HistoryClearRequest,
     InitRequest,
     ListRequest,
     LogClearRequest,
@@ -151,6 +153,30 @@ def log_(limit):
 def log_clear(force):
     """Clear the action log."""
     return LogClearRequest(force=force)
+
+
+@cli.group(name="cache", context_settings={"help_option_names": []})
+def cache_():
+    """Manage the local snapshot cache."""
+
+
+@cache_.command(name="clear", context_settings={"help_option_names": []})
+@common_options()
+def cache_clear():
+    """Delete the cached board snapshot for this account."""
+    return CacheClearRequest()
+
+
+@cli.group(name="history", context_settings={"help_option_names": []})
+def history_():
+    """Manage the console command history."""
+
+
+@history_.command(name="clear", context_settings={"help_option_names": []})
+@common_options()
+def history_clear():
+    """Delete the console command history for this account."""
+    return HistoryClearRequest()
 
 
 @cli.command(context_settings={"help_option_names": []})

@@ -94,7 +94,7 @@ async def test_first_search_request_omits_next_page_token():
         await c.search("project = DEMO", page_token="tok-page-2", max_results=25)
         first, second = (json.loads(call.request.content) for call in route.calls)
     assert "nextPageToken" not in first and first["maxResults"] == 25 and first["jql"] == "project = DEMO"
-    assert first["fields"] == ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated"]
+    assert first["fields"] == ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated", "priority"]
     assert second["nextPageToken"] == "tok-page-2"
 
 
@@ -124,3 +124,14 @@ async def test_missing_is_last_without_token_is_last():
 async def test_next_page_token_is_sanitized():
     page = await _search_with({"issues": [], "isLast": False, "nextPageToken": "a\x1b[0mb"})
     assert page.next_page_token == "a[0mb"
+
+
+async def test_fake_search_omits_subtasks_and_links():
+    from jbench.models import IssueRef
+    from tests.helpers import DEMO, mk
+    full = mk(1, assignee="x").model_copy(update={"subtasks": [IssueRef(key="DEMO-2")],
+                                                  "links": [IssueRef(key="DEMO-3")]})
+    fake = FakeJira([full], [DEMO])
+    got = (await fake.search("anything")).issues[0]
+    assert got.subtasks == [] and got.links == [] and got.key == "DEMO-1"
+    assert (await fake.get_issue("DEMO-1")).subtasks == [IssueRef(key="DEMO-2")]

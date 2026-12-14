@@ -105,3 +105,30 @@ def test_token_env_rejected(name):
 def test_token_env_re_public():
     from jbench.config import TOKEN_ENV_RE
     assert TOKEN_ENV_RE.fullmatch("JBENCH_API_TOKEN") and not TOKEN_ENV_RE.fullmatch("lower")
+
+
+def test_nested_config_sections_roundtrip():
+    cfg = make(cache={"enabled": False}, history={"enabled": False, "max_entries": 5},
+               ui={"mode": "board", "console_height": 12, "compact": True},
+               theme={"accent": "red"}, refresh_seconds=30, echo_commands=False)
+    save_config(cfg)
+    import tomllib
+    raw = tomllib.loads(config_path().read_text())
+    assert raw["cache"] == {"enabled": False} and raw["history"]["max_entries"] == 5
+    assert raw["ui"]["mode"] == "board" and raw["theme"] == {"accent": "red"}
+    assert load_config() == cfg
+
+
+def test_old_config_without_sections_loads():
+    cfg = make()
+    assert cfg.cache.enabled and cfg.history.enabled and cfg.history.max_entries == 1000
+    assert (cfg.ui.mode, cfg.ui.console_height, cfg.ui.compact) == ("split", 9, False)
+    assert cfg.theme == {} and cfg.refresh_seconds == 60 and cfg.echo_commands is True
+
+
+@pytest.mark.parametrize("kw", [{"refresh_seconds": 14}, {"refresh_seconds": 3601},
+                                {"history": {"max_entries": 100001}}, {"history": {"max_entries": -1}},
+                                {"ui": {"mode": "bogus"}}])
+def test_config_section_bounds(kw):
+    with pytest.raises(ValidationError):
+        make(**kw)

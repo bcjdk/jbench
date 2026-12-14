@@ -119,10 +119,11 @@ def issue_from_json(d: dict) -> Issue:
         parent=_ref(f["parent"], "parent") if f.get("parent") else None,
         assignee_account_id=_account(f.get("assignee")), creator_account_id=_account(f.get("creator")),
         updated=_time(f["updated"]),
+        priority=(_s(f["priority"].get("name")) or None) if isinstance(f.get("priority"), dict) else None,
         subtasks=[_ref(x, "subtask") for x in f.get("subtasks") or []], links=links)
 
 
-_LIST_FIELDS = ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated"]
+_LIST_FIELDS = ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated", "priority"]
 
 
 class RestJira:

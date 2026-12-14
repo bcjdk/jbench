@@ -43,6 +43,14 @@ class LogClearRequest(CommandRequest):
     force: bool = False
 
 
+class CacheClearRequest(CommandRequest):
+    needs = "config"
+
+
+class HistoryClearRequest(CommandRequest):
+    needs = "config"
+
+
 class DoctorRequest(CommandRequest):
     needs = "none"
 

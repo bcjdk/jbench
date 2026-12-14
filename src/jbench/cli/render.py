@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 SUMMARY_WIDTH = 60
 CSV_COLUMNS = ["key", "project", "status", "status_category", "type", "summary", "url",
-               "parent", "updated"]
+               "parent", "updated", "priority"]
 PROJECT_CSV_COLUMNS = ["key", "name", "url"]
 
 
@@ -71,7 +71,7 @@ def _issue_obj(site: str | None, i: Issue) -> dict:
                     "url": site and project_url(site, p.key)},
         "parent": ({"key": sanitize(i.parent.key), "url": site and issue_url(site, i.parent.key)}
                    if i.parent else None),
-        "updated": i.updated.isoformat(),
+        "updated": i.updated.isoformat(), "priority": sanitize(i.priority) if i.priority else None,
     }
 
 
@@ -99,7 +99,7 @@ def _csv(result: IssueList | IssueDetail | ProjectList, site: str | None) -> str
             o = _issue_obj(site, i)
             rows.append([o["key"], o["project"]["key"], o["status"], o["status_category"], o["type"],
                          o["summary"], o["url"] or "", o["parent"]["key"] if o["parent"] else "",
-                         o["updated"]])
+                         o["updated"], o["priority"] or ""])
     w.writerows([_guard(c) for c in row] for row in rows)
     return buf.getvalue().rstrip("\n")
 
@@ -151,6 +151,8 @@ def _human_detail(i: Issue, site, links) -> str:
            f"Status:  {sanitize(i.status)}", f"Type:    {sanitize(i.issue_type)}",
            (f"Project: {_link(site, links, project_url, i.project.key, sanitize(i.project.key))}  "
             f"{_link(site, links, project_url, i.project.key, sanitize(i.project.name))}")]
+    if i.priority:
+        out.append(f"Priority: {sanitize(i.priority)}")
     if i.parent:
         out.append("Parent:" + _human_ref(site, links, i.parent))
     for title, refs in (("Subtasks:", i.subtasks), ("Links:", i.links)):

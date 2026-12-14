@@ -126,3 +126,13 @@ async def test_myself_without_account_id_is_identity_error_not_crash():
             await c.myself()
         await c.aclose()
     assert e.value.category == "invalid_identity"
+
+
+def test_priority_mapped_and_sanitized():
+    d = load("issue_full.json")
+    d["fields"]["priority"] = {"name": "Hi\x1b[31mgh"}
+    assert issue_from_json(d).priority == "Hi[31mgh"
+    d["fields"]["priority"] = None
+    assert issue_from_json(d).priority is None
+    del d["fields"]["priority"]
+    assert issue_from_json(d).priority is None

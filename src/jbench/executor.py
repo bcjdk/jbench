@@ -6,8 +6,10 @@ from . import config as config_mod
 from .context import AppContext
 from .errors import ExitCode, JbenchError
 from .requests import (
+    CacheClearRequest,
     CommandRequest,
     DoctorRequest,
+    HistoryClearRequest,
     InitRequest,
     ListRequest,
     LogClearRequest,
@@ -100,6 +102,19 @@ async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
     return Message(text="Action log cleared")
 
 
+async def _cache_clear(req: CacheClearRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .cache import clear_cache
+    await asyncio.to_thread(clear_cache, ctx.require_config().identity)
+    return Message(text="Cache cleared")
+
+
+async def _history_clear(req: HistoryClearRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .history import History
+    cfg = ctx.require_config()
+    await asyncio.to_thread(History.for_identity(cfg.identity, cfg.history).clear)
+    return Message(text="History cleared")
+
+
 async def _doctor(req: DoctorRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.doctor import DoctorService
     return await DoctorService(ctx).run()
@@ -123,6 +138,8 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(VersionRequest, _version)
     ex.register(LogRequest, _log)
     ex.register(LogClearRequest, _log_clear)
+    ex.register(CacheClearRequest, _cache_clear)
+    ex.register(HistoryClearRequest, _history_clear)
     ex.register(InitRequest, _init)
     ex.register(DoctorRequest, _doctor)
     return ex

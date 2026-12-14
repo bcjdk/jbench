@@ -77,7 +77,7 @@ class FakeJira:
             raise err
         end = start + self.page_size
         last = end >= len(found)
-        return SearchPage(issues=found[start:end],
+        return SearchPage(issues=[i.model_copy(update={"subtasks": [], "links": []}) for i in found[start:end]],
                           next_page_token=None if last else f"tok{end}", is_last=last)
 
     async def aclose(self) -> None:

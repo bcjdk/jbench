@@ -35,6 +35,7 @@ class Issue(_Frozen):
     updated: datetime
     subtasks: list[IssueRef] = []
     links: list[IssueRef] = []
+    priority: str | None = None
 
 
 class Identity(_Frozen):
