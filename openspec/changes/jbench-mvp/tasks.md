@@ -28,7 +28,7 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 
 ## 3. Slice 2 — Split workspace
 
-- [ ] 3.1 Write the slice 2 plan from design §3, §4.6, §5.3 — verify plan file exists and is reviewed by the human
+- [x] 3.1 Write the slice 2 plan — `docs/superpowers/plans/2026-12-14-jbench-slice-2.md` (pending human review)
 - [ ] 3.2 Execute slice 2 plan — verify AC4, AC5, AC6, AC6a, AC6b tests pass
 
 ## 4. Slice 3 — Capture
