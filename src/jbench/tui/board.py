@@ -30,6 +30,7 @@ from jbench.tui.board_model import (
     reselect,
     selected_issue,
 )
+from jbench.tui.theme import role_styles
 
 SEP = " │ "
 POSTIT_LINES = 4
@@ -58,7 +59,7 @@ class RefLinks:
             self.post_message(Board.OpenRequested(ref))  # type: ignore[attr-defined]
 
 
-def _row(content: str, width: int, issue_id: str | None, style: str = "",
+def _row(content: str, width: int, issue_id: str | None, style: Style | str = "",
          links: tuple[Span, ...] = ()) -> Text:
     t = Text(fit(content, width), style=style)
     if issue_id is not None:
@@ -83,7 +84,7 @@ def _edge(left: str, label: str, right: str, width: int) -> str:
     return left + "─ " + label + " " + "─" * max(width - cell_len(label) - 5, 0) + right
 
 
-def _postit(card: CardModel, width: int, selected: bool) -> list[Text]:
+def _postit(card: CardModel, width: int, selected: bool, sel: Style) -> list[Text]:
     iid, key = card.issue.id, sanitize(card.issue.key)
     inner = width - 4
     chunks = chop_cells(sanitize(card.issue.summary), inner) or [""]
@@ -91,20 +92,20 @@ def _postit(card: CardModel, width: int, selected: bool) -> list[Text]:
         chunks = [chunks[0], fit(chunks[1] + chunks[2], inner)]
     chunks += [""] * (2 - len(chunks))
     top = _edge("┌", ("»" if selected else "") + key, "┐", width)
-    style = "bold reverse" if selected else ""
+    style = sel if selected else Style()
     link = _issue_link(card.issue.key)
     k0 = 3 + selected
     bottom = _bottom(card)
     parent = card.issue.parent.key if card.parent_label and not card.flagged and card.issue.parent else None
     return [
         _row(top, width, iid, style, ((k0, k0 + len(key), link),)),
-        *[_row(f"│ {fit(c, inner)} │", width, iid, "bold" if selected else "",
+        *[_row(f"│ {fit(c, inner)} │", width, iid, Style(bold=True) if selected else Style(),
                ((2, 2 + len(c.rstrip()), link),)) for c in chunks],
         _row(_edge("└", bottom, "┘", width), width, iid, style, ((3, 3 + len(bottom), _issue_link(parent)),)),
     ]
 
 
-def _compact(card: CardModel, width: int, selected: bool) -> list[Text]:
+def _compact(card: CardModel, width: int, selected: bool, sel: Style) -> list[Text]:
     i = card.issue
     link = _issue_link(i.key)
     parts: list[tuple[str, Style | None]] = [("»" if selected else " ", None)]
@@ -120,7 +121,7 @@ def _compact(card: CardModel, width: int, selected: bool) -> list[Text]:
     for text, style in parts:
         spans.append((pos, pos + len(text), style))
         pos += len(text)
-    return [_row("".join(t for t, _ in parts), width, i.id, "bold reverse" if selected else "", tuple(spans))]
+    return [_row("".join(t for t, _ in parts), width, i.id, sel if selected else Style(), tuple(spans))]
 
 
 def card_height(compact: bool) -> int:
@@ -135,19 +136,21 @@ def lane_height(lane: LaneModel, compact: bool) -> int:
     return 1 + max(len(lane.visible(c)) * h + (1 if hidden_count(lane, c) else 0) for c in range(len(COLUMNS)))
 
 
-def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | None) -> list[Text]:
+def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | None,
+            roles: dict[str, Style]) -> list[Text]:
     out: list[Text] = []
     for r, card in enumerate(lane.visible(c)):
         build = _compact if compact else _postit
-        out += build(card, width, r == sel_row)
+        out += build(card, width, r == sel_row, Style(bold=True, reverse=True) + roles.get("selected", Style()))
     if (n := hidden_count(lane, c)):
-        more = _row(f"+{n} more (↓ to expand)", width, None, "dim")
+        more = _row(f"+{n} more (↓ to expand)", width, None, roles.get("muted", Style()) + Style(dim=True))
         more.stylize(Style(meta={"more": True}))
         out.append(more)
     return out
 
 
-def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compact: bool) -> Text:
+def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compact: bool,
+                roles: dict[str, Style] | None = None) -> Text:
     p = lane.project
     n = sum(lane.counts)
     mark = "»" if sel and sel[1] < 0 else ""
@@ -156,7 +159,8 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     room = width - cell_len(head) - cell_len(tail)
     name = fit(sanitize(p.name), room).rstrip() if room > 0 else ""
     # exactly one line: `lane_height` (placeholders, culling, reveal) assumes it
-    text = Text(fit(head + name + tail, width).rstrip(), style="bold")
+    roles = roles or {}
+    text = Text(fit(head + name + tail, width).rstrip(), style=Style(bold=True) + roles.get("lane-header", Style()))
     text.stylize(Style(meta={"header": True}))
     if (link := click_style(p.key, PROJECT_RE)):
         k0 = 2 + len(mark)
@@ -165,13 +169,13 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     if lane.collapsed:
         return text
     cw = col_width(width)
-    cols = [_column(lane, c, cw, compact, sel[1] if sel and sel[0] == c else None)
+    cols = [_column(lane, c, cw, compact, sel[1] if sel and sel[0] == c else None, roles)
             for c in range(len(COLUMNS))]
     for y in range(max(map(len, cols), default=0)):
         text.append("\n")
         for c, col in enumerate(cols):
             if c:
-                text.append(SEP, style="dim")
+                text.append(SEP, style=roles.get("muted", Style()) + Style(dim=True))
             text.append_text(col[y] if y < len(col) else Text(" " * cw))
     return text
 
@@ -197,7 +201,7 @@ class Lane(RefLinks, Static):
         height = lane_height(lane, compact)
         if visible:
             self._key = key
-            self.text = render_lane(lane, selection_row, width, compact)
+            self.text = render_lane(lane, selection_row, width, compact, self._roles())
         elif self._key is None and height == self._height:
             return  # already an up-to-date placeholder
         else:
@@ -206,6 +210,9 @@ class Lane(RefLinks, Static):
             self._height = height
             self.styles.height = height
         self.update(self.text)
+
+    def _roles(self) -> dict[str, Style]:
+        return role_styles(self.app.get_css_variables())
 
     def on_click(self, event: Click) -> None:
         """Non-primary buttons never follow links (only the right button opens the card menu);

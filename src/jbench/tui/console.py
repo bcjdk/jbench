@@ -5,6 +5,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import ClassVar
 
+from rich.style import Style
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
@@ -25,6 +26,7 @@ from .board import RefLinks
 from .complete import complete
 from .help import HistorySearchScreen
 from .rich_render import render_rich
+from .theme import role_styles
 from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
@@ -149,7 +151,7 @@ class Console(Widget):
 
     def log_line(self, text: str | Text, dim: bool = False) -> None:
         # Always a literal Text: Jira content must never be parsed as markup.
-        line = text if isinstance(text, Text) else Text(text, style="dim" if dim else "")
+        line = text if isinstance(text, Text) else Text(text, style=Style(dim=True) + role_styles(self.app.get_css_variables())["muted"] if dim else "")
         self.query_one("#console-output", RichLog).write(line)
 
     @property

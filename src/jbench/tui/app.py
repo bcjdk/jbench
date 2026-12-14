@@ -27,6 +27,7 @@ from .console import BUSY, Console, ConsoleInput
 from .help import HelpScreen
 from .preview import ContextMenu, PreviewScreen
 from .sync import Syncer
+from .theme import resolve, variables
 
 CHROME = 2  # header + footer rows
 MIN_CONSOLE, BOARD_RESERVE = 3, 6
@@ -43,10 +44,15 @@ class JbenchApp(App):
     CSS = """
     #header { height: 1; background: $panel; }
     #header-text { width: 1fr; height: 1; padding: 0 1; }
+    #header-text.-stale { color: $jb-stale; }
+    #header-text.-partial { color: $jb-stale; }
+    #header-text.-failed { color: $jb-failed; }
     #filter { width: 28; height: 1; border: none; padding: 0 1; }
     #summary, #notice { height: 1; padding: 0 1; display: none; }
     #notice { background: $warning; color: $text; }
     #board { height: 1fr; }
+    #board > #board-header { color: $jb-lane-header; }
+    Lane { link-color: $jb-link; }
     #console { height: 9; }
     """
     # ctrl+c is non-priority: it reaches the app from any focus (e.g. the board) unless a widget
@@ -92,6 +98,10 @@ class JbenchApp(App):
         self._compact = self._ui0.compact
         self._term = Size(80, 24)
 
+    def get_theme_variable_defaults(self) -> dict[str, str]:
+        cfg = ctx.config_or_none() if (ctx := getattr(self, "ctx", None)) else None
+        return {**super().get_theme_variable_defaults(), **variables(cfg.theme if cfg else {})}
+
     # -- composition ---------------------------------------------------------------------
     def compose(self) -> ComposeResult:
         cfg = self.ctx.config_or_none()
@@ -109,6 +119,9 @@ class JbenchApp(App):
 
     def on_mount(self) -> None:
         self._term = self.size
+        console0 = self.query_one(Console)
+        for w in resolve(cfg.theme)[1] if (cfg := self.ctx.config_or_none()) else ():
+            console0.log_line(w)
         self.store.subscribe(self._on_store)
         console = self.query_one(Console)
         console.on_issue, console.token = self.store.apply_issue, self.store.token
@@ -162,7 +175,11 @@ class JbenchApp(App):
         text = f"jbench · Assigned to me · {n} issues · {m} projects · {self.sync_status()}"
         if (f := self.query_one(Board).view.filter_text):
             text += f" [Filter: {f}]"
-        self.query_one("#header-text", Static).update(Text(text))
+        head = self.query_one("#header-text", Static)
+        status = self.sync_status()
+        for name, word in (("-failed", "failed"), ("-partial", "partial"), ("-stale", "stale")):
+            head.set_class(word in status.split(" ·")[0], name)
+        head.update(Text(text))
         self.query_one("#summary", Static).update(
             Text(f"board hidden: {n} issues · {self.sync_status()}"))
 
