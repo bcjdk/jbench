@@ -272,6 +272,8 @@ Standalone CLI uses the same executor and store with no subscribers; it prints t
 | 10 | outcome unknown — **do not blindly retry**; run `jbench reconcile OP` |
 | 11 | network unavailable before send — safe to retry |
 | 12 | acknowledged but details unavailable (`acked`/`acked-inaccessible`) — do not resubmit |
+| 130 | interrupted by the user (Ctrl-C / SIGINT); with `--json` the stderr error has category `cancelled` — conventional 128 + signal |
+| 141 | stdout reader went away (broken pipe, e.g. `\| head`); nothing more is written — conventional 128 + SIGPIPE, best-effort (Windows reports it as `EINVAL`) |
 
 ---
 

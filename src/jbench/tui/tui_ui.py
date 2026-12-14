@@ -58,13 +58,18 @@ class TuiUi:
             picked = await self.app.push_screen_wait(screen)
         except asyncio.CancelledError:
             # push_screen_wait shields its future, so cancelling the worker leaves the
-            # modal on the stack; dismiss it ourselves.
-            if self.app.screen is screen:
-                screen.dismiss(None)
+            # modal on the stack; close it ourselves.
+            self.app.call_later(self._close, screen)
             raise
         if picked is None:
             raise Cancelled()
         return picked
+
+    async def _close(self, screen: PromptScreen) -> None:
+        # Textual has no public "remove a non-top screen": dismiss whatever was pushed above
+        # the prompt (it belonged to the cancelled interaction), then the prompt itself.
+        while screen in self.app.screen_stack:
+            await self.app.screen.dismiss(None)
 
     async def ask_text(self, prompt: str, secret: bool = False) -> str:
         # ponytail: not needed by the slice-0 PoC; text overlay arrives with capture (slice 3).

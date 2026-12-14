@@ -1,9 +1,12 @@
+import asyncio
+import contextlib
 from functools import partial
 from typing import ClassVar
 
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
+from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Input, RichLog
 from textual.worker import Worker
@@ -19,9 +22,11 @@ BUSY = "busy: a command is running (ctrl+c to cancel)"
 
 
 class ConsoleInput(Input):
-    # Priority so it beats Input's own ctrl+c (copy) binding.
+    # Priority so it beats the copy binding; JbenchApp.check_action lets it fire only while a
+    # command runs. Redeclaring ctrl+c drops Input's inherited copy, so re-add it as fallback.
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+c", "app.cancel_command", "Cancel command", priority=True),
+        Binding("ctrl+c", "copy", "Copy selected text", show=False),
     ]
 
 
@@ -35,6 +40,7 @@ class Console(Widget):
         super().__init__(**kw)
         self.executor = executor
         self._worker: Worker | None = None
+        self._started: Worker | None = None  # last worker whose _run began
         self._line = ""
 
     def compose(self) -> ComposeResult:
@@ -68,6 +74,7 @@ class Console(Widget):
                                        exit_on_error=False)
 
     async def _run(self, line: str) -> None:
+        self._started = self._worker  # busy-gating: only the latest worker can start
         try:
             parsed = parse_line(split_line(line))
             if parsed.help is not None:
@@ -79,6 +86,10 @@ class Console(Widget):
             self.log_line(render(result, parsed.output, site, links=False))
             for w in render_warnings(result):
                 self.log_line(w)
+        except asyncio.CancelledError:
+            with contextlib.suppress(NoMatches):  # app shutting down: widgets already gone
+                self._fail("cancelled", line)  # after the command has unwound
+            raise
         except Cancelled:
             self._fail("cancelled", line)
         except JbenchError as e:
@@ -94,6 +105,8 @@ class Console(Widget):
             inp.value = line
 
     def cancel(self) -> None:
+        w = self._worker
         if self.busy:
-            self._worker.cancel()  # TuiUi.choose dismisses any open prompt
-            self._fail("cancelled", self._line)
+            w.cancel()  # TuiUi.choose dismisses any open prompt
+            if self._started is not w:  # cancelled before its first step: _run never runs
+                self._fail("cancelled", self._line)

@@ -1,6 +1,7 @@
 import ipaddress
 import os
 import socket
+import webbrowser
 
 import keyring
 import keyring.backend
@@ -58,6 +59,11 @@ def _isolate(monkeypatch, tmp_path):
         return orig_cc(address, *a, **kw)
 
     monkeypatch.setattr(socket, "create_connection", create_connection)
+
+    def no_browser(*a, **kw):
+        raise RuntimeError("browser blocked in tests")
+
+    monkeypatch.setattr(webbrowser, "open", no_browser)
 
     keyring.set_keyring(MemoryKeyring())
 

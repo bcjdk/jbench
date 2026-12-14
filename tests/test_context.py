@@ -60,3 +60,28 @@ async def test_app_unmount_closes_adapter():
     async with app.run_test(size=(100, 24)):
         pass
     assert fake.closed
+
+
+class _CloseFails(FakeJira):
+    async def aclose(self):
+        raise RuntimeError("close failed")
+
+
+async def test_reset_clears_state_when_close_fails():
+    loads = []
+    ctx = AppContext(config_loader=lambda: loads.append(1) or CFG,
+                     adapter_factory=lambda c, t: _CloseFails([], []),
+                     token_getter=lambda c: "tok", actionlog_factory=lambda: None)
+    ctx.require_config()
+    old = await ctx.adapter()
+    await ctx.reset()  # the close error is swallowed; state is forgotten regardless
+    assert ctx._actionlog is None and not ctx._pruned
+    ctx.require_config()
+    assert len(loads) == 2
+    assert await ctx.adapter() is not old
+
+
+def test_close_error_does_not_replace_result(capsys):
+    fake = _CloseFails([mk(1, assignee=ME)], [DEMO])
+    assert main(["show", "DEMO-1"], lambda: AppContext.for_tests(fake, config=CFG)) == 0
+    assert "DEMO-1" in capsys.readouterr().out

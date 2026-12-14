@@ -18,3 +18,9 @@ def test_keyring_isolated():
 
 def test_platformdirs_redirected(tmp_path):
     assert platformdirs.user_config_dir("jbench").startswith(str(tmp_path))
+
+
+def test_webbrowser_blocked_in_tests():
+    import webbrowser
+    with pytest.raises(RuntimeError, match="browser blocked in tests"):
+        webbrowser.open("https://example.atlassian.net/browse/DEMO-1")

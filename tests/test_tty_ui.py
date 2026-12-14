@@ -42,3 +42,18 @@ def test_ctrl_c_at_init_prompt_exits_130(tmp_path):
             p.kill()
             p.wait()
         os.close(master)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+async def test_prompt_keeps_ignored_sigint():
+    import signal
+
+    seen = []
+    old = signal.signal(signal.SIGINT, signal.SIG_IGN)  # e.g. a parent shell's `nohup`/`&`
+    try:
+        ui = TtyUi(interactive=True)
+        await ui._run("p", lambda: seen.append(signal.getsignal(signal.SIGINT)))
+        assert seen == [signal.SIG_IGN]
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGINT, old)

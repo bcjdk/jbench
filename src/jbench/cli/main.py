@@ -1,11 +1,12 @@
 import asyncio
 import contextlib
+import errno
 import os
 import sys
 from collections.abc import Callable
 
 from ..context import AppContext
-from ..errors import ExitCode, JbenchError
+from ..errors import Cancelled, ExitCode, JbenchError
 from ..executor import default_executor
 from ..results import DoctorReport, IssueList
 from ..ui import TtyUi
@@ -22,15 +23,21 @@ def _exit_code(result) -> int:
 
 
 def _out(text: str) -> None:
-    print(text)
-    sys.stdout.flush()  # surface a closed pipe here, not at interpreter exit
+    try:
+        print(text)
+        sys.stdout.flush()  # surface a closed pipe here, not at interpreter exit
+    except OSError as e:
+        if e.errno == errno.EINVAL:  # Windows reports a closed pipe as EINVAL
+            raise BrokenPipeError(errno.EPIPE, "broken pipe") from e
+        raise
 
 
 async def _execute(ctx: AppContext, request, ui: TtyUi):
     try:
         return await default_executor(ctx).run(request, ui)
     finally:
-        await ctx.aclose()
+        with contextlib.suppress(Exception):  # a close error never replaces the result
+            await ctx.aclose()
 
 
 def main(argv: list[str] | None = None,
@@ -57,7 +64,7 @@ def main(argv: list[str] | None = None,
         print(render_error(e, as_json), file=sys.stderr)
         return int(e.code)
     except KeyboardInterrupt:
-        print("interrupted", file=sys.stderr)
+        print(render_error(Cancelled("interrupted"), as_json), file=sys.stderr)
         return ExitCode.INTERRUPTED
     except BrokenPipeError:
         with contextlib.suppress(OSError, ValueError):  # silence the flush at interpreter exit

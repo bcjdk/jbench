@@ -1,5 +1,8 @@
+from typing import ClassVar
+
 from rich.text import Text
 from textual.app import App, ComposeResult
+from textual.binding import Binding, BindingType
 from textual.widgets import Label, ListItem, ListView
 
 from ..context import AppContext
@@ -13,6 +16,13 @@ _BOARD_JQL = "assignee = currentUser() ORDER BY updated DESC"
 
 class JbenchApp(App):
     CSS = "#board { height: 1fr; }"
+    # Non-priority: reaches the app from any focus (e.g. the board) unless a widget handles it.
+    # Idle (check_action False) it falls back to App's "how to quit" hint, which redeclaring
+    # ctrl+c would otherwise drop.
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+c", "cancel_command", "Cancel command", show=False),
+        Binding("ctrl+c", "help_quit", show=False, system=True),
+    ]
 
     def __init__(self, ctx: AppContext):
         super().__init__()
@@ -38,6 +48,11 @@ class JbenchApp(App):
             return
         await self.query_one("#board", ListView).extend(
             ListItem(Label(Text(i.key))) for i in page.issues)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "cancel_command":  # idle ctrl+c falls through (e.g. Input copy)
+            return self.query_one(Console).busy
+        return True
 
     def action_cancel_command(self) -> None:
         self.query_one(Console).cancel()

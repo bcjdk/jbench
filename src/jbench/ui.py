@@ -25,14 +25,16 @@ class TtyUi:
         # Standalone CLI only: prompt on the main thread (blocking the loop is fine here) with
         # Python's default SIGINT handler, so Ctrl-C interrupts input() and getpass restores echo.
         # asyncio.run's own handler would only cancel the task and leave input() blocked.
-        main = threading.current_thread() is threading.main_thread()
-        old = signal.signal(signal.SIGINT, signal.default_int_handler) if main else None
+        # An ignored SIGINT (e.g. a background job) stays ignored.
+        swap = (threading.current_thread() is threading.main_thread()
+                and signal.getsignal(signal.SIGINT) is not signal.SIG_IGN)
+        old = signal.signal(signal.SIGINT, signal.default_int_handler) if swap else None
         try:
             return fn()
         except click.Abort:
             raise Cancelled() from None
         finally:
-            if main:
+            if swap:
                 signal.signal(signal.SIGINT, old)
 
     async def choose(self, title: str, options: list[str]) -> int:

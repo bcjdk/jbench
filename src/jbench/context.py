@@ -42,9 +42,10 @@ class AppContext:
 
     async def reset(self) -> None:
         """Close the adapter and forget config and action log (after `init` changed them)."""
-        await self.aclose()
         self._loaded = self._pruned = False
         self._config = self._actionlog = None
+        with contextlib.suppress(Exception):  # a failed close must not keep stale state
+            await self.aclose()
 
     async def aclose(self) -> None:
         """Close the adapter's connections; a later adapter() call builds a fresh one."""

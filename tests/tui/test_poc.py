@@ -319,3 +319,101 @@ async def test_failure_restores_its_own_line_not_shared_state():
         console._line = "something else"  # e.g. a later submission overwrote the shared field
         await console._run("show NOPE-1")
         assert input_value(app) == "show NOPE-1"
+
+
+async def test_cancel_before_start_logs_once():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        console = app.query_one(Console)
+        inp = app.query_one("#console-input", Input)
+        inp.value = "show DEMO-1"
+        console.on_input_submitted(Input.Submitted(inp, inp.value))
+        console.cancel()  # same tick: the worker never starts
+        await pilot.pause(0.2)
+        assert log_text(app).count("cancelled") == 1
+        assert input_value(app) == "show DEMO-1"
+
+
+async def test_cancel_running_logs_once_after_unwind():
+    app, _ = make_app()
+
+    async def slow(req, ctx, ui):
+        try:
+            await asyncio.sleep(30)
+        finally:
+            app.query_one(Console).log_line("unwound")
+
+    app.executor.register(ShowRequest, slow)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        await pilot.pause(0.1)  # let the handler reach its sleep
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: "cancelled" in log_text(app) and not running(app))
+        await pilot.pause(0.1)
+        text = log_text(app)
+        assert text.count("cancelled") == 1
+        assert text.index("unwound") < text.index("cancelled")
+        assert input_value(app) == "show DEMO-1"
+
+
+async def test_cancel_closes_non_top_prompt(poc_prompt):
+    from textual.screen import Screen
+
+    app, _ = make_app()
+    poc_prompt(app)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "poc-prompt")
+        await wait_for(pilot, lambda: len(app.screen_stack) == 2)
+        prompt = app.screen
+        await app.push_screen(Screen())
+        app.action_cancel_command()
+        await wait_for(pilot, lambda: prompt not in app.screen_stack)
+        await wait_for(pilot, lambda: not running(app))
+        assert app.is_running
+        assert log_text(app).count("cancelled") == 1
+
+
+async def test_ctrl_c_in_idle_console_does_nothing():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await board_loaded(pilot)
+        app.query_one("#console-input", Input).focus()
+        await pilot.press(*"draft")
+        await pilot.press("shift+home", "ctrl+c")  # idle: falls through to Input's copy
+        await pilot.pause(0.1)
+        assert app.clipboard == "draft"
+        assert input_value(app) == "draft"
+        assert app.is_running
+        assert "cancelled" not in log_text(app)
+
+
+async def test_ctrl_c_cancels_from_board_focus():
+    app, _ = make_app()
+
+    async def slow(req, ctx, ui):
+        await asyncio.sleep(30)
+
+    app.executor.register(ShowRequest, slow)  # board loads fast; only the command hangs
+    async with app.run_test(size=SIZE) as pilot:
+        board = await board_loaded(pilot)
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        board.focus()
+        await pilot.pause()
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: "cancelled" in log_text(app) and not running(app))
+        assert app.is_running
+        assert input_value(app) == "show DEMO-1"
+
+
+async def test_exit_while_running_cancels_cleanly():
+    from textual.worker import WorkerState
+
+    app, _ = make_app(delay=30)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        worker = app.query_one(Console)._worker
+    await asyncio.sleep(0.2)
+    assert worker.state == WorkerState.CANCELLED, worker.error  # not ERROR from logging

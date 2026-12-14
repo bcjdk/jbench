@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import subprocess
 import sys
 
@@ -85,11 +87,39 @@ def test_broken_pipe_is_quiet(monkeypatch, capsys):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipe semantics")
 def test_broken_pipe_subprocess_no_traceback():
-    p = subprocess.Popen([sys.executable, "-m", "jbench", "--help"], stdout=subprocess.PIPE,
+    r, w = os.pipe()
+    os.close(r)  # reader gone before jbench even starts: deterministic EPIPE
+    p = subprocess.Popen([sys.executable, "-m", "jbench", "--help"], stdout=w,
                          stderr=subprocess.PIPE)
-    p.stdout.close()  # reader gone before jbench writes
+    os.close(w)
     err = p.stderr.read()
     assert p.wait(timeout=30) == 141 and err == b"", err
+
+
+class _EinvalPipe(_ClosedPipe):
+    def write(self, s):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+    def flush(self):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+
+def test_broken_pipe_einval(monkeypatch, capsys):
+    # Windows reports a closed pipe as EINVAL rather than EPIPE.
+    monkeypatch.setattr(sys, "stdout", _EinvalPipe())
+    assert main(["show", "DEMO-1"], factory) == 141
+    assert capsys.readouterr().err == ""
+
+
+def test_keyboard_interrupt_json_error(capsys):
+    def boom():
+        raise KeyboardInterrupt
+
+    assert main(["show", "DEMO-1", "--json"], boom) == 130
+    out = capsys.readouterr()
+    assert out.out == ""
+    err = json.loads(out.err)["error"]
+    assert err["code"] == 130 and err["category"] == "cancelled"
 
 
 def test_version(capsys):

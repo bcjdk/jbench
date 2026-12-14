@@ -31,7 +31,15 @@ Result data SHALL go to stdout and diagnostics to stderr. With `--json`, errors 
 - **THEN** stdout is empty, stderr holds a JSON error with code 6, and the exit code is 6
 
 ### Requirement: Stable exit codes
-Exit codes SHALL be: 0 success, 1 internal error, 2 usage error, 3 input required/ambiguous/unsupported field, 4 authentication or identity mismatch, 5 permission denied, 6 not found, 7 changed in Jira, 8 rejected by Jira validation, 9 partial result, 10 outcome unknown (do not retry blindly), 11 network unavailable before send (safe to retry), 12 acknowledged but details unavailable (do not resubmit).
+Exit codes SHALL be: 0 success, 1 internal error, 2 usage error, 3 input required/ambiguous/unsupported field, 4 authentication or identity mismatch, 5 permission denied, 6 not found, 7 changed in Jira, 8 rejected by Jira validation, 9 partial result, 10 outcome unknown (do not retry blindly), 11 network unavailable before send (safe to retry), 12 acknowledged but details unavailable (do not resubmit). The conventional signal-derived codes SHALL also be used: 130 interrupted by the user (Ctrl-C), with `--json` reported on stderr with category `cancelled`; 141 stdout closed by its reader (broken pipe), exiting quietly without a traceback (best-effort, as platforms report a closed pipe differently).
+
+#### Scenario: Interrupted
+- **WHEN** the user presses Ctrl-C while a command with `--json` runs
+- **THEN** the exit code is 130 and stderr carries a JSON error with category `cancelled`
+
+#### Scenario: Reader closed the pipe
+- **WHEN** stdout's reader exits before jbench writes its output
+- **THEN** jbench exits with code 141 and writes no traceback
 
 #### Scenario: Unknown outcome
 - **WHEN** a create times out after the request was sent
