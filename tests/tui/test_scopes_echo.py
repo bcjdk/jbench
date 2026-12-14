@@ -111,17 +111,27 @@ async def test_echo_disabled_by_config(monkeypatch):
         assert "from board" not in log_text(app)
 
 
-async def test_console_show_updates_store():
+async def test_console_show_never_inserts_onto_board():
     app, _, store = make(issues=[mk(1, summary="Fresh", assignee=ME)])
-    seen = []
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         assert store.issues() == []
         await submit(pilot, app, "show DEMO-1")
-        await wait_for(pilot, lambda: [i.key for i in store.issues()] == ["DEMO-1"])
+        await wait_for(pilot, lambda: "Fresh" in log_text(app))
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)
+        assert store.issues() == []  # not assigned work: `show` only reads it
         assert app.query_one(Console).on_issue is not None
-        con = Console(app.executor)
-        assert con.on_issue is None and not seen
+        assert Console(app.executor).on_issue is None
+
+
+async def test_console_show_updates_board_issue():
+    fresh = mk(1, summary="Fresh", assignee=ME)
+    app, _, store = make(issues=[fresh.model_copy(update={"updated": fresh.updated.replace(year=2027)})])
+    store.apply_issue(store.token(), mk(1, summary="Old", assignee=ME))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "show DEMO-1")
+        await wait_for(pilot, lambda: [i.summary for i in store.issues()] == ["Fresh"])
 
 
 async def test_ctrl_t_noop_when_too_small():

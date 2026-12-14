@@ -126,7 +126,7 @@ class Console(Widget):
         self._line = ""
         self.history: History | None = None
         self._hist_lock = asyncio.Lock()  # one load-then-rewrite at a time
-        # Set by the app: lets `show KEY` upsert the board store (token taken before the call).
+        # Set by the app: lets `show KEY` refresh a board card (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
         # The workspace clears under the append lock and forgets the in-memory entries too.

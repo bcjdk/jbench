@@ -79,6 +79,11 @@ class BoardStore:
         if self.state != "blocked" and self._upsert(started, issue):
             self._notify()
 
+    def update_issue(self, started: float, issue: Issue) -> None:
+        """Refresh a card already on the board (`show`, preview); never adds one."""
+        if issue.id in self._records:
+            self.apply_issue(started, issue)
+
     def apply_collection(self, started: float, result: IssueList) -> None:
         if (self.state == "blocked" or started <= self._floor
                 or started < self.last_applied_collection_start):

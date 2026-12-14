@@ -125,7 +125,7 @@ class JbenchApp(App):
             console0.log_line(w)
         self.store.subscribe(self._on_store)
         console = self.query_one(Console)
-        console.on_issue, console.token = self.store.apply_issue, self.store.token
+        console.on_issue, console.token = self.store.update_issue, self.store.token
         self.query_one("#console-input", ConsoleInput).sources = lambda: (
             [i.key for i in self.store.issues()], sorted({i.project.key for i in self.store.issues()}))
         self.watch(self.query_one(Board), "view", self._on_view, init=False)

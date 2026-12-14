@@ -104,7 +104,7 @@ class PreviewScreen(RefLinks, ModalScreen[None]):
         except Exception as e:  # noqa: BLE001 - a preview must never take down the TUI
             self._fail(key, f"error: {sanitize(str(e))}")
             return
-        app.store.apply_issue(started, result.issue)  # same upsert as console `show`
+        app.store.update_issue(started, result.issue)  # same update as console `show`
         self._show(result.issue)
 
     def _fail(self, key: str, message: str) -> None:

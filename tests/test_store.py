@@ -242,3 +242,11 @@ def test_apply_issue_with_token_after_clear_accepted(store):
     store.clear("empty", None)
     store.apply_issue(store.token(), mk(1))
     assert keys(store) == ["DEMO-1"]
+
+
+def test_update_issue_never_inserts(store):
+    store.update_issue(store.token(), mk(1, "new"))
+    assert store.issues() == []
+    store.apply_issue(store.token(), mk(1, "a"))
+    store.update_issue(store.token(), mk(1, "b"))
+    assert [i.summary for i in store.issues()] == ["b"]
