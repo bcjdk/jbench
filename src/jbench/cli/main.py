@@ -43,8 +43,9 @@ async def _execute(ctx: AppContext, request, ui: TtyUi):
 def _launch(ctx: AppContext) -> int:
     ctx.require_config()  # not_configured (exit 2) before any UI starts
     from ..tui.app import JbenchApp  # lazy: textual stays out of the plain CLI path
-    JbenchApp(ctx).run()
-    return ExitCode.OK
+    app = JbenchApp(ctx)
+    app.run()
+    return app.return_code or ExitCode.OK  # Textual sets 1 after a fatal error
 
 
 def main(argv: list[str] | None = None,

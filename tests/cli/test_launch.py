@@ -27,6 +27,15 @@ def test_bare_jbench_launches_workspace(monkeypatch):
     assert len(ran) == 1
 
 
+def test_bare_jbench_returns_the_app_return_code(monkeypatch):
+    from jbench.tui.app import JbenchApp
+
+    def crash(self, *a, **k):
+        self._return_code = 1  # what Textual sets after a fatal error
+    monkeypatch.setattr(JbenchApp, "run", crash)
+    assert main([], configured, True, True) == 1
+
+
 def test_bare_jbench_not_configured_exit2(capsys, monkeypatch):
     from jbench.tui.app import JbenchApp
     monkeypatch.setattr(JbenchApp, "run", lambda self, *a, **k: pytest.fail("launched"))
