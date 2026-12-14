@@ -26,6 +26,7 @@ from jbench.tui.app import JbenchApp
 from jbench.tui.board import Board, Lane
 from jbench.tui.console import Console
 from jbench.tui.preview import PreviewScreen, RefItem
+from jbench.tui.sync import Syncer
 from tests.acceptance.test_slice1 import (
     CLOUD_A,
     TOKEN,
@@ -120,7 +121,10 @@ async def test_ac6a_reorder_and_partial_through_app():
     other = iss(2, summary="other")
     store = BoardStore()
     ctx = AppContext.for_tests(FakeJira([new, other], [DEMO]), config=CFG)
-    app = JbenchApp(ctx, store, syncer_factory=lambda c, s: None)
+    class Idle(Syncer):  # header status only: the test drives the store
+        async def run_forever(self):
+            await asyncio.Event().wait()
+    app = JbenchApp(ctx, store, syncer_factory=lambda c, s: Idle(c, s, 60))
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
 
@@ -133,20 +137,22 @@ async def test_ac6a_reorder_and_partial_through_app():
         await settle(pilot)
         assert "new title" in board_text() and "old title" not in board_text()
         assert "DEMO-2" in board_text()  # the older run's smaller result did not delete it
-        # a stale refresh started before a `show` upsert never regresses it
+        # a stale refresh started before a console `show` never regresses what it showed
         t_refresh = store.begin_collection()
-        await run_command(pilot, app, "show DEMO-1")
         fresh = new.model_copy(update={"summary": "shown title", "updated": new.updated})
         app.ctx._adapter.issues[0] = fresh
-        store.apply_issue(store.token(), fresh)
+        await run_command(pilot, app, "show DEMO-1")  # the real console path updates the card
+        await settle(pilot)
+        assert "shown title" in board_text()
         store.apply_collection(t_refresh, IssueList(issues=[new, other], complete=True, title="t"))
         await settle(pilot)
         assert "shown title" in board_text() and "new title" not in board_text()
-        # partial results never remove cards
+        # partial results never remove cards, and the header says so
         store.apply_collection(store.begin_collection(),
                                IssueList(issues=[fresh], complete=False, title="t"))
         await settle(pilot)
         assert "DEMO-2" in board_text() and store.state == "partial"
+        assert "partial" in str(app.query_one("#header-text", Static).render())
 
 
 # -- AC6b: keyboard reaches every reference -------------------------------------------------
