@@ -414,7 +414,7 @@ Writes through `_request(..., idempotent=False)` (no retries; ambiguous failures
 | No live Jira writes without approval | — | all (autouse isolation, Global Constraints) | enforced |
 | Personal focus | — | deferred (product owner) | accepted deferral |
 | Every Jira action logged (product owner, 2026-12-13) | write-safety | 1 (log, auth events), 3 (writes, recovery) | planned |
-| Non-`atlassian.net` hosts via `--allow-host` | onboarding-identity | deferred (plan review P11) | accepted deferral — pending human confirmation |
+| Non-`atlassian.net` hosts via `--allow-host` | onboarding-identity | deferred (plan review P11) | accepted deferral — confirmed by product owner 2026-12-14 |
 
 ---
 
