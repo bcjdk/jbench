@@ -123,3 +123,22 @@ async def test_rapid_submissions_all_persisted():
         for line in ("list", "projects", "show DEMO-1", "context"):
             con._record(line)
         await wait_for(pilot, lambda: disk() == ["list", "projects", "show DEMO-1", "context"])
+
+
+async def test_history_clear_in_workspace_clears_file_and_memory():
+    seed(["list", "projects"])
+    app, _, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await ready(pilot, app)
+        inp = app.query_one("#console-input")
+        for n in range(5):  # repeated: the pending append must never write old entries back
+            await submit(pilot, app, "projects")
+            await wait_for(pilot, lambda: not app.query_one("Console").busy)
+            await submit(pilot, app, "history clear")
+            await wait_for(pilot, lambda: log_text(app).count("History cleared") == n + 1)
+            await wait_for(pilot, lambda: not app.query_one("Console").busy)
+            await settle(pilot)
+            assert disk() == []
+            inp.value = ""
+            await pilot.press("up")
+            assert inp.value == ""

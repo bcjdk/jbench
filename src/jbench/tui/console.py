@@ -22,7 +22,8 @@ from ..executor import Executor
 from ..history import History
 from ..links import sanitize
 from ..models import Issue
-from ..results import IssueDetail, Opened
+from ..requests import HistoryClearRequest
+from ..results import IssueDetail, Message, Opened
 from .board import RefLinks
 from .complete import complete
 from .help import HistorySearchScreen
@@ -128,6 +129,8 @@ class Console(Widget):
         # Set by the app: lets `show KEY` upsert the board store (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
+        # The workspace clears under the append lock and forgets the in-memory entries too.
+        executor.register(HistoryClearRequest, self._clear_history)
 
     def compose(self) -> ComposeResult:
         yield ConsoleLog(id="console-output", wrap=True, markup=False, highlight=False)
@@ -144,6 +147,14 @@ class Console(Widget):
             if self.history.enabled:
                 self.query_one(ConsoleInput).entries = await asyncio.to_thread(self.history.load)
 
+    async def _clear_history(self, req, ctx, ui) -> Message:
+        cfg = ctx.require_config()
+        async with self._hist_lock:  # queued appends land first, then the file goes
+            await asyncio.to_thread(History.for_identity(cfg.identity, cfg.history).clear)
+            inp = self.query_one(ConsoleInput)
+            inp.entries, inp._pos = [], None
+        return Message(text="History cleared")
+
     def _record(self, line: str) -> None:
         h = self.history
         if h is None or self.executor.ctx.identity_blocked:
@@ -151,6 +162,9 @@ class Console(Widget):
         entry = h.accept(line)
         if entry is None:
             return
+        with contextlib.suppress(JbenchError):  # `history clear` is never itself recorded
+            if isinstance(parse_line(split_line(line)).request, HistoryClearRequest):
+                return
         self.query_one(ConsoleInput).remember(entry)
 
         async def write() -> None:
