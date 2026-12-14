@@ -1,58 +1,287 @@
+import asyncio
+import contextlib
+from collections.abc import Callable
+from dataclasses import replace
 from typing import ClassVar
 
 from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.widgets import Label, ListItem, ListView
+from textual.containers import Horizontal
+from textual.css.query import NoMatches
+from textual.geometry import Size
+from textual.reactive import reactive
+from textual.widgets import Footer, Input, Static
 
+from ..config import UiSettings, save_config
 from ..context import AppContext
 from ..executor import default_executor
-from ..links import sanitize
+from ..store import BoardStore
+from .board import Board
+from .board_model import ViewState
 from .console import Console
 
-# ponytail: placeholder board for the slice-0 PoC; the real board (slice 2) uses WorkloadService.
-_BOARD_JQL = "assignee = currentUser() ORDER BY updated DESC"
+CHROME = 2  # header + footer rows
+MIN_CONSOLE, BOARD_RESERVE = 3, 6
+COMPACT_ROWS, COMPACT_COLS = 14, 90
+SPLIT_MIN = (80, 24)
+TOO_SMALL = (60, 15)
+
+
+class FilterInput(Input):
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "app.clear_filter", "Clear filter")]
 
 
 class JbenchApp(App):
-    CSS = "#board { height: 1fr; }"
-    # Non-priority: reaches the app from any focus (e.g. the board) unless a widget handles it.
-    # Idle (check_action False) it falls back to App's "how to quit" hint, which redeclaring
-    # ctrl+c would otherwise drop.
+    CSS = """
+    #header { height: 1; background: $panel; }
+    #header-text { width: 1fr; height: 1; padding: 0 1; }
+    #filter { width: 28; height: 1; border: none; padding: 0 1; }
+    #summary, #notice { height: 1; padding: 0 1; display: none; }
+    #notice { background: $warning; color: $text; }
+    #board { height: 1fr; }
+    #console { height: 9; }
+    """
+    # ctrl+c is non-priority: it reaches the app from any focus (e.g. the board) unless a widget
+    # handles it. Idle (check_action False) it falls back to App's "how to quit" hint, which
+    # redeclaring ctrl+c would otherwise drop.
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+c", "cancel_command", "Cancel command", show=False),
         Binding("ctrl+c", "help_quit", show=False, system=True),
+        Binding("f2", "set_mode('console')", "Console"),
+        Binding("f3", "set_mode('board')", "Board"),
+        Binding("f4", "set_mode('split')", "Split"),
+        Binding("ctrl+t", "toggle_focus", "Board/Console"),
+        Binding("f7", "resize_console(-2)", "Console -", show=False),
+        Binding("f8", "resize_console(2)", "Console +", show=False),
+        Binding("colon", "focus_console", "Console", key_display=":"),
+        Binding("slash", "focus_filter", "Filter", key_display="/"),
+        Binding("escape", "focus_board", "Board", show=False),
+        Binding("question_mark", "show_help_panel", "Help", key_display="?"),
     ]
+    mode: reactive[str] = reactive("split", init=False)
 
-    def __init__(self, ctx: AppContext):
+    def __init__(self, ctx: AppContext, store: BoardStore | None = None,
+                 syncer_factory: Callable | None = None):
         super().__init__()
         self.ctx = ctx
         self.executor = default_executor(ctx)
+        self.store = store or BoardStore()
+        # ponytail: Task 8 starts the Syncer from this factory; the shell only holds it.
+        self.syncer_factory = syncer_factory
+        cfg = ctx.config_or_none()
+        self._ui0 = cfg.ui if cfg else UiSettings()
+        self.set_reactive(JbenchApp.mode, self._ui0.mode)
+        self.console_height = self._ui0.console_height
+        self._small: bool | None = None  # board region below the compact threshold
+        self._want = "board" if self._ui0.mode == "board" else "console"  # preferred focus pane
+        self._forcing = False
+        self._compact = self._ui0.compact
+        self._term = Size(80, 24)
 
+    # -- composition ---------------------------------------------------------------------
     def compose(self) -> ComposeResult:
-        yield ListView(id="board")
+        cfg = self.ctx.config_or_none()
+        board = Board(self.store, cfg.site_host if cfg else None)
+        board.id = "board"
+        board.set_reactive(Board.view, ViewState(compact=self._ui0.compact))
+        with Horizontal(id="header"):
+            yield Static("", id="header-text", markup=False)
+            yield FilterInput(placeholder="/ filter", id="filter")
+        yield Static("", id="notice", markup=False)
+        yield Static("", id="summary", markup=False)
+        yield board
         yield Console(self.executor, id="console")
+        yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#console-input").focus()
-        self.run_worker(self._load_board(), group="board", exit_on_error=False)
+        self._term = self.size
+        self.store.subscribe(self._on_store)
+        self.watch(self.query_one(Board), "view", self._on_view, init=False)
+        self._apply_layout()
+        self._refresh_header()
+        self._focus_pane(self._want)
 
     async def on_unmount(self) -> None:
-        await self.ctx.aclose()
+        with contextlib.suppress(Exception):  # best-effort: never blocks quitting
+            await self._save_layout()
+        with contextlib.suppress(Exception):
+            await self.ctx.aclose()
 
-    async def _load_board(self) -> None:
-        try:
-            page = await (await self.ctx.adapter()).search(_BOARD_JQL)
-        except Exception as e:  # noqa: BLE001 - placeholder board; failure is shown, not fatal
-            self.query_one(Console).log_line(f"error: board: {sanitize(str(e))}")
+    async def _save_layout(self) -> None:
+        cfg = self.ctx.config_or_none()
+        if cfg is None:
             return
-        await self.query_one("#board", ListView).extend(
-            ListItem(Label(Text(i.key))) for i in page.issues)
+        compact = cfg.ui.compact if self._small else self._compact  # auto-compact is not a preference
+        ui = cfg.ui.model_copy(update={"mode": self.mode, "console_height": self.console_height,
+                                       "compact": compact})
+        if ui == cfg.ui:
+            return
+        new = cfg.model_copy(update={"ui": ui})
+        await asyncio.to_thread(save_config, new)
+        self.ctx.set_config(new)
+
+    # -- header / summary ----------------------------------------------------------------
+    def sync_status(self) -> str:
+        # ponytail: stub until Task 8 provides Syncer.status().
+        return "loading"
+
+    def _on_view(self, view: ViewState) -> None:
+        self._compact = view.compact  # on_unmount runs after the widgets are gone
+        self._refresh_header()
+
+    def _on_store(self) -> None:
+        if self.is_attached:
+            self._refresh_header()
+
+    def _refresh_header(self) -> None:
+        issues = self.store.issues()
+        n, m = len(issues), len({i.project.key for i in issues})
+        text = f"jbench · Assigned to me · {n} issues · {m} projects · {self.sync_status()}"
+        if (f := self.query_one(Board).view.filter_text):
+            text += f" [Filter: {f}]"
+        self.query_one("#header-text", Static).update(Text(text))
+        self.query_one("#summary", Static).update(
+            Text(f"board hidden: {n} issues · {self.sync_status()}"))
+
+    # -- layout --------------------------------------------------------------------------
+    def _effective_mode(self) -> str:
+        if self._too_small():
+            return "console"
+        if self.mode == "split" and self._tiny():
+            return "board"  # single pane; F2/F3 switch
+        return self.mode
+
+    # Thresholds mean "smaller than W x H" in both dimensions: 100x20 stays split (compact).
+    def _too_small(self) -> bool:
+        return self._term.width < TOO_SMALL[0] and self._term.height < TOO_SMALL[1]
+
+    def _tiny(self) -> bool:
+        return self._term.width < SPLIT_MIN[0] and self._term.height < SPLIT_MIN[1]
+
+    def _console_rows(self) -> int:
+        return max(MIN_CONSOLE, min(self.console_height, self._term.height - BOARD_RESERVE))
+
+    def _apply_layout(self) -> None:
+        w, h = self._term
+        eff = self._effective_mode()
+        board, console = self.query_one(Board), self.query_one(Console)
+        board.display = eff != "console"
+        console.display = eff != "board"
+        console.styles.height = self._console_rows() if eff == "split" else "1fr"
+        self.query_one("#summary").display = eff == "console"
+        self.query_one("#notice").display = self._too_small()
+        if self.query_one("#notice").display:
+            self.query_one("#notice", Static).update(Text("terminal too small - enlarge the window"))
+        if eff != "console":
+            rows = h - CHROME - (self._console_rows() if eff == "split" else 0)
+            small = rows < COMPACT_ROWS or w < COMPACT_COLS
+            if small != self._small:  # crossing the threshold overrides a manual `v`
+                if small or self._small is not None:
+                    board.view = replace(board.view, compact=small)
+                self._small = small
+        self._settle_focus(eff)
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._term = event.size  # App.size lags the event by a timer tick
+        if self.is_running and self.screen_stack:
+            self._apply_layout()
+
+    def watch_mode(self) -> None:
+        if self.is_running and self.is_mounted:
+            self._apply_layout()
+
+    def _pane(self) -> str | None:
+        f = self.focused
+        if f is None:
+            return None
+        for n in f.ancestors_with_self:
+            if isinstance(n, Board):
+                return "board"
+            if isinstance(n, Console):
+                return "console"
+        return None
+
+    def _shown(self, pane: str) -> bool:
+        return self._effective_mode() in ("split", pane)
+
+    def _focus_pane(self, pane: str) -> None:
+        self._forcing = True
+        try:
+            (self.query_one(Board) if pane == "board" else self.query_one("#console-input")).focus()
+        finally:
+            self._forcing = False
+
+    def _settle_focus(self, eff: str) -> None:
+        cur = self._pane()
+        if cur is None:
+            return  # filter input / modal: leave it
+        if not self._shown(cur):
+            self._focus_pane("board" if cur == "console" else "console")
+        elif cur != self._want and self._shown(self._want):
+            self._focus_pane(self._want)
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        if not self._forcing and (pane := self._pane()):
+            self._want = pane
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        try:
+            console = self.query_one(Console)
+        except NoMatches:
+            return False
         if action == "cancel_command":  # idle ctrl+c falls through (e.g. Input copy)
-            return self.query_one(Console).busy
+            return console.busy
+        if action in ("focus_console", "focus_filter", "show_help_panel"):
+            return self._pane() == "board"  # single-key shortcuts only with board focus
+        if action == "focus_board":
+            return self._pane() == "console"
+        if action in ("set_mode", "toggle_focus", "resize_console"):
+            return len(self.screen_stack) == 1
         return True
 
+    # -- actions -------------------------------------------------------------------------
     def action_cancel_command(self) -> None:
         self.query_one(Console).cancel()
+
+    def action_set_mode(self, mode: str) -> None:
+        self.mode = mode
+        if mode == "split":
+            return
+        self._apply_layout()
+        self._focus_pane("board" if mode == "board" else "console")
+        self._want = "board" if mode == "board" else "console"
+
+    def action_toggle_focus(self) -> None:
+        target = "console" if self._pane() == "board" else "board"
+        if not self._shown(target):
+            self.mode = target if self._tiny() else "split"
+            self._apply_layout()
+        self._focus_pane(target)
+        self._want = target
+
+    def action_resize_console(self, delta: int) -> None:
+        self.console_height = max(MIN_CONSOLE, min(self._console_rows() + int(delta),
+                                                    self._term.height - BOARD_RESERVE))
+        self._apply_layout()
+
+    def action_focus_console(self) -> None:
+        self._focus_pane("console")
+
+    def action_focus_board(self) -> None:
+        self._focus_pane("board")
+
+    def action_focus_filter(self) -> None:
+        self.query_one("#filter", Input).focus()
+
+    def action_clear_filter(self) -> None:
+        self.query_one("#filter", Input).value = ""
+        self._focus_pane("board")
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "filter":
+            self.query_one(Board).set_filter(event.value)
+
+    def on_board_refresh_requested(self, message: Board.RefreshRequested) -> None:
+        pass  # ponytail: refresh is wired by Task 8/9

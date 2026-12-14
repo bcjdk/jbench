@@ -3,14 +3,16 @@ import asyncio
 
 import click
 import pytest
-from textual.widgets import Input, ListView, RichLog
+from textual.widgets import Input, RichLog
 
 from jbench.cli.commands import Parsed, cli
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
 from jbench.requests import CommandRequest, ShowRequest
 from jbench.results import IssueDetail, Message
+from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
+from jbench.tui.board import Board
 from jbench.tui.console import Console
 from tests.helpers import DEMO, ME, mk
 
@@ -21,7 +23,10 @@ BUSY = "busy: a command is running (ctrl+c to cancel)"
 def make_app(**fake_kw) -> tuple[JbenchApp, FakeJira]:
     issues = fake_kw.pop("issues", None) or [mk(n, assignee=ME) for n in (1, 2, 3)]
     fake = FakeJira(issues, [DEMO], **fake_kw)
-    return JbenchApp(AppContext.for_tests(fake)), fake
+    store = BoardStore()
+    for i in issues:
+        store.apply_issue(store.token(), i)
+    return JbenchApp(AppContext.for_tests(fake), store), fake
 
 
 def log_text(app) -> str:
@@ -45,9 +50,9 @@ async def submit(pilot, line: str) -> None:
     await pilot.press("enter")
 
 
-async def board_loaded(pilot) -> ListView:
-    board = pilot.app.query_one("#board", ListView)
-    await wait_for(pilot, lambda: len(board.children) == 3)
+async def board_loaded(pilot) -> Board:
+    board = pilot.app.query_one(Board)
+    await wait_for(pilot, lambda: board.selected_issue() is not None)
     return board
 
 
@@ -239,9 +244,9 @@ async def _assert_board_navigable_while_running(pilot, app) -> None:
     await submit(pilot, "show DEMO-1")
     await wait_for(pilot, lambda: running(app))
     board.focus()
-    before = board.index
+    before = board.selected_issue().id
     await pilot.press("down")
-    await wait_for(pilot, lambda: board.index != before)
+    await wait_for(pilot, lambda: board.selected_issue().id != before)
     assert running(app), "highlight must change while the command is still running"
     await wait_for(pilot, lambda: "DEMO-1  s" in log_text(app))
 
@@ -295,14 +300,6 @@ async def test_console_unexpected_error_sanitized():
         assert "\x1b" not in log_text(app)
 
 
-async def test_board_error_sanitized():
-    app, fake = make_app()
-    fake.fail_next("search", RuntimeError("down\x1b[31m"))
-    async with app.run_test(size=SIZE) as pilot:
-        await wait_for(pilot, lambda: "error: board: down[31m" in log_text(app))
-        assert "\x1b" not in log_text(app)
-
-
 async def test_console_list_json_has_urls():
     from tests.cli.test_read_commands import CFG
     app = JbenchApp(AppContext.for_tests(FakeJira([mk(1, assignee=ME)], [DEMO]), config=CFG))
@@ -337,8 +334,11 @@ async def test_cancel_before_start_logs_once():
 async def test_cancel_running_logs_once_after_unwind():
     app, _ = make_app()
 
+    in_sleep = asyncio.Event()
+
     async def slow(req, ctx, ui):
         try:
+            in_sleep.set()
             await asyncio.sleep(30)
         finally:
             app.query_one(Console).log_line("unwound")
@@ -346,8 +346,7 @@ async def test_cancel_running_logs_once_after_unwind():
     app.executor.register(ShowRequest, slow)
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "show DEMO-1")
-        await wait_for(pilot, lambda: running(app))
-        await pilot.pause(0.1)  # let the handler reach its sleep
+        await asyncio.wait_for(in_sleep.wait(), 10)  # the handler is inside its sleep
         await pilot.press("ctrl+c")
         await wait_for(pilot, lambda: "cancelled" in log_text(app) and not running(app))
         await pilot.pause(0.1)
@@ -417,3 +416,50 @@ async def test_exit_while_running_cancels_cleanly():
         worker = app.query_one(Console)._worker
     await asyncio.sleep(0.2)
     assert worker.state == WorkerState.CANCELLED, worker.error  # not ERROR from logging
+
+
+async def test_late_unwind_never_restores_old_line():
+    app, _ = make_app()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def handler(req, ctx, ui):
+        if req.key != "DEMO-1":
+            return Message(text="second ok")
+        try:
+            started.set()
+            await asyncio.sleep(30)
+        finally:
+            await release.wait()  # unwind is slow: a new command is submitted meanwhile
+
+    app.executor.register(ShowRequest, handler)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "show DEMO-1")
+        await asyncio.wait_for(started.wait(), 10)
+        old = app.query_one(Console)._worker
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)
+        await submit(pilot, "show DEMO-2")
+        await wait_for(pilot, lambda: "second ok" in log_text(app))
+        release.set()
+        await wait_for(pilot, lambda: old.is_finished)
+        assert input_value(app) == ""
+
+
+async def test_tui_ui_close_never_raises(poc_prompt):
+    from jbench.tui.tui_ui import TuiUi
+
+    app, _ = make_app()
+    async with app.run_test(size=SIZE):
+        class Boom:
+            def __eq__(self, o):
+                raise RuntimeError("x")
+        screen = Boom()
+        app.__dict__.pop("x", None)
+        await TuiUi(app)._close(screen)  # must swallow, not raise
+
+
+async def test_check_action_without_console_is_false():
+    app, _ = make_app()
+    async with app.run_test(size=SIZE):
+        await app.query_one(Console).remove()
+        assert app.check_action("cancel_command", ()) is False
