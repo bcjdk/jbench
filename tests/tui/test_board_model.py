@@ -153,7 +153,7 @@ def test_signature_changes_only_when_rendered_content_changes():
     s0 = sig(base)
     assert sig(list(base)) == s0
     assert sig([base[0].model_copy(update={"updated": T0 + timedelta(days=1)}), base[1]]) == s0
-    for change in ({"summary": "new"}, {"status": "Blocked"}, {"priority": "High"},
+    for change in ({"summary": "new"}, {"status": "Blocked"}, {"priority": "High"}, {"issue_type": "Bug"},
                    {"status_category": "unknown"}):
         assert sig([base[0].model_copy(update=change), base[1]]) != s0, change
     assert sig([base[0], base[1].model_copy(update={"parent": IssueRef(key="DEMO-7")})]) != s0
@@ -166,3 +166,13 @@ def test_signature_changes_only_when_rendered_content_changes():
     h = five[4].model_copy(update={"summary": "changed"})
     assert sig(five[:4] + [h]) == sig(five)
     assert sig(five + [iss(6, age=6)]) != sig(five)
+    for same in ({"links": [IssueRef(key="X-1")]}, {"assignee_account_id": "a"},
+                 {"subtasks": [IssueRef(key="DEMO-9")]}):
+        assert sig([base[0].model_copy(update=same), base[1]]) == s0, same
+
+
+def test_filter_casefolds():
+    issues = [iss(1, summary="Straße")]
+    for t in ("SS", "strasse", "STRASSE"):
+        assert len(build_lanes(issues, ViewState(filter_text=t))) == 1, t
+    assert build_lanes([iss(2, summary="SS")], ViewState(filter_text="ß")) != []

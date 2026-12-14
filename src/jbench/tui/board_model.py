@@ -39,7 +39,7 @@ class LaneModel:
         return hash((
             self.project.key, self.project.name, self.collapsed, self.expanded, self.counts,
             tuple(
-                tuple((c.issue.key, c.issue.summary, c.issue.status, c.issue.priority,
+                tuple((c.issue.key, c.issue.summary, c.issue.status, c.issue.issue_type, c.issue.priority,
                        c.parent_label, c.flagged, c.child_of) for c in self.visible(i))
                 for i in range(len(self.columns))
             ),
@@ -55,7 +55,7 @@ class ViewState:
 
 
 def _matches(i: Issue, needle: str) -> bool:
-    return any(needle in s.lower() for s in (i.key, i.summary, i.project.key, i.project.name))
+    return any(needle in s.casefold() for s in (i.key, i.summary, i.project.key, i.project.name))
 
 
 def _label(i: Issue) -> str | None:
@@ -97,7 +97,7 @@ def _order(cards: list[Issue], compact: bool) -> list[tuple[Issue, str | None]]:
 
 
 def build_lanes(issues: Iterable[Issue], view: ViewState) -> list[LaneModel]:
-    needle = view.filter_text.strip().lower()
+    needle = view.filter_text.strip().casefold()
     by_project: dict[str, list[Issue]] = {}
     for i in issues:
         if not needle or _matches(i, needle):
@@ -150,6 +150,7 @@ def move(lanes: list[LaneModel], sel: Selection, direction: str) -> Selection | 
     """Next selection, or `sel` unchanged at an edge; None when nothing is selectable.
 
     A returned row beyond the visible rows means the caller should mark the lane expanded.
+    Assumes `sel` is in a non-collapsed lane; the caller reselects after a collapse.
     """
     if not any(_selectable(la, c) for la in lanes for c in range(len(COLUMNS))):
         return None
@@ -178,7 +179,10 @@ def move(lanes: list[LaneModel], sel: Selection, direction: str) -> Selection | 
 
 
 def reselect(lanes: list[LaneModel], issue_id: str, fallback: Selection | None = None) -> Selection | None:
-    """Locate `issue_id`; else clamp `fallback` to the nearest existing card; else None."""
+    """Locate `issue_id`; else clamp `fallback` to the nearest existing card; else None.
+
+    The row may be >= VISIBLE_ROWS; the caller must then mark the lane expanded.
+    """
     for li, lane in enumerate(lanes):
         for ci, cards in enumerate(lane.columns):
             for ri, card in enumerate(cards):
