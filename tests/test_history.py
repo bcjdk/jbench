@@ -57,3 +57,38 @@ def test_history_isolated_per_account():
     b.append("show X-1")
     assert a.load() == ["list"] and b.load() == ["show X-1"]
     assert a.path != b.path
+
+
+@pytest.mark.parametrize("line", ["jbench init", "  jb init --yes", "jbench  init"])
+def test_history_never_records_prefixed_init(tmp_path, line):
+    h = mkh(tmp_path)
+    h.append(line)
+    assert h.load() == []
+
+
+def test_history_init_prefix_is_case_sensitive_and_exact(tmp_path):
+    h = mkh(tmp_path)
+    h.append("jbench list")
+    h.append("jb Init")
+    assert h.load() == ["jbench list", "jb Init"]
+
+
+def test_history_load_sanitizes_entries(tmp_path):
+    h = mkh(tmp_path)
+    (tmp_path / "history").write_text("ok\nbad\x1b[31mred\x07\n", encoding="utf-8")
+    assert h.load() == ["ok", "bad[31mred"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="posix modes")
+def test_history_write_is_atomic_and_0600(tmp_path, monkeypatch):
+    import os
+
+    h = mkh(tmp_path)
+    h.append("one")
+    replaced = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (replaced.append((a, b)), real(a, b))[1])
+    h.append("two")
+    assert replaced and replaced[0][1] == h.path and replaced[0][0] != h.path
+    assert (h.path.stat().st_mode & 0o777) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["history"]  # no temp litter

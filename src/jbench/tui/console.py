@@ -16,10 +16,12 @@ from ..cli.commands import check_scope, parse_line, split_line
 from ..cli.render import render, render_error, render_target, render_warnings
 from ..errors import Cancelled, JbenchError
 from ..executor import Executor
+from ..history import History
 from ..links import sanitize
 from ..models import Issue
 from ..results import IssueDetail, Opened
 from .board import RefLinks
+from .help import HistorySearchScreen
 from .rich_render import render_rich
 from .tui_ui import TuiUi
 
@@ -32,7 +34,42 @@ class ConsoleInput(Input):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+c", "app.cancel_command", "Cancel command", priority=True),
         Binding("ctrl+c", "copy", "Copy selected text", show=False),
+        # Focus-scoped: up/down walk history only while this input has focus.
+        Binding("up", "history(-1)", show=False),
+        Binding("down", "history(1)", show=False),
+        Binding("ctrl+r", "search", "History search"),
     ]
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.entries: list[str] = []
+        self._pos: int | None = None  # None: not browsing
+        self._draft = ""
+
+    def action_history(self, step: int) -> None:
+        if self._pos is None:
+            if step > 0 or not self.entries:
+                return
+            self._draft, self._pos = self.value, len(self.entries)
+        self._pos = max(0, min(self._pos + step, len(self.entries)))
+        if self._pos == len(self.entries):
+            self._pos, self.value = None, self._draft
+        else:
+            self.value = self.entries[self._pos]
+        self.cursor_position = len(self.value)
+
+    def action_search(self) -> None:
+        def chosen(entry: str | None) -> None:
+            if entry is not None:
+                self._pos, self.value = None, entry
+                self.cursor_position = len(entry)
+
+        self.app.push_screen(HistorySearchScreen(self.entries), chosen)  # escape: draft untouched
+
+    def remember(self, line: str) -> None:
+        self._pos = None
+        if not self.entries or self.entries[-1] != line:
+            self.entries.append(line)
 
 
 class ConsoleLog(RefLinks, RichLog):
@@ -51,6 +88,7 @@ class Console(Widget):
         self._worker: Worker | None = None
         self._started: Worker | None = None  # last worker whose _run began
         self._line = ""
+        self.history: History | None = None
         # Set by the app: lets `show KEY` upsert the board store (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
@@ -58,6 +96,24 @@ class Console(Widget):
     def compose(self) -> ComposeResult:
         yield ConsoleLog(id="console-output", wrap=True, markup=False, highlight=False)
         yield ConsoleInput(placeholder="jbench command (help)", id="console-input")
+
+    async def on_mount(self) -> None:
+        cfg = self.executor.ctx.config_or_none()
+        if cfg is not None:
+            self.history = History.for_identity(cfg.identity, cfg.history)
+            if self.history.enabled:
+                self.query_one(ConsoleInput).entries = await asyncio.to_thread(self.history.load)
+
+    def _record(self, line: str) -> None:
+        h = self.history
+        if h is None or self.executor.ctx.identity_blocked:
+            return
+        entry = h.accept(line)
+        if entry is None:
+            return
+        self.query_one(ConsoleInput).remember(entry)
+        self.run_worker(partial(asyncio.to_thread, h.append, entry), group="history",
+                        exit_on_error=False)
 
     def log_line(self, text: str | Text, dim: bool = False) -> None:
         # Always a literal Text: Jira content must never be parsed as markup.
@@ -80,6 +136,7 @@ class Console(Widget):
             return
         event.input.value = ""  # cleared while running; restored if the command fails
         self.log_line(f"> {line}")
+        self._record(line)
         self.start(line)
 
     def start(self, line: str) -> bool:
