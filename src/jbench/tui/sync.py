@@ -50,6 +50,7 @@ class Syncer:
         self._next_at: float | None = None
         self._inflight: asyncio.Future | None = None
         self._wake = asyncio.Event()
+        self.on_warning: Callable[[str], None] | None = None  # set by the app: console log
 
     # -- public ---------------------------------------------------------------------------
     async def start(self) -> None:
@@ -94,7 +95,12 @@ class Syncer:
         if st.state == "auth_failed":
             return AUTH_FAILED
         if st.state == "failed":
-            left = "" if self._next_at is None else f" in {_ago(self._next_at - self.clock())}"
+            if self._next_at is None:
+                left = ""
+            elif self._next_at - self.clock() <= 0:
+                left = "…"  # the retry is in flight
+            else:
+                left = f" in {_ago(self._next_at - self.clock())}"
             return f"refresh failed: {st.error} · retrying{left}"
         if st.synced_at is None:
             return "partial · not yet synced" if st.state == "partial" else "loading"
@@ -195,7 +201,11 @@ class Syncer:
         started = self.store.begin_collection()
         result = await svc.list_issues(False, [])
         self.store.apply_collection(started, result)
+        seen = len(result.warnings)
         await remember_capabilities(self.ctx, result)
+        if self.on_warning:
+            for w in result.warnings[seen:]:
+                self.on_warning(w)
         if self.store.state != "complete":  # partial (or ignored) runs are never cached
             return
         self._last_ok = self.clock()

@@ -10,7 +10,7 @@ from ..errors import Cancelled, ExitCode, JbenchError
 from ..executor import default_executor
 from ..results import DoctorReport, IssueList
 from ..ui import TtyUi
-from .commands import parse_line, wants_json
+from .commands import check_scope, parse_line, wants_json
 from .render import render, render_error, render_target, render_warnings
 
 
@@ -40,16 +40,29 @@ async def _execute(ctx: AppContext, request, ui: TtyUi):
             await ctx.aclose()
 
 
+def _launch(ctx: AppContext) -> int:
+    ctx.require_config()  # not_configured (exit 2) before any UI starts
+    from ..tui.app import JbenchApp  # lazy: textual stays out of the plain CLI path
+    JbenchApp(ctx).run()
+    return ExitCode.OK
+
+
 def main(argv: list[str] | None = None,
          ctx_factory: Callable[[], AppContext] | None = None,
          stdin_tty: bool | None = None, stdout_tty: bool | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     as_json = wants_json(args)
     try:
+        if not args:
+            stdin_tty = sys.stdin.isatty() if stdin_tty is None else stdin_tty
+            stdout_tty = sys.stdout.isatty() if stdout_tty is None else stdout_tty
+            if stdin_tty and stdout_tty:
+                return _launch((ctx_factory or AppContext)())
         parsed = parse_line(args)
         if parsed.help is not None:
             _out(parsed.help.text)
             return ExitCode.OK
+        check_scope(parsed.request, "standalone")
         stdin_tty = sys.stdin.isatty() if stdin_tty is None else stdin_tty
         stdout_tty = sys.stdout.isatty() if stdout_tty is None else stdout_tty
         interactive = stdin_tty and stdout_tty and not parsed.no_input

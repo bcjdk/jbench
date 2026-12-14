@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 class CommandRequest(BaseModel):
     needs: ClassVar[Literal["none", "config", "adapter"]] = "none"
+    scope: ClassVar[Literal["any", "standalone", "workspace"]] = "any"
 
 
 class ShowRequest(CommandRequest):
@@ -57,6 +58,7 @@ class DoctorRequest(CommandRequest):
 
 class InitRequest(CommandRequest):
     needs = "none"
+    scope = "standalone"
     site: str | None = None
     email: str | None = None
     token_env: str | None = None
@@ -67,3 +69,16 @@ class InitRequest(CommandRequest):
 
 class VersionRequest(CommandRequest):
     needs = "none"
+
+
+class RefreshRequest(CommandRequest):
+    scope = "workspace"
+
+
+class ModeRequest(CommandRequest):
+    scope = "workspace"
+    mode: Literal["split", "board", "console"]
+
+
+class QuitRequest(CommandRequest):
+    scope = "workspace"

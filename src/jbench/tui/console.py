@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+from collections.abc import Callable
 from functools import partial
 from typing import ClassVar
 
@@ -11,11 +12,13 @@ from textual.widget import Widget
 from textual.widgets import Input, RichLog
 from textual.worker import Worker
 
-from ..cli.commands import parse_line, split_line
+from ..cli.commands import check_scope, parse_line, split_line
 from ..cli.render import render, render_error, render_target, render_warnings
 from ..errors import Cancelled, JbenchError
 from ..executor import Executor
 from ..links import sanitize
+from ..models import Issue
+from ..results import IssueDetail
 from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
@@ -42,14 +45,17 @@ class Console(Widget):
         self._worker: Worker | None = None
         self._started: Worker | None = None  # last worker whose _run began
         self._line = ""
+        # Set by the app: lets `show KEY` upsert the board store (token taken before the call).
+        self.on_issue: Callable[[float, Issue], None] | None = None
+        self.token: Callable[[], float] | None = None
 
     def compose(self) -> ComposeResult:
         yield RichLog(id="console-output", wrap=True, markup=False, highlight=False)
         yield ConsoleInput(placeholder="jbench command (help)", id="console-input")
 
-    def log_line(self, text: str) -> None:
+    def log_line(self, text: str, dim: bool = False) -> None:
         # Always a literal Text: Jira content must never be parsed as markup.
-        self.query_one("#console-output", RichLog).write(Text(text))
+        self.query_one("#console-output", RichLog).write(Text(text, style="dim" if dim else ""))
 
     @property
     def busy(self) -> bool:
@@ -66,8 +72,15 @@ class Console(Widget):
             self.log_line(BUSY)  # input text is kept
             return
         event.input.value = ""  # cleared while running; restored if the command fails
-        self._line = line
         self.log_line(f"> {line}")
+        self.start(line)
+
+    def start(self, line: str) -> None:
+        """Run `line` as a command (typed, or issued by a board action)."""
+        if self.busy:
+            self.log_line(BUSY)
+            return
+        self._line = line
         # A callable, not a coroutine object: a worker cancelled before its first step
         # would otherwise leave an un-awaited coroutine behind.
         self._worker = self.run_worker(partial(self._run, line), group="command",
@@ -80,7 +93,11 @@ class Console(Widget):
             if parsed.help is not None:
                 self.log_line(parsed.help.text)
                 return
+            check_scope(parsed.request, "workspace")  # before the executor: init must never run here
+            started = self.token() if self.token else 0.0
             result = await self.executor.run(parsed.request, TuiUi(self.app))
+            if isinstance(result, IssueDetail) and self.on_issue:
+                self.on_issue(started, result.issue)
             # Same site resolution as the CLI; the console never emits OSC 8 inside Textual.
             site, _ = render_target(self.executor.ctx, parsed.links, parsed.output, False)
             self.log_line(render(result, parsed.output, site, links=False))

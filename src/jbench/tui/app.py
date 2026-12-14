@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import shlex
 from collections.abc import Callable
 from dataclasses import replace
 from typing import ClassVar
@@ -17,6 +18,8 @@ from textual.widgets import Footer, Input, Static
 from ..config import UiSettings, save_config
 from ..context import AppContext
 from ..executor import default_executor
+from ..requests import ModeRequest, QuitRequest, RefreshRequest
+from ..results import Message
 from ..store import BoardStore
 from .board import Board
 from .board_model import ViewState
@@ -50,9 +53,9 @@ class JbenchApp(App):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+c", "cancel_command", "Cancel command", show=False),
         Binding("ctrl+c", "help_quit", show=False, system=True),
-        Binding("f2", "set_mode('console')", "Console"),
-        Binding("f3", "set_mode('board')", "Board"),
-        Binding("f4", "set_mode('split')", "Split"),
+        Binding("f2", "key_mode('console')", "Console"),
+        Binding("f3", "key_mode('board')", "Board"),
+        Binding("f4", "key_mode('split')", "Split"),
         Binding("ctrl+t", "toggle_focus", "Board/Console"),
         Binding("f7", "resize_console(-2)", "Console -", show=False),
         Binding("f8", "resize_console(2)", "Console +", show=False),
@@ -68,6 +71,9 @@ class JbenchApp(App):
         super().__init__()
         self.ctx = ctx
         self.executor = default_executor(ctx)
+        self.executor.register(RefreshRequest, self._do_refresh)
+        self.executor.register(ModeRequest, self._do_mode)
+        self.executor.register(QuitRequest, self._do_quit)
         self.store = store or BoardStore()
         cfg = ctx.config_or_none()
         # syncer_factory(ctx, store) lets tests inject sleep/clock; it may return None (no sync).
@@ -101,11 +107,14 @@ class JbenchApp(App):
     def on_mount(self) -> None:
         self._term = self.size
         self.store.subscribe(self._on_store)
+        console = self.query_one(Console)
+        console.on_issue, console.token = self.store.apply_issue, self.store.token
         self.watch(self.query_one(Board), "view", self._on_view, init=False)
         self._apply_layout()
         self._refresh_header()
         self._focus_pane(self._want)
         if self.syncer is not None:
+            self.syncer.on_warning = console.log_line
             self.run_worker(self.syncer.run_forever, group="sync", exit_on_error=False)
             self.set_interval(1, self._on_store)  # "synced Ns ago" and retry countdowns
 
@@ -244,13 +253,38 @@ class JbenchApp(App):
             return self._pane() == "board"  # single-key shortcuts only with board focus
         if action == "focus_board":
             return self._pane() == "console"
-        if action in ("set_mode", "toggle_focus", "resize_console"):
-            return len(self.screen_stack) == 1
+        if action in ("set_mode", "key_mode", "toggle_focus", "resize_console"):
+            return len(self.screen_stack) == 1 and not (
+                action == "toggle_focus" and self._too_small())
         return True
 
     # -- actions -------------------------------------------------------------------------
     def action_cancel_command(self) -> None:
         self.query_one(Console).cancel()
+
+    def _echo(self, command: str) -> None:
+        """Board actions show the console command they correspond to (cfg.echo_commands)."""
+        cfg = self.ctx.config_or_none()
+        if cfg is None or cfg.echo_commands:
+            self.query_one(Console).log_line(f"› {command}   (from board)", dim=True)
+
+    async def _do_refresh(self, req, ctx, ui) -> Message:
+        if self.syncer is None:
+            return Message(text="Nothing to refresh")
+        await self.syncer.refresh_now()
+        return Message(text="Refreshed")
+
+    async def _do_mode(self, req: ModeRequest, ctx, ui) -> Message:
+        self.action_set_mode(req.mode)
+        return Message(text=f"Mode: {req.mode}")
+
+    async def _do_quit(self, req, ctx, ui) -> Message:
+        self.exit()
+        return Message(text="Bye")
+
+    def action_key_mode(self, mode: str) -> None:
+        self._echo(f"mode {mode}")
+        self.action_set_mode(mode)
 
     def action_set_mode(self, mode: str) -> None:
         self.mode = mode
@@ -290,6 +324,16 @@ class JbenchApp(App):
         if event.input.id == "filter":
             self.query_one(Board).set_filter(event.value)
 
+    def on_board_open_requested(self, message: Board.OpenRequested) -> None:
+        line = f"open {shlex.quote(message.ref)}"
+        self._echo(line)
+        self.query_one(Console).start(line)
+
+    def on_board_preview_requested(self, message: Board.PreviewRequested) -> None:
+        if (issue := self.store.get(message.issue_id)) is not None:
+            self._echo(f"show {shlex.quote(issue.key)}")  # the preview itself lands in a later task
+
     def on_board_refresh_requested(self, message: Board.RefreshRequested) -> None:
+        self._echo("refresh")
         if self.syncer is not None:
             self.run_worker(self.syncer.refresh_now, group="refresh", exit_on_error=False)

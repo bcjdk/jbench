@@ -16,8 +16,11 @@ from ..requests import (
     ListRequest,
     LogClearRequest,
     LogRequest,
+    ModeRequest,
     OpenRequest,
     ProjectsRequest,
+    QuitRequest,
+    RefreshRequest,
     SearchRequest,
     ShowRequest,
     VersionRequest,
@@ -200,6 +203,44 @@ def init(site, email, token_env, scoped, yes, import_jira_cli):
 def doctor():
     """Check configuration, token, connectivity and identity."""
     return DoctorRequest()
+
+
+@cli.command(context_settings={"help_option_names": []})
+@common_options()
+def refresh():
+    """Refresh the board now (workspace only)."""
+    return RefreshRequest()
+
+
+@cli.command(name="mode", context_settings={"help_option_names": []})
+@click.argument("mode", type=click.Choice(["split", "board", "console"]))
+@common_options()
+def mode_(mode):
+    """Switch the workspace layout (workspace only)."""
+    return ModeRequest(mode=mode)
+
+
+@cli.command(name="quit", context_settings={"help_option_names": []})
+@common_options()
+def quit_():
+    """Leave the workspace (workspace only)."""
+    return QuitRequest()
+
+
+def check_scope(request: CommandRequest, where: Literal["standalone", "workspace"]) -> None:
+    """Reject a command that cannot run here, before it can reach any handler."""
+    if request.scope in ("any", where):
+        return
+    cmd = cli_name(request)
+    if where == "standalone":
+        raise JbenchError(ExitCode.USAGE, "workspace_only",
+                          f"`{cmd}` only works inside the jbench workspace")
+    raise JbenchError(ExitCode.USAGE, "standalone_only",
+                      f"`{cmd}` only works outside the workspace — run `jbench {cmd}` in a shell")
+
+
+def cli_name(request: CommandRequest) -> str:
+    return type(request).__name__.removesuffix("Request").lower()
 
 
 def parse_line(args: list[str]) -> Parsed:
