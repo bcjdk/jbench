@@ -97,6 +97,7 @@ class JbenchApp(App):
         self._small: bool | None = None  # board region below the compact threshold
         self._want = "board" if self._ui0.mode == "board" else "console"  # preferred focus pane
         self._forcing = False
+        self._tiny_pane: str | None = None  # ctrl+t's single-pane choice in a tiny terminal
         self._compact = self._ui0.compact
         self._term = Size(80, 24)
 
@@ -132,7 +133,8 @@ class JbenchApp(App):
         self.watch(self.query_one(Board), "view", self._on_view, init=False)
         self._apply_layout()
         self._refresh_header()
-        self._focus_pane(self._want)
+        other = "board" if self._want == "console" else "console"
+        self._focus_pane(self._want if self._shown(self._want) else other)  # never a hidden pane
         if self.syncer is not None:
             self.syncer.on_warning = console.log_line
             self.run_worker(self.syncer.run_forever, group="sync", exit_on_error=False)
@@ -191,6 +193,8 @@ class JbenchApp(App):
     def _effective_mode(self) -> str:
         if self._too_small():
             return "console"
+        if self._tiny() and self._tiny_pane:
+            return self._tiny_pane  # ctrl+t's pane choice: transient, never the saved mode
         if self.mode == "split" and self._tiny():
             return "board"  # single pane; F2/F3 switch
         return self.mode
@@ -320,8 +324,10 @@ class JbenchApp(App):
         self.action_set_mode(mode)
 
     def action_set_mode(self, mode: str) -> None:
+        self._tiny_pane = None
         self.mode = mode
         if mode == "split":
+            self._apply_layout()  # watch_mode does not fire when the mode is unchanged
             return
         self._apply_layout()
         self._focus_pane("board" if mode == "board" else "console")
@@ -330,7 +336,10 @@ class JbenchApp(App):
     def action_toggle_focus(self) -> None:
         target = "console" if self._pane() == "board" else "board"
         if not self._shown(target):
-            self.mode = target if self._tiny() else "split"
+            if self._tiny():
+                self._tiny_pane = target
+            else:
+                self.mode = "split"
             self._apply_layout()
         self._focus_pane(target)
         self._want = target

@@ -178,6 +178,26 @@ async def test_tiny_terminal_single_pane():
         assert shown(app) == (False, True) and focus_pane(app) == "console"
 
 
+async def test_ctrl_t_in_tiny_terminal_keeps_mode():
+    save_config(CFG)
+    app = make()
+    async with app.run_test(size=(79, 23)) as pilot:
+        await settle(pilot)
+        assert shown(app) == (True, False)
+        await pilot.press("ctrl+t")
+        await settle(pilot)
+        assert shown(app) == (False, True) and focus_pane(app) == "console" and app.mode == "split"
+        await pilot.press("ctrl+t")
+        await settle(pilot)
+        assert shown(app) == (True, False) and focus_pane(app) == "board" and app.mode == "split"
+        await pilot.press("ctrl+t")
+        await settle(pilot)
+        await pilot.resize_terminal(120, 40)  # the transient pane choice ends with tiny
+        await settle(pilot)
+        assert shown(app) == (True, True)
+    assert load_config().ui.mode == "split"  # nothing persisted by ctrl+t
+
+
 async def test_too_small_notice():
     app = make()
     async with app.run_test(size=(59, 14)) as pilot:
