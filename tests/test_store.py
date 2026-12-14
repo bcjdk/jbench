@@ -250,3 +250,15 @@ def test_update_issue_never_inserts(store):
     store.apply_issue(store.token(), mk(1, "a"))
     store.update_issue(store.token(), mk(1, "b"))
     assert [i.summary for i in store.issues()] == ["b"]
+
+
+def test_raising_subscriber_never_stops_others_or_the_caller(store, caplog):
+    seen = []
+
+    def boom():
+        raise RuntimeError("subscriber bug")
+    store.subscribe(boom)
+    store.subscribe(lambda: seen.append(1))
+    store.apply_issue(store.token(), mk(1))  # must not raise
+    assert seen == [1] and [i.key for i in store.issues()] == ["DEMO-1"]
+    assert "subscriber bug" in caplog.text

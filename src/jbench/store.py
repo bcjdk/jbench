@@ -1,4 +1,5 @@
 """In-process source of truth for the board (design §4.6). Pure: no I/O, no Textual."""
+import logging
 import math
 import time
 from collections.abc import Callable
@@ -33,7 +34,10 @@ class BoardStore:
 
     def _notify(self) -> None:
         for fn in list(self._subs):
-            fn()
+            try:
+                fn()
+            except Exception:  # one broken view must not stop the others or the mutation
+                logging.getLogger(__name__).exception("board store subscriber failed")
 
     def issues(self) -> list[Issue]:
         return sorted((i for i, _ in self._records.values()), key=lambda i: i.key)
