@@ -74,7 +74,7 @@ class Console(Widget):
                                        exit_on_error=False)
 
     async def _run(self, line: str) -> None:
-        self._started = self._worker  # busy-gating: only the latest worker can start
+        self._started = worker = self._worker  # busy-gating: only the latest worker can start
         try:
             parsed = parse_line(split_line(line))
             if parsed.help is not None:
@@ -88,20 +88,21 @@ class Console(Widget):
                 self.log_line(w)
         except asyncio.CancelledError:
             with contextlib.suppress(NoMatches):  # app shutting down: widgets already gone
-                self._fail("cancelled", line)  # after the command has unwound
+                self._fail("cancelled", line, worker)  # after the command has unwound
             raise
         except Cancelled:
-            self._fail("cancelled", line)
+            self._fail("cancelled", line, worker)
         except JbenchError as e:
-            self._fail(render_error(e, as_json=False), line)
+            self._fail(render_error(e, as_json=False), line, worker)
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self._fail(f"error: {sanitize(str(e))}", line)
+            self._fail(f"error: {sanitize(str(e))}", line, worker)
 
-    def _fail(self, message: str, line: str) -> None:
-        """Log a failure and give the user back the line they submitted."""
+    def _fail(self, message: str, line: str, worker: Worker | None) -> None:
+        """Log a failure and give the user back the line they submitted, unless a newer
+        submission has replaced this worker (a late unwind must not resurrect an old line)."""
         self.log_line(message)
         inp = self.query_one("#console-input", Input)
-        if not inp.value:  # never clobber text typed while the command ran
+        if self._worker is worker and not inp.value:  # never clobber text typed while it ran
             inp.value = line
 
     def cancel(self) -> None:
@@ -109,4 +110,4 @@ class Console(Widget):
         if self.busy:
             w.cancel()  # TuiUi.choose dismisses any open prompt
             if self._started is not w:  # cancelled before its first step: _run never runs
-                self._fail("cancelled", self._line)
+                self._fail("cancelled", self._line, w)

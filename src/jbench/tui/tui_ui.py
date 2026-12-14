@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from typing import ClassVar
 
 from rich.text import Text
@@ -68,8 +69,9 @@ class TuiUi:
     async def _close(self, screen: PromptScreen) -> None:
         # Textual has no public "remove a non-top screen": dismiss whatever was pushed above
         # the prompt (it belonged to the cancelled interaction), then the prompt itself.
-        while screen in self.app.screen_stack:
-            await self.app.screen.dismiss(None)
+        with contextlib.suppress(Exception):  # runs via call_later: must never crash the app
+            while screen in self.app.screen_stack:
+                await self.app.screen.dismiss(None)
 
     async def ask_text(self, prompt: str, secret: bool = False) -> str:
         # ponytail: not needed by the slice-0 PoC; text overlay arrives with capture (slice 3).
