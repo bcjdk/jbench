@@ -39,6 +39,7 @@ class AppContext:
         self._adapter: JiraAdapter | None = None
         self._actionlog: ActionLog | None = None
         self._adapter_lock = asyncio.Lock()
+        self.identity_blocked: str | None = None  # set by the TUI Syncer on identity mismatch
 
     async def reset(self) -> None:
         """Close the adapter and forget config and action log (after `init` changed them)."""

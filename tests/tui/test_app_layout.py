@@ -20,7 +20,8 @@ def make(ui: UiSettings | None = None, n: int = 3) -> JbenchApp:
     for i in [iss(k, summary=f"card {k}") for k in range(1, n + 1)] + [iss(9, project=OPS)]:
         store.apply_issue(store.token(), i)
     cfg = CFG.model_copy(update={"ui": ui or UiSettings()})
-    return JbenchApp(AppContext.for_tests(FakeJira([mk(1, assignee=ME)], [DEMO]), config=cfg), store)
+    ctx = AppContext.for_tests(FakeJira([mk(1, assignee=ME)], [DEMO]), config=cfg)
+    return JbenchApp(ctx, store, syncer_factory=lambda c, s: None)  # layout only: no sync
 
 
 def shown(app) -> tuple[bool, bool]:

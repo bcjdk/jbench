@@ -21,6 +21,7 @@ from ..store import BoardStore
 from .board import Board
 from .board_model import ViewState
 from .console import Console
+from .sync import Syncer
 
 CHROME = 2  # header + footer rows
 MIN_CONSOLE, BOARD_RESERVE = 3, 6
@@ -68,9 +69,11 @@ class JbenchApp(App):
         self.ctx = ctx
         self.executor = default_executor(ctx)
         self.store = store or BoardStore()
-        # ponytail: Task 8 starts the Syncer from this factory; the shell only holds it.
-        self.syncer_factory = syncer_factory
         cfg = ctx.config_or_none()
+        # syncer_factory(ctx, store) lets tests inject sleep/clock; it may return None (no sync).
+        factory = syncer_factory or (
+            (lambda c, s: Syncer(c, s, cfg.refresh_seconds)) if cfg else None)
+        self.syncer: Syncer | None = factory(ctx, self.store) if factory else None
         self._ui0 = cfg.ui if cfg else UiSettings()
         self.set_reactive(JbenchApp.mode, self._ui0.mode)
         self.console_height = self._ui0.console_height
@@ -102,8 +105,13 @@ class JbenchApp(App):
         self._apply_layout()
         self._refresh_header()
         self._focus_pane(self._want)
+        if self.syncer is not None:
+            self.run_worker(self.syncer.run_forever, group="sync", exit_on_error=False)
+            self.set_interval(1, self._on_store)  # "synced Ns ago" and retry countdowns
 
     async def on_unmount(self) -> None:
+        if self.syncer is not None:
+            self.syncer.stop()
         with contextlib.suppress(Exception):  # best-effort: never blocks quitting
             await self._save_layout()
         with contextlib.suppress(Exception):
@@ -124,8 +132,7 @@ class JbenchApp(App):
 
     # -- header / summary ----------------------------------------------------------------
     def sync_status(self) -> str:
-        # ponytail: stub until Task 8 provides Syncer.status().
-        return "loading"
+        return self.syncer.status() if self.syncer else "loading"
 
     def _on_view(self, view: ViewState) -> None:
         self._compact = view.compact  # on_unmount runs after the widgets are gone
@@ -284,4 +291,5 @@ class JbenchApp(App):
             self.query_one(Board).set_filter(event.value)
 
     def on_board_refresh_requested(self, message: Board.RefreshRequested) -> None:
-        pass  # ponytail: refresh is wired by Task 8/9
+        if self.syncer is not None:
+            self.run_worker(self.syncer.refresh_now, group="refresh", exit_on_error=False)

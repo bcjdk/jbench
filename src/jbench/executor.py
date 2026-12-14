@@ -39,6 +39,8 @@ class Executor:
         if request.needs == "config":
             self.ctx.require_config()
         elif request.needs == "adapter":
+            if self.ctx.identity_blocked:  # the token belongs to another account
+                raise JbenchError(ExitCode.AUTH, "identity_mismatch", self.ctx.identity_blocked)
             await self.ctx.adapter()  # raises not_configured unless injected/configured
         handler = self._handlers.get(type(request))
         if handler is None:
@@ -52,7 +54,7 @@ async def _svc(ctx: AppContext) -> WorkloadService:
     return WorkloadService(await ctx.adapter(), cfg.capabilities if cfg else None)
 
 
-async def _remember_capabilities[R: (IssueList, ProjectList)](ctx: AppContext, result: R) -> R:
+async def remember_capabilities[R: (IssueList, ProjectList)](ctx: AppContext, result: R) -> R:
     """Best-effort: persist a learned site capability; a failed save is a warning, never a lost result."""
     cfg = ctx.config_or_none()
     if not result.capabilities_changed or cfg is None:
@@ -71,7 +73,7 @@ async def _show(req: ShowRequest, ctx: AppContext, ui: Ui) -> Result:
 
 
 async def _list(req: ListRequest, ctx: AppContext, ui: Ui) -> Result:
-    return await _remember_capabilities(
+    return await remember_capabilities(
         ctx, await (await _svc(ctx)).list_issues(req.created, req.projects))
 
 
@@ -80,7 +82,7 @@ async def _search(req: SearchRequest, ctx: AppContext, ui: Ui) -> Result:
 
 
 async def _projects(req: ProjectsRequest, ctx: AppContext, ui: Ui) -> Result:
-    return await _remember_capabilities(ctx, await (await _svc(ctx)).projects(req.all))
+    return await remember_capabilities(ctx, await (await _svc(ctx)).projects(req.all))
 
 
 async def _open(req: OpenRequest, ctx: AppContext, ui: Ui) -> Result:
