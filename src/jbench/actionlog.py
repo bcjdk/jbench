@@ -81,9 +81,13 @@ class ActionLog:
         parts = [self._clock().strftime(_TS), f"op={_val(op)}", f"action={_val(action)}",
                  f"state={_val(state)}"] + [f"{k}={_val(v)}" for k, v in fields.items()]
         data = (" ".join(parts) + "\n").encode()
+        os.makedirs(self.path.parent, 0o700, exist_ok=True)
         with _lock(self.path):
+            created = not self.path.exists()
             fd = os.open(self.path, os.O_APPEND | os.O_CREAT | os.O_RDWR, 0o600)
             try:
+                if hasattr(os, "fchmod"):  # POSIX: tighten a file loosened outside jbench
+                    os.fchmod(fd, 0o600)
                 if os.fstat(fd).st_size and (os.lseek(fd, -1, os.SEEK_END),
                                              os.read(fd, 1))[1] != b"\n":
                     data = b"\n" + data  # torn last line: don't glue onto it
@@ -92,6 +96,12 @@ class ActionLog:
                 os.fsync(fd)
             finally:
                 os.close(fd)
+            if created and os.name != "nt":  # make the new directory entry durable too
+                dfd = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
 
     @staticmethod
     def parse(line: str) -> dict[str, str]:

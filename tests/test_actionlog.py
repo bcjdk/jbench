@@ -205,3 +205,14 @@ def test_append_without_pread(tmp_path, monkeypatch):
         f.write(b"torn")
     log.append("P2", "create", "confirmed")
     assert len(log.lines(10)) == 3 and log.unresolved_ops() == ["P1"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_actionlog_file_and_dir_modes(tmp_path):
+    log = ActionLog(tmp_path / "new" / "actions.log")
+    log.append("0000000000000", "identity", "verified")
+    assert stat.S_IMODE((tmp_path / "new").stat().st_mode) == 0o700
+    assert stat.S_IMODE(log.path.stat().st_mode) == 0o600
+    log.path.chmod(0o644)  # loosened outside jbench: tightened again on the next open
+    log.append("0000000000001", "identity", "verified")
+    assert stat.S_IMODE(log.path.stat().st_mode) == 0o600

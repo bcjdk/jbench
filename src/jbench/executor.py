@@ -39,10 +39,12 @@ class Executor:
     async def run(self, request: CommandRequest, ui: Ui) -> Result:
         if request.needs == "config":
             self.ctx.require_config()
-        elif request.needs == "adapter":
+        elif request.needs in ("adapter", "write"):
             if self.ctx.identity_blocked:  # the token belongs to another account
                 raise JbenchError(ExitCode.AUTH, "identity_mismatch", self.ctx.identity_blocked)
             await self.ctx.adapter()  # raises not_configured unless injected/configured
+            if request.needs == "write":
+                await self.ctx.ensure_verified()  # one GET /myself per context (D5)
         handler = self._handlers.get(type(request))
         if handler is None:
             raise JbenchError(ExitCode.INTERNAL, "internal",

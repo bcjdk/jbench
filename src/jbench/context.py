@@ -10,6 +10,9 @@ from .jira.adapter import JiraAdapter
 if TYPE_CHECKING:
     from .actionlog import ActionLog
     from .config import Config
+    from .store import BoardStore
+
+IDENTITY_CHANGED = "identity changed — restart jbench"
 
 
 def _not_configured() -> JbenchError:
@@ -39,14 +42,68 @@ class AppContext:
         self._adapter: JiraAdapter | None = None
         self._actionlog: ActionLog | None = None
         self._adapter_lock = asyncio.Lock()
-        self.identity_blocked: str | None = None  # set by the TUI Syncer on identity mismatch
+        self._verify_lock = asyncio.Lock()
+        self.write_lock = asyncio.Lock()  # held by a write from `sent` to its outcome (D5)
+        self.identity_blocked: str | None = None  # set on identity mismatch; sticky
+        self.identity_verified = False  # the token's account matched the config (GET /myself)
+        self.generation = 0  # bumped by every reset(): a write refuses to send across one (D7)
+        self.store: BoardStore | None = None  # the TUI's board store; None in the CLI
+
+    def _block(self, message: str) -> None:
+        self.identity_blocked = message
+        if self.store is not None:
+            self.store.clear("blocked", message)
 
     async def reset(self) -> None:
-        """Close the adapter and forget config and action log (after `init` changed them)."""
-        self._loaded = self._pruned = False
-        self._config = self._actionlog = None
-        with contextlib.suppress(Exception):  # a failed close must not keep stale state
-            await self.aclose()
+        """Close the adapter and forget config and action log (after `init` changed them).
+
+        Runs under write_lock, so a client is never closed under an in-flight write. If the
+        reloaded config names another account, the context is blocked until restart (D7)."""
+        async with self.write_lock:
+            old = self._config if self._loaded else None
+            self._loaded = self._pruned = self.identity_verified = False
+            self._config = self._actionlog = None
+            self.generation += 1
+            with contextlib.suppress(Exception):  # a failed close must not keep stale state
+                await self.aclose()
+            if old is None:
+                return
+            try:
+                new = await asyncio.to_thread(self.config_or_none)
+            except Exception:  # noqa: BLE001 - an invalid config surfaces on next use
+                return
+            if new is not None and (new.cloud_id, new.account_id) != (old.cloud_id,
+                                                                      old.account_id):
+                self._block(IDENTITY_CHANGED)
+
+    async def ensure_verified(self) -> None:
+        """Check once per context (shared by the Syncer and writes) that the token's account
+        is the configured one; on mismatch block the context and raise identity_mismatch."""
+        if self.identity_verified:
+            return
+        async with self._verify_lock:
+            if self.identity_verified:
+                return
+            if self.identity_blocked:
+                raise JbenchError(ExitCode.AUTH, "identity_mismatch", self.identity_blocked)
+            from .services import verify_identity
+            gen = self.generation
+            cfg = self.require_config()
+            adapter = await self.adapter()
+            log = await asyncio.to_thread(self._log_or_none)
+            try:
+                await verify_identity(adapter, cfg, log)
+            except JbenchError as e:
+                if e.category == "identity_mismatch" and gen == self.generation:
+                    self._block(e.message)
+                raise
+            self.identity_verified = gen == self.generation  # a reset meanwhile: check again
+
+    def _log_or_none(self) -> "ActionLog | None":
+        try:
+            return self.actionlog()
+        except Exception:  # noqa: BLE001 - verify_identity tolerates a missing log
+            return None
 
     async def aclose(self) -> None:
         """Close the adapter's connections; a later adapter() call builds a fresh one."""

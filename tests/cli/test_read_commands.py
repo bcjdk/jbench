@@ -176,3 +176,16 @@ def test_capability_save_keeps_external_edits_and_other_accounts(capsys):
     save_config(other)
     assert main(["list"], mkctx(f)) == 0
     assert load_config() == other  # never written with this account's capability
+
+
+def test_show_invalid_key_is_usage_before_token(capsys, monkeypatch):
+    save_config(CFG)  # config present, NO token anywhere
+    monkeypatch.delenv("JBENCH_API_TOKEN", raising=False)
+    assert main(["show", "DEMO-1x"], stdin_tty=False, stdout_tty=False) == ExitCode.USAGE
+    assert "invalid issue key" in capsys.readouterr().err
+
+
+def test_show_lowercase_key_is_uppercased(capsys):
+    f = FakeJira([mk(1, assignee=ME)], [DEMO])
+    assert main(["show", "demo-1"], mkctx(f)) == 0
+    assert ("get_issue", "DEMO-1") in f.calls

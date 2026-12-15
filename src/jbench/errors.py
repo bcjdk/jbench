@@ -36,3 +36,9 @@ class NeedsInput(JbenchError):
 class Cancelled(JbenchError):
     def __init__(self, message: str = "cancelled"):
         super().__init__(ExitCode.INTERRUPTED, "cancelled", message)
+
+
+def unknown_outcome(op: str) -> JbenchError:
+    return JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                       f"the outcome of operation {op} is unknown — run "
+                       f"`jbench reconcile {op}` before retrying")

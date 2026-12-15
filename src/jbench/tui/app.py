@@ -86,6 +86,7 @@ class JbenchApp(App):
         self.executor.register(ModeRequest, self._do_mode)
         self.executor.register(QuitRequest, self._do_quit)
         self.store = store or BoardStore()
+        ctx.store = self.store  # an identity mismatch from any path blanks the board
         cfg = ctx.config_or_none()
         # syncer_factory(ctx, store) lets tests inject sleep/clock; it may return None (no sync).
         factory = syncer_factory or (

@@ -27,3 +27,37 @@ async def test_capability_save_warning_logged(monkeypatch):
     syncer.on_warning = seen.append
     await syncer.start()
     assert seen == ["could not save the detected site capability to the config file"]
+
+
+async def test_syncer_verification_marks_context():
+    fake, ctx, *_rest, syncer, _clock = setup()
+    await syncer.refresh_now()
+    assert ctx.identity_verified
+    await syncer.refresh_now()
+    assert [c for c in fake.calls if c[0] == "myself"] == [("myself",)]  # shared with writes
+
+
+async def test_resume_into_other_account_blocks():
+    """D7: an auth-failure resume whose reloaded config names another account blocks."""
+    from jbench.context import AppContext
+    from jbench.store import BoardStore
+    from jbench.tui.sync import Syncer
+    from tests.cli.test_read_commands import CFG
+    from tests.helpers import ME, OTHER, mk
+    from tests.tui.test_sync import Clock, Fake
+    fake = Fake([mk(1, assignee=ME)])
+    cfgs = iter([CFG, CFG.model_copy(update={"account_id": OTHER})])
+    ctx = AppContext(config_loader=lambda: next(cfgs), token_getter=lambda c: "tok",
+                     adapter_factory=lambda c, t: fake, actionlog_factory=lambda: None)
+    clock = Clock(park=True)
+    store = BoardStore(clock=clock, now=clock.now)
+    syncer = Syncer(ctx, store, 60, sleep=clock.sleep, clock=clock, now=clock.now)
+    clock.syncer = syncer
+    fake.search_error = JbenchError(ExitCode.AUTH, "auth", "Jira rejected the token")
+    await syncer.start()
+    assert store.state == "auth_failed"
+    fake.search_error = None
+    await syncer.refresh_now()
+    assert ctx.identity_blocked == "identity changed — restart jbench"
+    assert store.state == "blocked" and store.issues() == []
+    assert syncer.status() == "blocked: identity changed — restart jbench"
