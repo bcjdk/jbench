@@ -407,3 +407,14 @@ async def test_refresh_command_reports_blocked():
     out = await _refresh_output(setup(account_id=OTHER, park=True))
     assert "error: blocked: token belongs to a different account" in out
     assert "Refreshed" not in out
+
+
+async def test_syncer_mismatch_after_reset_does_not_block(monkeypatch):
+    _fake, ctx, store, syncer, _clock = setup()
+
+    async def mismatch(adapter, cfg, log):
+        ctx.generation += 1  # reset() intervened: ensure_verified deliberately skips blocking
+        raise JbenchError(ExitCode.AUTH, "identity_mismatch", "other account")
+    monkeypatch.setattr("jbench.services.verify_identity", mismatch)
+    await syncer.start()
+    assert ctx.identity_blocked is None and store.state != "blocked"

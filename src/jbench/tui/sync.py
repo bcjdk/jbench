@@ -40,6 +40,7 @@ class Syncer:
                  clock: Callable[[], float] = time.monotonic,
                  now: Callable[[], datetime] = lambda: datetime.now(UTC)):
         self.ctx, self.store, self.interval = ctx, store, interval
+        ctx.store = store  # the context blocks and clears the board on an identity mismatch
         self.sleep, self.clock, self.now = sleep, clock, now
         self._paused = False  # auth failed: wait for a manual refresh
         self._stopped = False
@@ -155,8 +156,7 @@ class Syncer:
             return
         except JbenchError as e:
             if e.category == "identity_mismatch":
-                self._block(e.message)
-                return
+                return  # ctx.ensure_verified/reset already blocked (or deliberately skipped: a reset intervened)
             if e.code == ExitCode.AUTH:
                 self._paused, self._identity_error = True, None
                 self.store.fail("auth_failed", sanitize(e.message))
@@ -181,10 +181,6 @@ class Syncer:
     async def _verify(self) -> None:
         await self.ctx.ensure_verified()  # shared with writes: one GET /myself per context
         self._identity_error = None
-
-    def _block(self, message: str) -> None:
-        self.ctx.identity_blocked = message  # executor refuses Jira commands; history stops
-        self.store.clear("blocked", message)
 
     async def _refresh(self) -> None:
         cfg = self.ctx.require_config()

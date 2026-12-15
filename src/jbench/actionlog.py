@@ -97,11 +97,12 @@ class ActionLog:
             finally:
                 os.close(fd)
             if created and os.name != "nt":  # make the new directory entry durable too
-                dfd = os.open(self.path.parent, os.O_RDONLY)
-                try:
-                    os.fsync(dfd)
-                finally:
-                    os.close(dfd)
+                with contextlib.suppress(OSError):  # best-effort; the file fsync above is strict
+                    dfd = os.open(self.path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(dfd)
+                    finally:
+                        os.close(dfd)
 
     @staticmethod
     def parse(line: str) -> dict[str, str]:

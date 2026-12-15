@@ -1,6 +1,8 @@
 import asyncio
 import time
 
+import pytest
+
 from jbench.cli.main import main
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
@@ -116,11 +118,9 @@ async def test_reset_to_other_account_blocks_until_restart():
     assert ctx.generation == 1 and not ctx.identity_verified
     assert ctx.identity_blocked == "identity changed — restart jbench"
     assert store.state == "blocked"
-    try:
+    with pytest.raises(JbenchError) as ei:
         await default_executor(ctx).run(ListRequest(), None)
-        raise AssertionError("expected identity_mismatch")
-    except JbenchError as e:
-        assert e.category == "identity_mismatch"
+    assert ei.value.category == "identity_mismatch"
 
 
 async def test_reset_same_account_not_blocked():
