@@ -439,9 +439,11 @@ async def test_outcome_line_write_failure_is_unknown(w, failing):
         orig(op, action, state, **kw)
 
     w.log.append = append
+    w.ctx.store = store = BoardStore()
     e = await w.fail(add())
     assert e.code == ExitCode.UNKNOWN_OUTCOME and e.extra["op"] == w.lines()[0]["op"]
     assert w.states() == ["sent"] and not w.ctx.write_lock.locked()
+    assert [(p.op, p.state) for p in store.pending()] == [(e.extra["op"], "unknown")]  # never left "sent"
 
 
 async def test_cancel_during_retrieval_is_acked_not_interrupted(w):

@@ -291,6 +291,13 @@ class CaptureService:
                 raise
             ctx.sent_ops.append(op)
             _pending(ctx, op, dest, summary, "sent")
+
+            async def outcome(state: str, **f: object) -> None:
+                try:
+                    await _outcome(log, op, state, **f)
+                except JbenchError:  # the log still says `sent`: so must the card
+                    _pending(ctx, op, dest, summary, "unknown", message="outcome unknown")
+                    raise
             try:
                 result = await adapter.create_issue(
                     fields, [{"key": MARKER, "value": {"op": op}}] if marker else None)
@@ -300,7 +307,7 @@ class CaptureService:
                     reason = _reject_reason(e) or reason
                 if state == "unknown":
                     _pending(ctx, op, dest, summary, "unknown", message="outcome unknown")
-                await _outcome(log, op, state, reason=reason)
+                await outcome(state, reason=reason)
                 if state == "unknown":
                     raise _unknown(op) from None
                 if ctx.store is not None:
@@ -308,8 +315,9 @@ class CaptureService:
                 raise
             issue_id, key = result
             try:
-                await _outcome(log, op, "acked", key=key)
+                await outcome("acked", key=key)
             except asyncio.CancelledError:
+                _pending(ctx, op, dest, summary, "acked", key=key)
                 raise _acked_error(op, key) from None
             _pending(ctx, op, dest, summary, "acked", key=key)
         return issue_id, key
