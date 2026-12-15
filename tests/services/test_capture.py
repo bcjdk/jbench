@@ -403,3 +403,54 @@ async def test_confirm_helper_order(w):
     r = await capture.confirm(w.ctx, "OPZZZZZZZZZZZ", "10100", "DEMO-1")
     assert r.state == "confirmed" and w.lines()[-1]["state"] == "confirmed"
     assert [i.key for i in store.issues()] == ["DEMO-1"]
+
+
+async def test_cancel_during_retrieval_is_acked_not_interrupted(w):
+    w = w()
+    started = asyncio.Event()
+
+    async def slow_get(key):
+        started.set()
+        await asyncio.sleep(30)
+
+    w.fake.get_issue = slow_get
+    task = asyncio.create_task(w.run(add()))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(JbenchError) as e:
+        await task
+    assert e.value.code == ExitCode.ACKED_DETAILS_UNAVAILABLE and "DEMO-1" in e.value.message
+    assert w.states() == ["sent", "acked"] and len(w.creates()) == 1
+
+
+async def test_cancel_while_journaling_sent_logs_not_sent(w):
+    import threading
+    w = w()
+    gate, entered = threading.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    orig = w.log.append
+
+    def slow_append(op, action, state, **kw):
+        if state == "sent":
+            loop.call_soon_threadsafe(entered.set)
+            gate.wait(5)
+        orig(op, action, state, **kw)
+
+    w.log.append = slow_append
+    task = asyncio.create_task(w.run(add()))
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0.01)
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert w.states() == ["sent", "rejected"] and w.lines()[1]["reason"] == "not_sent"
+    assert w.creates() == [] and not w.ctx.write_lock.locked()
+
+
+async def test_server_named_field_jbench_cannot_fill_stops_after_one_post(w):
+    w = w(required_server_fields={"DEMO": ["reporter"]},
+          fields={("DEMO", TASK.id): [fm("reporter", "Reporter", required=False, schema_type="user")]})
+    e = await w.fail(add(), ScriptedUi())
+    assert (e.code, e.category) == (ExitCode.NEEDS_INPUT, "unsupported_fields") and "Reporter" in e.message
+    assert len(w.creates()) == 1 and w.states() == ["sent", "rejected"]

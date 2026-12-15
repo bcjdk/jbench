@@ -8,6 +8,7 @@ import click
 
 from ..errors import ExitCode, JbenchError
 from ..requests import (
+    AddRequest,
     CacheClearRequest,
     CommandRequest,
     DoctorRequest,
@@ -24,6 +25,7 @@ from ..requests import (
     RefreshRequest,
     SearchRequest,
     ShowRequest,
+    SubRequest,
     VersionRequest,
 )
 from ..results import HelpText
@@ -133,6 +135,36 @@ def search(text):
 def projects_(all_):
     """List relevant projects."""
     return ProjectsRequest(all=all_)
+
+
+def _create_options(f):
+    f = click.option("--new-despite-unknown", metavar="OP",
+                     help="Create even though operation OP (same task) has an unknown outcome.")(f)
+    f = click.option("--assignee", type=click.Choice(["me", "default", "none"]), default="me",
+                     help="me (default), the project's default assignee, or unassigned.")(f)
+    return click.option("--type", "type_", metavar="TYPE", help="Issue type name.")(f)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.option("-p", "--project", help="Project key (overrides the working context).")
+@_create_options
+@click.argument("summary")
+@common_options(read=True, csv=False)
+def add(project, type_, assignee, new_despite_unknown, summary):
+    """Create a task."""
+    return AddRequest(summary=summary, project=project, type=type_, assignee=assignee,
+                      new_despite_unknown=new_despite_unknown)
+
+
+@cli.command(name="sub", context_settings={"help_option_names": []})
+@_create_options
+@click.argument("parent")
+@click.argument("summary")
+@common_options(read=True, csv=False)
+def sub_(type_, assignee, new_despite_unknown, parent, summary):
+    """Create a sub-task of PARENT (or a child of an epic)."""
+    return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
+                      new_despite_unknown=new_despite_unknown)
 
 
 @cli.command(name="open", context_settings={"help_option_names": []})

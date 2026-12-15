@@ -87,8 +87,7 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
     try:
         issue = await adapter.get_issue(key)
     except asyncio.CancelledError:
-        raise JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "acked",
-                          f"{key} was created; its details were not retrieved", op=op) from None
+        raise _acked_error(op, key) from None
     except JbenchError as e:
         if e.code in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
             await _append(log, op, "acked-inaccessible", key=key)
@@ -191,16 +190,20 @@ class CaptureService:
                     if any(k not in known for k in named):  # metadata may be stale: refetch once
                         known = {f.field_id: f for f in
                                  await create_fields(adapter, ctx, proj, type_id, refresh=True)}
-                    more, bad = classify_fields([
+                    more, _ = classify_fields([
                         known[k].model_copy(update={"required": True, "has_default": False})
                         for k in named if k in known])
-                    bad_names = [f.name for f in bad] + [k for k in named if k not in known]
+                    ok = {sp.field_id for sp in more}  # anything else (incl. reporter) we can't fill
+                    bad_names = [known[k].name if k in known else k for k in named if k not in ok]
                     if bad_names:
                         raise _unsupported(proj, bad_names) from None
                     extra.update(await self._ask(ui, proj, type_id, more))
                     extra_round = True
                 continue
-            res = await confirm(ctx, op, issue_id, key, mode)
+            try:
+                res = await confirm(ctx, op, issue_id, key, mode)
+            except asyncio.CancelledError:
+                raise _acked_error(op, key) from None
             res.warnings[:0] = warnings
             return res
 
@@ -260,8 +263,12 @@ class CaptureService:
                                   "check the account and try again")
             adapter = await ctx.adapter()
             log = await asyncio.to_thread(ctx.actionlog)
-            await _append(log, op, "sent", project=dest.project.key, type=dest.issuetype.name,
-                          parent=dest.parent_key, assignee=mode, summary=summary)
+            try:
+                await _append(log, op, "sent", project=dest.project.key, type=dest.issuetype.name,
+                              parent=dest.parent_key, assignee=mode, summary=summary)
+            except asyncio.CancelledError:  # the line landed, the POST never started
+                await _append(log, op, "rejected", reason="not_sent")
+                raise
             _pending(ctx, op, dest, summary, "sent")
             try:
                 result = await adapter.create_issue(
@@ -280,9 +287,19 @@ class CaptureService:
                     ctx.store.drop_pending(op)
                 raise
             issue_id, key = result
-            await _append(log, op, "acked", key=key)
+            try:
+                await _append(log, op, "acked", key=key)
+            except asyncio.CancelledError:
+                raise _acked_error(op, key) from None
             _pending(ctx, op, dest, summary, "acked", key=key)
         return issue_id, key
+
+
+def _acked_error(op: str, key: str) -> JbenchError:
+    """Cancelled after Jira acknowledged: exit 12, never 130 and never a resubmit."""
+    return JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "acked",
+                       f"{key} was created; its details were not retrieved — do not create it again",
+                       op=op)
 
 
 def _verbatim(e: JbenchError) -> JbenchError:

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError
 from ..executor import default_executor
+from ..links import sanitize
 from ..results import DoctorReport, IssueList, WriteResult
 from ..ui import TtyUi
 from .commands import check_scope, parse_line, wants_json
@@ -32,6 +33,18 @@ def _out(text: str) -> None:
         if e.errno == errno.EINVAL:  # Windows reports a closed pipe as EINVAL
             raise BrokenPipeError(errno.EPIPE, "broken pipe") from e
         raise
+
+
+def _unresolved_warnings(ctx: AppContext) -> list[str]:
+    """D9: one stderr line per unresolved operation before a write; the write itself reports
+    any configuration problem."""
+    try:
+        ops = ctx.actionlog().unresolved()
+    except Exception:  # noqa: BLE001
+        return []
+    return [f'warning: operation {sanitize(r.op)} ({sanitize(r.action)} '
+            f'"{sanitize(r.fields.get("summary", ""))}" in {sanitize(r.fields.get("project", "-"))}) '
+            f"has an unknown outcome — run jbench reconcile {sanitize(r.op)}" for r in ops]
 
 
 async def _execute(ctx: AppContext, request, ui: TtyUi):
@@ -70,6 +83,9 @@ def main(argv: list[str] | None = None,
         stdout_tty = sys.stdout.isatty() if stdout_tty is None else stdout_tty
         interactive = stdin_tty and stdout_tty and not parsed.no_input
         ctx = (ctx_factory or AppContext)()
+        if parsed.request.needs == "write":
+            for w in _unresolved_warnings(ctx):
+                print(w, file=sys.stderr)
         result = asyncio.run(_execute(ctx, parsed.request, TtyUi(interactive)))
         site, links = render_target(ctx, parsed.links, parsed.output, stdout_tty)
         _out(render(result, parsed.output, site, links=links))
