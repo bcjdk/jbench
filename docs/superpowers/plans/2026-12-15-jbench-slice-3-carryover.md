@@ -29,7 +29,7 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - R11: README PNG screenshots were not regenerated in slice 3 (needs a headless-Chrome render); regenerate if the layout is judged to have changed.
 
 ## Deferred minor findings
-- Capture service: `_choose_type` lacks annotations; pre-fill test would hang rather than fail if defaults broke; datetime truncates sub-ms, no test for negative offset or fractional seconds; `MARKER_WARNING` lost on the error path; summary-rejection service test only checks request construction; cancel during the confirmed append exits 12 (safe); `_append` failure in `_create_again`'s `finally` can mask the result; the `sent_ops` growth check has a false positive if a TUI capture runs concurrently (console is busy-gated, so unlikely).
+- Capture service: `_choose_type` lacks annotations; pre-fill test would hang rather than fail if defaults broke; datetime truncates sub-ms, no test for negative offset or fractional seconds; `MARKER_WARNING` lost on the error path; summary-rejection service test only checks request construction; cancel during the confirmed append exits 12 (safe); the `sent_ops` growth check has a false positive if a TUI capture runs concurrently (console is busy-gated, so unlikely).
 - Store/sync: reappearance re-arm untested (test uses `note_ack`); `take_rereads` returns keys so `_id_of` scans; `store.remove` has no token guard (race harmless, add a ponytail comment); a pending-only lane uses `Project(id="")` (links resolve by key); `names={}` noqa B006; token-before-`get_issue` order unpinned.
 - Fake/contract: `search_lag` counts every search; contract test on the REST side only checks mock wiring.
 - Reconcile/CLI: a cross-process race between CLI `reconcile` and a TUI in-flight POST plus explicit create-again is an accepted risk (documented); `seen` skips the re-check after NOT_FOUND (deliberate); `--json` stderr warnings mention other ops; cross-test import of the `fm`/`ScriptedUi` override.
@@ -43,6 +43,7 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - Watch the flaky `tests/tui/test_tui_ui.py::test_fields_overlay_returns_text_and_option` (Select dropdown timing); stabilise before relying on it.
 - 80×24: the pending-card hint is truncated; check readability when slice 4 adds more card states.
 - README screenshots (`docs/screenshots/`) may need regenerating now that lanes show `[+]` and pending cards.
+- `reconcile`: an OSError writing the `acked` line after a marker match or user pick still exits 1 without naming the key (op stays unresolved, so the duplicate guard fires and a rerun finds it again); route those appends through `_logged` like `confirm`. If both the replacement create and the `abandoned` append fail, the abandon warning is dropped (old op stays unresolved — safe).
 - Optional fields at capture time (D2), with a CLI `--field` for parity.
 - Before any claim in release notes: a human-approved live check of capture (create, unknown-outcome reconcile, required fields) must move V09, V10, V13, V26–V30 from `assumed` to `verified-live`.
   - In that check, verify how Jira Cloud rejects an unsupported `properties` payload on create (`errors["properties"]` vs `errorMessages`); FakeJira assumes `errors["properties"]` (register V09).
