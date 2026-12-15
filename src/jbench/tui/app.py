@@ -290,6 +290,10 @@ class JbenchApp(App):
                 action == "toggle_focus" and self._too_small())
         return True
 
+    def copy_to_clipboard(self, text: str) -> None:
+        super().copy_to_clipboard(text)  # OSC 52: the terminal may silently refuse it
+        self.notify(f"Copied {len(text)} characters (nothing pastes? see F1)", markup=False)
+
     # -- actions -------------------------------------------------------------------------
     def action_cancel_command(self) -> None:
         self.query_one(Console).cancel()

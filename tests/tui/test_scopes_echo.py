@@ -268,3 +268,42 @@ async def test_failed_open_from_preview_toasts_over_the_modal(monkeypatch):
         await pilot.press("o")
         await wait_for(pilot, lambda: ("error: issue DEMO-5 not found", "error") in toasts(app))
         assert app.query_one("#console-input").value == ""
+
+
+async def test_question_mark_in_console_shows_help():
+    app, *_ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "?")
+        await wait_for(pilot, lambda: "Commands:" in log_text(app))
+        assert "No such command" not in log_text(app)
+
+
+async def test_logout_rejected_in_console():
+    app, *_ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "logout")
+        await wait_for(pilot, lambda: "only works outside the workspace" in log_text(app))
+
+
+async def test_console_output_can_be_selected_and_copied():
+    app, *_ = make()
+    copied = []
+    app.copy_to_clipboard = copied.append
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "show DEMO-1")
+        await wait_for(pilot, lambda: "DEMO-1" in log_text(app))
+        out = app.query_one("#console-output")
+        row = next(i for i, s in enumerate(out.lines) if s.text.startswith("> show"))
+        y = row - out.scroll_offset.y
+        await pilot.mouse_down(out, offset=(0, y))
+        await pilot.hover(out, offset=(10, y))
+        await pilot.mouse_up(out, offset=(10, y))
+        await pilot.pause()
+        assert app.screen.get_selected_text() == "> show DEMO"
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert copied == ["> show DEMO"]
+        assert not app.query_one(Console).busy  # ctrl+c copied; nothing to cancel

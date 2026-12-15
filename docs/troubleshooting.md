@@ -63,6 +63,29 @@ when the browser would be a terminal browser (`lynx`, `w3m`, `links`, `elinks`,
 `www-browser`, or any command set in `BROWSER`), so the terminal is never taken
 over. Copy the URL into a browser.
 
+## Right-click shows the terminal's menu, not jbench's
+
+Some terminals keep the right mouse button (or a two-finger trackpad click) for
+their own menu. Select the card and press `m` for the same card menu.
+
+## Copying text out of the workspace
+
+jbench uses the mouse, so a plain drag doesn't reach your terminal's own
+selection. Drag over console output and press `ctrl+c`: jbench sends the text
+to the clipboard with OSC 52. If nothing pastes, the terminal blocks that
+(iTerm2: Settings > General > Selection > "Applications in terminal may access
+clipboard"). Alternatively hold Option (iTerm2) or Shift (most other terminals)
+while dragging to use the terminal's own selection, and copy as usual.
+
+## Signing out and removing local data
+
+`jbench logout` removes the stored API token for the configured account and
+keeps settings, history, the saved board and the action log. `jbench logout
+--purge` removes the token and every jbench folder (config, data, cache); it
+asks first (`--yes` skips the question) and refuses while the action log has
+unresolved operations unless `--force`. A token you provide in
+`JBENCH_API_TOKEN` is yours to unset; logout warns if it is still set.
+
 ## Output looks truncated
 
 Exit code 9 means a partial result (for example a failed page mid-search).

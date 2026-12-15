@@ -12,6 +12,8 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.dom import NoScreen
+from textual.selection import Selection
+from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Input, RichLog, Static
 from textual.worker import Worker
@@ -105,7 +107,33 @@ class ConsoleInput(Input):
 
 
 class ConsoleLog(RefLinks, RichLog):
-    """Console output; human results carry clickable Jira references."""
+    """Console output; human results carry clickable Jira references. Mouse-drag selects text
+    (ctrl+c copies): RichLog has no selection support, so lines carry offsets here."""
+
+    def get_selection(self, selection: Selection) -> tuple[str, str] | None:
+        return selection.extract("\n".join(strip.text for strip in self.lines)), "\n"
+
+    def selection_updated(self, selection: Selection | None) -> None:
+        self._line_cache.clear()
+        self.refresh()
+
+    def _render_line(self, y: int, scroll_x: int, width: int) -> Strip:
+        if y >= len(self.lines):
+            return Strip.blank(width, self.rich_style)
+        strip, sel = self.lines[y], self.text_selection
+        if sel is not None and (span := sel.get_span(y)) is not None:
+            # ponytail: character offsets used as cells, like Textual's Log; wide glyphs skew it
+            start, end = span
+            end = strip.cell_length if end == -1 else end
+            head, mid, tail = strip.divide([start, end, strip.cell_length])
+            style = self.screen.get_component_rich_style("screen--selection")
+            strip = Strip.join([head, mid.apply_style(style), tail])
+        elif (y, scroll_x, width) in self._line_cache:
+            return self._line_cache[(y, scroll_x, width)]
+        line = strip.crop_extend(scroll_x, scroll_x + width, self.rich_style).apply_offsets(scroll_x, y)
+        if sel is None:
+            self._line_cache[(y, scroll_x, width)] = line
+        return line
 
 
 class Console(Widget):
@@ -214,7 +242,7 @@ class Console(Widget):
     async def _run(self, line: str, typed: bool = False) -> None:
         self._started = worker = self._worker  # busy-gating: only the latest worker can start
         try:
-            parsed = parse_line(split_line(line))
+            parsed = parse_line(split_line("help" if line == "?" else line))
             if parsed.help is not None:
                 self.log_line(parsed.help.text)
                 return

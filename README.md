@@ -128,13 +128,16 @@ outside the workspace. The console is not a shell.
 | `F1` | help for the focused pane, from any pane |
 | board: arrows or `h j k l` | move the selection |
 | board: `enter` / `o` | preview the issue / open it in Jira |
+| board: `m` | card menu (same as right-click) |
 | board: `z` / `v` / `R` | collapse lane / toggle compact cards / refresh now |
 | board: `:` / `/` / `?` | focus console / filter / help |
 | console: `Tab`, up/down, `ctrl+r` | complete (on an empty console, list commands), history, history search |
 
 Board shortcuts are single keys that work only while the board has focus:
 typing in the console never triggers them. Bindings avoid tmux's `ctrl+b` and
-the macOS Mission Control `ctrl+arrow` shortcuts. Right-click a card for a menu.
+the macOS Mission Control `ctrl+arrow` shortcuts. Right-click a card (or press `m`)
+for a menu. Drag over console output and press `ctrl+c` to copy; `?` in the
+console is the same as `help`.
 
 Links: issue keys, titles and project keys on the board and in the preview are
 clickable and open the native Jira page; the preview also numbers every
@@ -175,7 +178,8 @@ jbench stores nothing in the repository or working directory. Paths come from
 | Config (site, email, account; no secrets) | user config dir, `config.toml` | delete the file, or re-run `jbench init` |
 | Action log (`actions.log`, mode 0600, per Jira identity) | user data dir | `jbench log clear` (`--force` if operations are unresolved) |
 | Board snapshot (`board.json`, per Jira identity) and console history (`history`, 0600) | user cache dir / user data dir | `jbench cache clear`, `jbench history clear` |
-| API token | OS keychain entry `jbench`, or your own `JBENCH_API_TOKEN` | remove the keychain entry with your OS tool |
+| API token | OS keychain entry `jbench`, or your own `JBENCH_API_TOKEN` | `jbench logout` (your own variable: unset it) |
+| Everything above | | `jbench logout --purge` (asks first; `--yes` in scripts; refuses while operations are unresolved unless `--force`) |
 
 The action log records Jira writes and identity events, including task
 summaries; treat it as sensitive local data. No telemetry is collected and

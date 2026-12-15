@@ -8,6 +8,10 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+COPY_TIP = ("  Drag over console output, then ctrl+c. If nothing pastes, your terminal blocks\n"
+            "  app clipboard access (iTerm2: Settings > General > Selection). Or hold Option\n"
+            "  (iTerm2) / Shift (most other terminals) while dragging, and copy as usual.")
+
 
 class HistorySearchScreen(ModalScreen[str | None]):
     """Filter-as-you-type search over console history (newest first). Returns the entry or None."""
@@ -92,4 +96,6 @@ class HelpScreen(ModalScreen[None]):
             yield Static(self._rows(layer[1].BINDINGS))
             yield Static(Text("Global keys", style="bold"))
             yield Static(self._rows(JbenchApp.BINDINGS))
+            yield Static(Text("Copying text", style="bold"))
+            yield Static(Text(COPY_TIP + "\n"))
             yield Static(Text("esc closes this help", style="dim"))

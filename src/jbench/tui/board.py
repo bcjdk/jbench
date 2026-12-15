@@ -275,6 +275,7 @@ class Board(VerticalScroll, can_focus=True):
         Binding("right,l", "move('right')", "Right", show=False),
         Binding("enter", "preview", "Preview", show=False),
         Binding("o", "open", "Open in Jira", show=False),
+        Binding("m", "menu", "Card menu", show=False),
         Binding("z", "toggle_lane", "Collapse lane", show=False),
         Binding("v", "toggle_compact", "Compact", show=False),
         Binding("R", "refresh_board", "Refresh", show=False),
@@ -454,6 +455,18 @@ class Board(VerticalScroll, can_focus=True):
     def action_open(self) -> None:
         if (i := self.selected_issue()):
             self.post_message(self.OpenRequested(i.key))
+
+    def action_menu(self) -> None:
+        """Keyboard equivalent of right-click (some terminals keep the right button)."""
+        s, issue = self.selection, self.selected_issue()
+        if s is None or issue is None:
+            return
+        widget = self._widgets.get(self._lanes[s.lane].project.key)
+        x = y = 0
+        if widget is not None and widget.is_mounted:
+            x = widget.region.x + s.column * (col_width(self._width) + len(SEP))
+            y = widget.region.y + 2 + s.row * card_height(self.view.compact)
+        self.post_message(self.ContextMenuRequested(issue.id, x, y))
 
     def action_toggle_lane(self) -> None:
         if self.selection is None:

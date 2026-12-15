@@ -212,3 +212,19 @@ async def test_open_not_launched_toasts_url_in_board_mode():
         msg = f"Open in your browser: {SITE}DEMO-1"
         await wait_for(pilot, lambda: any(n.message == msg for n in app._notifications))
         assert msg in log_text(app)  # still logged in the (hidden) console
+
+
+async def test_m_opens_card_menu_from_keyboard(monkeypatch):
+    urls = fake_browser(monkeypatch)
+    app, *_ = make_app()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_board")
+        await pilot.press("m")
+        await wait_for(pilot, lambda: isinstance(app.screen, ContextMenu))
+        menu = app.screen.query_one(OptionList)
+        lane = lanes(app)["DEMO"]
+        assert menu.region.y > lane.region.y  # next to the selected card, not the screen corner
+        await pilot.press("down", "enter")  # "Open in Jira"
+        await wait_for(pilot, lambda: idle(app, urls, 1))
+        assert urls == [SITE + "DEMO-1"]

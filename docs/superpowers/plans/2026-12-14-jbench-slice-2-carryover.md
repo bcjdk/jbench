@@ -54,3 +54,11 @@ Slice 2 (split workspace) is complete on branch `jbench-slice-2`: 603 tests, ruf
 - Task 14 step 3: HUMAN approved ALL 10 styling proposals (2026-12-14). Ruling: #6 ragged borders — implementer applies the 'drop right border' fallback only if a cell-width check in Pilot reproduces the raggedness; otherwise leaves borders and notes it — cost: none. #8 disables Textual command palette (ENABLE_COMMAND_PALETTE=False) per design §3.4. Dispatching implementer (sonnet).
 - Ruling: T9 ruling revised — console show/preview only update issues already on the board (store.get); slice 3 inserts via its own ack path — cost: none.
 - Ruling: one fix wave covers Critical 1, Important 2,3,4,5,8,9 + README --links wording, opener catch-all, AC6a through real console path, _launch return_code, close screenshot item 4. Important 6 and 7 become slice-3 entry conditions (writes don't exist yet) recorded in the carry-over doc — cost: slice 3 must start with them.
+
+## Human functional test (2026-12-15) — findings and fixes
+
+- Right-click (iTerm2, two-finger click) shows the terminal's own menu: the terminal keeps the button. Fixed: `m` opens the card menu from the keyboard; troubleshooting note.
+- `?` typed in the console was an unknown command. Fixed: a bare `?` runs `help`.
+- Console output could not be selected/copied (Textual's RichLog has no selection). Fixed: ConsoleLog supports drag-select + ctrl+c (OSC 52), with a toast and an F1/troubleshooting tip (iTerm2 clipboard setting; Option/Shift-drag fallback). Known ceiling: wide (CJK) glyphs skew the selection, as in Textual's Log.
+- No way to remove credentials. Added (approved by the product owner): `jbench logout` (token only, identity event logged) and `jbench logout --purge` (all jbench dirs, confirm or `--yes`, refuses with unresolved ops unless `--force`). Standalone-only. Spec: onboarding-identity "Sign-out and local data removal"; design §4 command list.
+- Noted, not fixed: `jbench show <malformed key>` reports the missing token before the invalid key (no request is sent). Folded into the slice-3 entry condition "validate keys before writes" — validate before the token lookup.
