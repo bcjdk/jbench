@@ -420,7 +420,7 @@ async def test_confirm_helper_order(w):
 
     w.fake.get_issue = get_issue
     r = await capture.confirm(w.ctx, OP_X, "7", "DEMO-7")
-    assert calls == ["note_ack", "token", "get_issue", "confirmed", "apply_issue"]
+    assert calls == ["token", "note_ack", "token", "get_issue", "confirmed", "apply_issue"]
     assert r.state == "confirmed" and [i.key for i in store.issues()] == ["DEMO-7"]
 
 

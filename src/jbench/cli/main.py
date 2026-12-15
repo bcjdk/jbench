@@ -11,6 +11,7 @@ from ..executor import default_executor
 from ..links import issue_url, sanitize
 from ..requests import DoctorRequest, LogRequest
 from ..results import DoctorReport, IssueList, WriteResult
+from ..services.capture import REJECTED_EXIT
 from ..ui import TtyUi
 from .commands import check_scope, parse_line, wants_json
 from .render import render, render_error, render_target, render_warnings
@@ -77,9 +78,9 @@ def _interrupted_write(ctx: AppContext | None) -> WriteResult | JbenchError | No
         r = None
     if r is not None and r.state == "rejected":
         reason = r.fields.get("reason", "")
-        if reason == "not_sent":  # the POST never started: a plain interrupt
+        if reason == "not_sent":  # classify's network case: the request never reached Jira
             return None
-        return JbenchError(ExitCode.REJECTED, "rejected",
+        return JbenchError(ExitCode(REJECTED_EXIT.get(reason, ExitCode.REJECTED)), "rejected",
                            f"Jira rejected the create ({sanitize(reason)}); nothing was created")
     if r is not None and r.state in ("confirmed", "acked", "acked-inaccessible") and r.fields.get("key"):
         key, cfg = r.fields["key"], ctx.config_or_none()

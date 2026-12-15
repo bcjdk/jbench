@@ -63,6 +63,7 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
     others = await asyncio.to_thread(log.keys_of_other_ops, op.op)
     clock = now or (lambda: datetime.now(UTC))
     seen: dict[str, Issue] = {}
+    truncated = False  # some poll stopped at the page cap: absence proves nothing
     for d in DELAYS if delays is None else delays:
         await sleep(d)
         jql = window_jql(project, op.first_ts, clock())
@@ -74,6 +75,8 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
             if page.is_last or not page.next_page_token:
                 break
             token = page.next_page_token
+        else:
+            truncated = True
         for i in found:
             if i.key in others or i.key in seen:
                 continue
@@ -101,14 +104,23 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
                 f"{', '.join(i.key for i in cands)} — run `jbench reconcile {op.op}` "
                 "interactively to choose", op=op.op, candidates=[i.key for i in cands])
         pick = await ui.choose("Is one of these the task you created?",
-                               [*map(_label, cands), _CREATE_AGAIN, "Decide later"])
+                               [*map(_label, cands), *([] if truncated else [_CREATE_AGAIN]),
+                                "Decide later"])
         if pick < len(cands):
             i = cands[pick]
             await _append(log, op.op, "acked", key=i.key, reason="user_confirmed")
             return await confirm(ctx, op.op, i.id, i.key, assignee)
-        if pick == len(cands):
+        if pick == len(cands) and not truncated:
             return await _create_again(op, ctx, ui, assignee)
         raise _still_unknown(op.op)
+    if truncated:
+        if ui.interactive:
+            await ui.choose(f"The search in {project} was truncated, so jbench cannot tell whether "
+                            "it was created; its outcome stays unknown.", ["Decide later"])
+        raise JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                          f"the search in {project} was truncated (more than {_PAGES * 100} recent "
+                          f"issues); the outcome of operation {op.op} stays unknown — check Jira, "
+                          f"then run `jbench reconcile {op.op}`", op=op.op, candidates=[])
     if ui.interactive and await ui.choose(
             f"Nothing matching was found in {project}. Jira search can lag; create it again?",
             ["Create it again", "Decide later"]) == 0:
@@ -131,16 +143,21 @@ def _still_unknown(op: str) -> JbenchError:
 
 
 async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) -> WriteResult:
-    """The user chose to create it again: close the old op first, then a new operation from the
-    logged fields. Runs outside write_lock (CaptureService takes it itself)."""
-    log = await asyncio.to_thread(ctx.actionlog)
-    await _append(log, op.op, "abandoned", reason="create_again")
-    if ctx.store is not None:
-        ctx.store.drop_pending(op.op)
+    """The user chose to create it again: a new operation from the logged fields. The old op is
+    abandoned only once its replacement was sent, so a create that fails before sending leaves
+    it unresolved. Runs outside write_lock (CaptureService takes it itself)."""
     f = op.fields
     common = {"summary": f.get("summary", ""), "type": None if f.get("type", "-") == "-" else f["type"],
               "assignee": assignee, "new_despite_unknown": op.op}
     parent = f.get("parent", "-")
     req = (SubRequest(parent=parent, **common) if parent != "-"
            else AddRequest(project=f["project"], **common))
-    return await CaptureService(ctx).create(req, ui)
+    sent_before = len(ctx.sent_ops)
+    try:
+        return await CaptureService(ctx).create(req, ui)
+    finally:
+        if len(ctx.sent_ops) > sent_before:
+            log = await asyncio.to_thread(ctx.actionlog)
+            await _append(log, op.op, "abandoned", reason="create_again")
+            if ctx.store is not None:
+                ctx.store.drop_pending(op.op)

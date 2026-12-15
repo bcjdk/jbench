@@ -221,6 +221,18 @@ def test_interrupted_after_rejected_send_exits_8():
     assert e.message == "Jira rejected the create (fields); nothing was created"
 
 
+@pytest.mark.parametrize("reason,code", [("auth", 4), ("redirect", 4), ("rate_limited", 11),
+                                         ("permission_denied", 8), ("properties_unsupported", 8)])
+def test_interrupted_rejected_exit_follows_classify(reason, code):
+    from jbench.cli.main import _interrupted_write
+    ctx = mkctx(fake())()
+    op = "0123456789ABE"
+    ctx.sent_ops.append(op)
+    log().append(op, "create", "sent", project="DEMO", summary="X")
+    log().append(op, "create", "rejected", reason=reason)
+    assert _interrupted_write(ctx).code == code
+
+
 def test_unresolved_ops_warned_on_doctor_and_log(capsys):
     log().append("0123456789ABC", "create", "sent", project="OPS", type="Task", parent="-",
                  assignee="me", summary="Rotate certs")

@@ -40,6 +40,10 @@ def classify(exc: BaseException) -> tuple[str, str, int]:
     return "unknown", type(exc).__name__, 10
 
 
+# The exit code classify gives each logged `rejected` reason (anything else is 8).
+REJECTED_EXIT = {"auth": 4, "redirect": 4, "rate_limited": 11, "not_sent": 11}
+
+
 def _reject_reason(e: JbenchError) -> str:
     errs = e.extra.get("field_errors") or {}
     parts = (["properties_unsupported"] if "properties" in errs else []) + (
@@ -90,8 +94,10 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
     """Move an acknowledged create to confirmed / acked-inaccessible (one helper for create,
     reconcile and retrieval retry). Never takes write_lock."""
     store = ctx.store
+    acked_at = 0.0
     if store is not None:
-        store.note_ack(issue_id)  # before the token, so the re-read is accepted
+        acked_at = store.token()
+        store.note_ack(issue_id, at=acked_at)  # before the token, so the re-read is accepted
     started = store.token() if store is not None else 0.0
     cfg = ctx.require_config()
     adapter = await ctx.adapter()
@@ -115,6 +121,8 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
             if old is not None:
                 store.set_pending(old.model_copy(update={"state": res.state, "key": key}))
         return res
+    if store is not None and issue.id != issue_id:  # retrieval retry acked by key: protect the real id
+        store.note_ack(issue.id, at=acked_at)
     await _append(log, op, "confirmed", key=key)
     mine = issue.assignee_account_id == cfg.account_id
     res.state, res.project, res.project_name, res.assigned_to_me = (

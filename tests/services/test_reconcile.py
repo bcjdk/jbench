@@ -251,3 +251,60 @@ async def test_reconcile_never_holds_write_lock_across_prompt(r):
 
     await r.reconcile(OP_X, Ui(choices=[0]))
     assert locked == [False]
+
+
+@pytest.mark.parametrize("how", ["unknown_type", "field_prompt_cancelled"])
+async def test_create_again_failing_before_send_keeps_old_op(r, how):
+    from jbench.errors import Cancelled
+    from tests.services.test_capture import fm
+    r = r(fields={("DEMO", "10001"): [fm("customfield_1", "Team")]})
+    r.log.append(OP_X, "create", "sent", project="DEMO", parent="-", assignee="me",
+                 summary="Draft rollback steps", type="Gone" if how == "unknown_type" else "Task")
+
+    class Ui(ScriptedUi):
+        async def ask_fields(self, title, specs, values):
+            raise Cancelled()
+
+    with pytest.raises(JbenchError):
+        await r.reconcile(OP_X, Ui(choices=[0, 0]))
+    assert r.creates() == [] and [o.op for o in r.log.unresolved()] == [OP_X]
+    assert "abandoned" not in r.states()
+
+
+async def test_create_again_rejected_after_send_still_abandons(r):
+    r = r(required_server_fields={"DEMO": ["customfield_9"]})
+    r.sent(summary="Draft rollback steps")
+    with pytest.raises(JbenchError):
+        await r.reconcile(OP_X, ScriptedUi(choices=[0]))
+    assert len(r.creates()) == 1 and r.log.operations()[OP_X].state == "abandoned"
+
+
+async def test_acked_retry_protects_real_issue_id_in_store(r):
+    from jbench.store import BoardStore
+    r = r()
+    r.ctx.store = store = BoardStore()
+    r.fake.fail_next("get_issue", JbenchError(ExitCode.NETWORK, "network", "could not connect"))
+    acked = await r.run(add())
+    store.clear("empty", None)  # a fresh process: the original ack is gone
+    await r.run(ReconcileRequest(op=acked.op))
+    assert [i.key for i in store.issues()] == ["DEMO-1"]
+    from jbench.results import IssueList
+    store.apply_collection(store.begin_collection(), IssueList(issues=[], complete=True, title="t"))
+    assert [i.key for i in store.issues()] == ["DEMO-1"]  # ack retention applies to the real id
+    assert store.take_rereads() == ["DEMO-1"]
+
+
+async def test_truncated_search_never_offers_create_again(r):
+    r = r(page_size=1)
+    for n in (1, 2, 3):
+        r.issue(n, f"x{n}", ago=n)
+    for n in (1, 2):
+        r.log.append(f"0123456789AB{n}", "create", "acked", key=f"DEMO-{n}")
+    r.sent()
+    e = await r.reconcile_fails(OP_X)
+    assert e.code == ExitCode.UNKNOWN_OUTCOME and e.extra["candidates"] == []
+    assert "Nothing matching" not in e.message and "truncated" in e.message
+    ui = ScriptedUi(choices=[0])
+    e = await r.reconcile_fails(OP_X, ui)
+    assert e.code == ExitCode.UNKNOWN_OUTCOME and "create it again" not in ui.prompts[0].lower()
+    assert r.creates() == []
