@@ -20,13 +20,13 @@ from textual.worker import Worker
 
 from ..cli.commands import check_scope, parse_line, split_line
 from ..cli.render import render, render_error, render_target, render_warnings
-from ..errors import Cancelled, JbenchError
+from ..errors import Cancelled, ExitCode, JbenchError
 from ..executor import Executor
 from ..history import History
 from ..links import sanitize
 from ..models import Issue
 from ..requests import HistoryClearRequest
-from ..results import IssueDetail, Message, Opened
+from ..results import IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete
 from .help import HistorySearchScreen
@@ -35,6 +35,7 @@ from .theme import role_styles
 from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
+WRITES = {"add", "sub", "reconcile"}
 
 
 class ConsoleInput(Input):
@@ -165,6 +166,8 @@ class Console(Widget):
         # Set by the app: lets `show KEY` refresh a board card (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
+        # Set by the app: told about every finished add/sub/reconcile line (typed or not).
+        self.on_write_done: Callable[[str, WriteResult | None, JbenchError | None], None] | None = None
         # The workspace clears under the append lock and forgets the in-memory entries too.
         executor.register(HistoryClearRequest, self._clear_history)
 
@@ -275,23 +278,31 @@ class Console(Widget):
                 self.log_line(w)
             if isinstance(result, Opened) and not result.launched:  # console may be hidden
                 self.notify(render(result, "human", site, links=False), markup=False)
+            self._write_done(line, result if isinstance(result, WriteResult) else None, None)
         except asyncio.CancelledError:
             # App shutting down: widgets/screens already gone.
             with contextlib.suppress(NoMatches, NoScreen, ScreenStackError):
                 self._fail("cancelled", line, worker, typed)  # after the command has unwound
             raise
-        except Cancelled:
-            self._fail("cancelled", line, worker, typed)
+        except Cancelled as e:
+            self._fail("cancelled", line, worker, typed, e)
         except JbenchError as e:
-            self._fail(render_error(e, as_json=False), line, worker, typed)
+            self._fail(render_error(e, as_json=False), line, worker, typed, e)
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self._fail(f"error: {sanitize(str(e))}", line, worker, typed)
+            msg = f"error: {sanitize(str(e))}"
+            self._fail(msg, line, worker, typed, JbenchError(ExitCode.INTERNAL, "internal", msg))
 
-    def _fail(self, message: str, line: str, worker: Worker | None, typed: bool) -> None:
+    def _write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
+        if self.on_write_done is not None and (line.split() or [''])[0] in WRITES:
+            self.on_write_done(line, result, error)
+
+    def _fail(self, message: str, line: str, worker: Worker | None, typed: bool,
+              error: JbenchError | None = None) -> None:
         """Log a failure and give the user back the line they typed, unless a newer
         submission has replaced this worker (a late unwind must not resurrect an old line).
         Board-started commands never fill the input; hidden or covered, they toast."""
         self.log_line(message)
+        self._write_done(line, None, error or Cancelled())
         if not typed:
             if not self.display or self.screen is not self.app.screen:
                 self.notify(message, severity="error", markup=False)  # message is sanitized

@@ -19,9 +19,10 @@ from ..config import Config, UiSettings, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import apply_context, default_executor
+from ..links import PROJECT_RE
 from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
 from ..results import ContextInfo, Message
-from ..store import BoardStore
+from ..store import BoardStore, PendingOp
 from .board import Board
 from .board_model import ViewState
 from .console import BUSY, Console, ConsoleInput
@@ -130,6 +131,9 @@ class JbenchApp(App):
         self.store.subscribe(self._on_store)
         console = self.query_one(Console)
         console.on_issue, console.token = self.store.update_issue, self.store.token
+        board = self.query_one(Board)
+        board.run_line, console.on_write_done = self._run_from_board, board.write_done
+        self.run_worker(self._recover, group="recover", exit_on_error=False)
         self.query_one("#console-input", ConsoleInput).sources = lambda: (
             [i.key for i in self.store.issues()], sorted({i.project.key for i in self.store.issues()}))
         self.watch(self.query_one(Board), "view", self._on_view, init=False)
@@ -386,6 +390,36 @@ class JbenchApp(App):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "filter":
             self.query_one(Board).set_filter(event.value)
+
+    def _run_from_board(self, line: str) -> bool:
+        """Board capture runs the console command a user would type (D1); echoed if started."""
+        if not self.query_one(Console).start(line):
+            return False
+        self._echo(line)
+        return True
+
+    async def _recover(self) -> None:
+        """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create) become `?`
+        cards and one console notice; nothing is ever resent."""
+        try:
+            log = await asyncio.to_thread(self.ctx.actionlog)
+            ops = await asyncio.to_thread(log.unresolved)
+        except Exception:  # noqa: BLE001 - no config / unreadable log: nothing to surface
+            return
+        if not ops:
+            return
+        n = len(ops)
+        self.query_one(Console).log_line(
+            f"{n} operation{' has' if n == 1 else 's have'} an unknown outcome — "
+            "log pending · reconcile OP")
+        known = {p.op for p in self.store.pending()}
+        for r in ops:
+            f = r.fields
+            proj, parent = f.get("project", ""), f.get("parent", "-")
+            if r.action == "create" and r.op not in known and PROJECT_RE.fullmatch(proj):
+                self.store.set_pending(PendingOp(
+                    op=r.op, project_key=proj, summary=f.get("summary", ""),
+                    parent_key=None if parent == "-" else parent, state="unknown"))
 
     def _open(self, ref: str) -> None:
         """Board, preview, menu and console-output opens all run `open REF` through the console

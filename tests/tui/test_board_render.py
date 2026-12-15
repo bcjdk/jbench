@@ -334,7 +334,7 @@ async def _assert_header_one_line(name, size, compact=False):
         width = board.scrollable_content_region.width
         assert len(lines) == lane_height(la.lane, compact) == la.size.height
         assert max(cell_len(ln) for ln in lines) <= width
-        assert lines[0].startswith("▾ LONG  ") and lines[0].rstrip().endswith("(6)")
+        assert lines[0].startswith("▾ LONG  ") and lines[0].rstrip().endswith("(6) [+]")
         if not compact:
             assert la.text.plain.count("└") == 6  # every card's bottom border is present
         actions = {s.style.meta["@click"] for s in la.text.spans

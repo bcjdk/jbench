@@ -152,8 +152,28 @@ def selected_issue(lanes: list[LaneModel], sel: Selection) -> Issue | None:
     return None
 
 
+def rows(lane: LaneModel, column: int, visible: bool = False) -> int:
+    """Selectable rows of a column: in TO DO the pending rows come first."""
+    if lane.collapsed:
+        return 0
+    cards = lane.visible(column) if visible else lane.columns[column]
+    return (len(lane.pending) if column == 0 else 0) + len(cards)
+
+
+def row_index(lane: LaneModel, sel: Selection) -> int:
+    """Drawn row of a selection within its column (pending rows included)."""
+    if sel.pending is not None:
+        return sel.pending
+    return (len(lane.pending) if sel.column == 0 else 0) + sel.row
+
+
+def at(j: int, lane: LaneModel, column: int, index: int) -> Selection:
+    n = len(lane.pending) if column == 0 else 0
+    return Selection(j, column, 0, pending=index) if index < n else Selection(j, column, index - n)
+
+
 def _selectable(lane: LaneModel, column: int) -> bool:
-    return not lane.collapsed and bool(lane.columns[column])
+    return rows(lane, column) > 0
 
 
 def _header(j: int) -> Selection:
@@ -161,43 +181,46 @@ def _header(j: int) -> Selection:
 
 
 def _enter(lane: LaneModel, j: int, col: int | None, last: bool) -> Selection | None:
-    """Selection when stepping into lane j: its header if collapsed, else a card in `col`
+    """Selection when stepping into lane j: its header if collapsed, else a row in `col`
     (or, for a header origin, the first non-empty column); None if nothing to land on."""
     if lane.collapsed:
         return _header(j)
-    c = col if col is not None else next((c for c in range(len(COLUMNS)) if lane.columns[c]), None)
-    if c is None or not lane.columns[c]:
+    c = col if col is not None else next((c for c in range(len(COLUMNS)) if rows(lane, c)), None)
+    if c is None or not rows(lane, c):
         return None
-    return Selection(j, c, max(len(lane.visible(c)) - 1, 0) if last else 0)
+    return at(j, lane, c, max(rows(lane, c, visible=True) - 1, 0) if last else 0)
 
 
 def move(lanes: list[LaneModel], sel: Selection, direction: str) -> Selection | None:
     """Next selection, or `sel` unchanged at an edge; None when there are no lanes.
 
-    A collapsed lane is one position (its header, row -1). A returned row beyond the visible
-    rows means the caller should mark the lane expanded.
+    A collapsed lane is one position (its header, row -1). Pending rows sit above the TO DO
+    cards. A returned row beyond the visible rows means the caller should mark the lane expanded.
     """
     if not lanes or not (0 <= sel.lane < len(lanes)):
         return None
-    lane, col, row = sel.lane, sel.column, sel.row
+    lane, col = sel.lane, sel.column
+    la = lanes[lane]
+    header = sel.row < 0 and sel.pending is None
     if direction in ("up", "down"):
         down = direction == "down"
-        header = row < 0
-        n = len(lanes[lane].columns[col])
-        if not header and down and row + 1 < n:
-            return Selection(lane, col, row + 1)
-        if not header and not down and row > 0:
-            return Selection(lane, col, min(row, n) - 1)
+        if not header:
+            v, n = row_index(la, sel), rows(la, col)
+            if down and v + 1 < n:
+                return at(lane, la, col, v + 1)
+            if not down and v > 0:
+                return at(lane, la, col, min(v, n) - 1)
         for j in (range(lane + 1, len(lanes)) if down else range(lane - 1, -1, -1)):
             if (new := _enter(lanes[j], j, None if header else col, last=not down)):
                 return new
         return sel
-    if row < 0:
+    if header:
         return sel
+    v = row_index(la, sel)
     step = 1 if direction == "right" else -1
     for c in range(col + step, len(COLUMNS) if step > 0 else -1, step):
-        if _selectable(lanes[lane], c):
-            return Selection(lane, c, min(row, max(len(lanes[lane].visible(c)) - 1, 0)))
+        if _selectable(la, c):
+            return at(lane, la, c, min(v, max(rows(la, c, visible=True) - 1, 0)))
     return sel
 
 
