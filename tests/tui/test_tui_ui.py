@@ -10,6 +10,7 @@ from jbench.models import AllowedValue, IssueTypeMeta
 from jbench.services.fields import FieldSpec
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
+from jbench.tui.console import Console
 from jbench.tui.tui_ui import FieldsScreen, TextPromptScreen, TuiUi
 from tests.cli.test_read_commands import CFG
 from tests.helpers import DEMO, ME, mk
@@ -28,7 +29,7 @@ def make():
     return JbenchApp(ctx, BoardStore(), syncer_factory=lambda c, s: None)
 
 
-def start(app, coro):
+def start(app, coro, group="ui"):
     out: list = []
 
     async def run():
@@ -36,7 +37,7 @@ def start(app, coro):
             out.append(await coro)
         except BaseException as e:  # noqa: BLE001
             out.append(e)
-    app.run_worker(run(), group="ui")
+    app.run_worker(run(), group=group)
     return out
 
 
@@ -162,3 +163,41 @@ async def test_console_add_prompts_required_field_and_creates():
         await wait_for(pilot, lambda: fake.created)
         assert next(c for c in fake.calls if c[0] == "create_issue")[1]["customfield_1"] == "core"
         assert "DEMO-" in log_text(app)
+
+
+def _app_with_required_field():
+    t = IssueTypeMeta(id="10001", name="Task", subtask=False, hierarchy_level=0)
+    fake = FakeJira([mk(1, assignee=ME)], [DEMO], issue_types={"DEMO": [t]},
+                    fields={("DEMO", "10001"): [fm("customfield_1", "Team")]})
+    return JbenchApp(AppContext.for_tests(fake, config=CFG), BoardStore(),
+                     syncer_factory=lambda c, s: None), fake
+
+
+async def test_console_esc_keeps_typed_value_for_next_add():
+    app, fake = _app_with_required_field()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        for _ in range(2):
+            app.query_one("#console-input").value = 'add -p DEMO "X"'
+            await pilot.press("enter")
+            await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+            if _ == 0:
+                await pilot.press(*"core", "escape")
+                await wait_for(pilot, lambda: not isinstance(app.screen, FieldsScreen))
+                await settle(pilot)
+        assert app.screen.query_one(Input).value == "core"
+        assert fake.created == []
+
+
+async def test_ctrl_c_in_fields_overlay_cancels_command_and_closes_modal():
+    # TextPromptScreen shares the same TuiUi._wait / ctrl+c binding path.
+    app, fake = _app_with_required_field()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        base = len(app.screen_stack)
+        app.query_one("#console-input").value = 'add -p DEMO "X"'
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: len(app.screen_stack) == base)
+        assert not app.query_one(Console).busy and fake.created == []

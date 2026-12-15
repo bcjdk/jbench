@@ -246,7 +246,7 @@ class CaptureService:
     async def _ask(self, ui: Ui, proj: str, type_id: str,
                    specs: list[FieldSpec]) -> dict[str, object]:
         values = self.ctx.field_values.setdefault((proj, type_id), {})
-        raw = await ui.ask_fields(proj, specs, dict(values))
+        raw = await ui.ask_fields(proj, specs, values)  # in place: a cancelled prompt keeps typed text
         values.update(raw)
         try:
             return {s.field_id: serialize(s, raw.get(s.field_id, "")) for s in specs}
