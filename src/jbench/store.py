@@ -95,6 +95,7 @@ class BoardStore:
         return keys
 
     def remove(self, issue_id: str) -> None:
+        # ponytail: no token guard; a late re-read may remove a re-added record, which is newer Jira truth
         if self._records.pop(issue_id, None) is not None:
             self._acks.pop(issue_id, None)
             self._reread_done.discard(issue_id)

@@ -444,3 +444,23 @@ async def test_syncer_reread_not_found_removes_and_other_errors_keep():
     clock.advance(1)
     await syncer.refresh_now()
     assert keys(store) == ["DEMO-1", "DEMO-2", "DEMO-8"]  # other errors keep the card
+
+
+async def test_syncer_reread_still_mine_keeps_refreshed_card_and_reads_once():
+    fake, _ctx, store, syncer, clock = setup()
+    fake.issues.append(mk(9, summary="new", assignee=ME))
+    real_search = fake.search
+
+    async def search(jql, page_token=None, max_results=100):  # index lag: DEMO-9 not found yet
+        page = await real_search(jql, page_token, max_results)
+        return page.model_copy(update={"issues": [i for i in page.issues if i.id != "9"]})
+    fake.search = search
+    await syncer.start()
+    store.apply_issue(store.token(), mk(9, summary="old", assignee=ME))
+    store.note_ack("9")
+    clock.advance(1)
+    await syncer.refresh_now()
+    assert store.get("9").summary == "new"
+    clock.advance(1)
+    await syncer.refresh_now()  # omitted again: no second read
+    assert fake.calls.count(("get_issue", "DEMO-9")) == 1 and store.get("9") is not None

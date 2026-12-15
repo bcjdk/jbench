@@ -129,3 +129,13 @@ async def test_reset_same_account_not_blocked():
     ctx.require_config()
     await ctx.reset()
     assert ctx.generation == 1 and ctx.identity_blocked is None
+
+
+async def test_generation_change_during_verify_keeps_unverified_when_check_passes(monkeypatch):
+    ctx = AppContext.for_tests(FakeJira([], []), config=CFG)
+
+    async def ok(adapter, cfg, log):
+        ctx.generation += 1  # a reset() lands while GET /myself is in flight
+    monkeypatch.setattr("jbench.services.verify_identity", ok)
+    await ctx.ensure_verified()
+    assert not ctx.identity_verified and ctx.identity_blocked is None

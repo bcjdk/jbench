@@ -299,7 +299,6 @@ def test_take_rereads_once_for_ack_retained_omissions(store, clk):
     store.apply_collection(clk.t + 2, run(mk(2)))  # omitted again: not re-read again
     assert store.take_rereads() == []
     store.apply_collection(clk.t + 3, run(mk(1), mk(2)))  # seen again, then omitted: once more
-    store.note_ack("1")
     store.apply_collection(clk.t + 4, run(mk(2)))
     assert store.take_rereads() == ["DEMO-1"]
 
