@@ -12,7 +12,7 @@ import httpx
 
 from ..config import ACCOUNT_RE
 from ..errors import ExitCode, JbenchError
-from ..links import sanitize
+from ..links import ISSUE_RE, sanitize
 from ..models import (
     AllowedValue,
     FieldMeta,
@@ -104,6 +104,14 @@ def _time(s: str) -> datetime:
         return datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z")
 
 
+def _optional_time(v: Any) -> datetime | None:
+    """`created` is optional: an unparseable value is unknown, not a bad page."""
+    try:
+        return _time(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
 def _account(d: Any) -> str | None:
     """A missing or invalid user id is unknown (None), never an auth failure."""
     v = d.get("accountId") if isinstance(d, dict) else None
@@ -128,7 +136,7 @@ def issue_from_json(d: dict) -> Issue:
         parent=_ref(f["parent"], "parent") if f.get("parent") else None,
         assignee_account_id=_account(f.get("assignee")), creator_account_id=_account(f.get("creator")),
         updated=_time(f["updated"]),
-        created=_time(f["created"]) if isinstance(f.get("created"), str) else None,
+        created=_optional_time(f.get("created")),
         priority=(_s(f["priority"].get("name")) or None) if isinstance(f.get("priority"), dict) else None,
         subtasks=[_ref(x, "subtask") for x in f.get("subtasks") or []], links=links)
 
@@ -232,7 +240,8 @@ class RestJira:
         if properties is not None:
             body["properties"] = properties
         d = await self._request("POST", "/rest/api/3/issue", idempotent=False, json=body)
-        if not (isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("key"), str)):
+        if not (isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("key"), str)
+                and ISSUE_RE.fullmatch(d["key"])):
             # 2xx: the issue may exist, so this is never a retry-safe bad_response.
             raise JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "ack_unreadable",
                               "Jira accepted the request but the response was unreadable; check Jira")

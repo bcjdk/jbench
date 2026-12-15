@@ -42,7 +42,7 @@ class FakeJira:
         self.now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
         self.create_outcome: Literal["ok", "lost_after_create", "lost_before_create", "ack_unreadable"] = "ok"
         self.created: list[Issue] = []
-        self.properties: dict[str, dict] = {}
+        self.properties: dict[tuple[str, str], dict] = {}
         self._lagged: dict[str, int] = {}  # issue key -> searches still hiding it
 
     def fail_next(self, method: str, error: Exception) -> None:
@@ -94,6 +94,8 @@ class FakeJira:
             if m := _CREATED_RE.search(jql):
                 cutoff = self.now - timedelta(minutes=int(m.group(1)))
                 found = [i for i in found if i.created and i.created >= cutoff]
+            if "ORDER BY created DESC" in jql:
+                found = sorted(found, key=lambda i: i.created or datetime.min.replace(tzinfo=UTC), reverse=True)
             hidden = {k for k, n in self._lagged.items() if n > 0}
             for k in hidden:
                 self._lagged[k] -= 1
@@ -120,7 +122,7 @@ class FakeJira:
 
     async def get_issue_property(self, key: str, prop: str) -> dict | None:
         await self._enter("get_issue_property", key, prop)
-        return self.properties.get(key) if prop == "jbench.op" else None
+        return self.properties.get((key, prop))
 
     async def create_issue(self, fields: dict, properties: list[dict] | None) -> tuple[str, str]:
         await self._enter("create_issue", fields, properties)
@@ -158,8 +160,8 @@ class FakeJira:
             assignee_account_id=who, creator_account_id=self.account_id, updated=self.now, created=self.now)
         self.issues.append(issue)
         self.created.append(issue)
-        if properties:
-            self.properties[issue.key] = properties[0]["value"]
+        for p in properties or []:
+            self.properties[(issue.key, p["key"])] = p["value"]
         if self.search_lag:
             self._lagged[issue.key] = self.search_lag
         if outcome == "lost_after_create":

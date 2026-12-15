@@ -50,7 +50,8 @@ async def test_create_timeout_is_unknown_and_attempted_once():
 @pytest.mark.parametrize("resp", [
     httpx.Response(201, json={}), httpx.Response(201, content=b"<html>"),
     httpx.Response(201, json={"id": 5, "key": "DEMO-1"}), httpx.Response(201, json=[1]),
-    httpx.Response(201, content=b"")])
+    httpx.Response(201, content=b""),
+    httpx.Response(201, json={"id": "5", "key": "../x"})])
 async def test_create_unreadable_ack_is_code_12(resp):
     with respx.mock(assert_all_mocked=True) as r:
         r.post(f"{BASE}/rest/api/3/issue").mock(return_value=resp)

@@ -136,3 +136,12 @@ def test_priority_mapped_and_sanitized():
     assert issue_from_json(d).priority is None
     del d["fields"]["priority"]
     assert issue_from_json(d).priority is None
+
+
+def test_created_parsed_and_malformed_created_is_none():
+    from datetime import UTC, datetime
+    d = load("issue_full.json")
+    assert issue_from_json(d).created == datetime(2026, 12, 10, 9, 30, tzinfo=UTC)
+    d["fields"]["created"] = "not a date"
+    i = issue_from_json(d)
+    assert i.created is None and i.key == "DEMO-1"

@@ -51,7 +51,7 @@ async def test_fake_create_semantics():
                                 [{"key": "jbench.op", "value": {"op": "o1"}}])
     got = await f.get_issue(k)
     assert (got.id, got.key, got.creator_account_id, got.assignee_account_id) == (i, "DEMO-1", ME_DEFAULT, None)
-    assert got.created == f.now and f.created == [got] and f.properties[k] == {"op": "o1"}
+    assert got.created == f.now and f.created == [got] and f.properties[(k, "jbench.op")] == {"op": "o1"}
     assert await f.get_issue_property(k, "jbench.op") == {"op": "o1"}
     assert await f.get_issue_property(k, "nope") is None
     _, k2 = await f.create_issue({"project": {"key": "DEMO"}, "summary": "b",
@@ -108,3 +108,16 @@ async def test_fake_createmeta():
     f = FakeJira([], [DEMO], issue_types={"DEMO": [t]}, fields={("DEMO", "10001"): [fm]})
     assert await f.issue_types("DEMO") == [t] and await f.create_fields("DEMO", "10001") == [fm]
     assert await f.issue_types("OPS") == []
+
+
+async def test_fake_properties_keyed_by_prop_and_order_by_created_desc():
+    from datetime import timedelta
+    f = FakeJira([], [DEMO])
+    _, k = await f.create_issue({"project": {"key": "DEMO"}, "summary": "a"},
+                                [{"key": "other.prop", "value": {"x": 1}}, {"key": "jbench.op", "value": {"op": "o"}}])
+    assert await f.get_issue_property(k, "other.prop") == {"x": 1}
+    assert await f.get_issue_property(k, "jbench.op") == {"op": "o"}
+    f.now += timedelta(minutes=1)
+    await f.create_issue({"project": {"key": "DEMO"}, "summary": "b"}, None)
+    jql = "project = DEMO AND created >= -5m ORDER BY created DESC"
+    assert [i.key for i in (await f.search(jql)).issues] == ["DEMO-2", "DEMO-1"]
