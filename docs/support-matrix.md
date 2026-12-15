@@ -1,15 +1,16 @@
 # Support matrix
 
-Only rows marked verified are claimed to work. As of this release nothing has
-been verified on real terminals or against a live Jira site; automated tests use
-synthetic fixtures and a fake adapter (see
-[verification-register.md](verification-register.md)).
+Only rows marked verified are claimed to work. Automated tests use synthetic
+fixtures and a fake adapter and run in CI on macOS, Linux and Windows with
+Python 3.12 and 3.13 (see [verification-register.md](verification-register.md)).
+Manual checks so far: one maintainer session on 2026-12-15, macOS with iTerm2,
+against one live Jira Cloud site (read-only commands; slice 2 has no writes).
 
 ## Terminals (OSC 8 links, mouse)
 
 | Terminal | OSC 8 links | Mouse |
 |---|---|---|
-| iTerm2 | not yet verified | not yet verified |
+| iTerm2 | not yet verified | partial (2026-12-15): board navigation works; right-click goes to iTerm2's own menu, so use `m`; text copy needs the fixes in this release |
 | Terminal.app | not yet verified | not yet verified |
 | WezTerm | not yet verified | not yet verified |
 | kitty | not yet verified | not yet verified |
@@ -41,7 +42,7 @@ synthetic fixtures and a fake adapter (see
 
 | Target | Status |
 |---|---|
-| Jira Cloud (`*.atlassian.net`) | not yet verified live |
+| Jira Cloud (`*.atlassian.net`) | read-only smoke test by the maintainer on one site (2026-12-15); writes not built yet |
 | Custom-domain Cloud sites | unsupported |
 | Data Center | unsupported / deferred |
 
