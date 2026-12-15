@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 from .errors import ExitCode, JbenchError
 from .jira.adapter import JiraAdapter
+from .links import PROJECT_RE
+from .models import FieldMeta, IssueTypeMeta
 
 if TYPE_CHECKING:
     from .actionlog import ActionLog
@@ -23,6 +25,16 @@ def _not_configured() -> JbenchError:
 def _load_config() -> "Config | None":
     from .config import load_config
     return load_config()
+
+
+def _env_context(env: Mapping[str, str]) -> tuple[str | None, str | None]:
+    raw = env.get("JBENCH_CONTEXT", "")
+    key = raw.strip().upper()
+    if not key:
+        return None, None
+    if PROJECT_RE.fullmatch(key):
+        return key, None
+    return None, f"JBENCH_CONTEXT={raw!r} is not a project key"
 
 
 class AppContext:
@@ -48,6 +60,10 @@ class AppContext:
         self.identity_verified = False  # the token's account matched the config (GET /myself)
         self.generation = 0  # bumped by every reset(): a write refuses to send across one (D7)
         self.store: BoardStore | None = None  # the TUI's board store; None in the CLI
+        # session metadata caches for capture (cleared by reset())
+        self.type_cache: dict[str, list[IssueTypeMeta]] = {}
+        self.field_cache: dict[tuple[str, str], list[FieldMeta]] = {}
+        self.working_context, self.context_error = _env_context(env)
 
     def _block(self, message: str) -> None:
         self.identity_blocked = message
@@ -64,6 +80,8 @@ class AppContext:
             self._loaded = self._pruned = self.identity_verified = False
             self._config = self._actionlog = None
             self.generation += 1
+            self.type_cache.clear()
+            self.field_cache.clear()
             with contextlib.suppress(Exception):  # a failed close must not keep stale state
                 await self.aclose()
             if old is None:
