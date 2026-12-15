@@ -11,7 +11,7 @@ Slice 2 (split workspace) is complete on branch `jbench-slice-2`: 603 tests, ruf
 - Theme roles `context`, `pending`, `uncertain` exist but have no consumers yet; the `jbench ›` prompt slot is reserved for the working context.
 
 ## Before first public push
-- Pin GitHub Actions to commit SHAs; run the pending manual checks in `docs/support-matrix.md` (real terminals, tmux, mouse, link clicks, F-keys, browser launch on Linux/Windows).
+- Done 2026-12-15: GitHub Actions pinned to commit SHAs (latest patch of the majors in use). Still open: run the pending manual checks in `docs/support-matrix.md` (real terminals, tmux, mouse, link clicks, F-keys, browser launch on Linux/Windows).
 
 ## Deferred minors (task reviews; final reviewer triaged as "can wait")
 - Task 1: minor (deferred): EINVAL→141 on all platforms (limit to win32?); vacuous assertion in test_reset_clears_state_when_close_fails.
