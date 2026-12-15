@@ -71,14 +71,14 @@ Requires Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) (or pipx).
 jbench is not on PyPI yet; install it from GitHub:
 
 ```sh
-uv tool install git+https://github.com/OWNER/jbench    # puts `jbench` on your PATH
-# or: pipx install git+https://github.com/OWNER/jbench
+uv tool install git+https://github.com/bcjdk/jbench    # puts `jbench` on your PATH
+# or: pipx install git+https://github.com/bcjdk/jbench
 ```
 
 Try the workspace without a Jira account, on made-up data:
 
 ```sh
-git clone https://github.com/OWNER/jbench && cd jbench
+git clone https://github.com/bcjdk/jbench && cd jbench
 uv run python scripts/demo_workspace.py --interactive --readme
 ```
 
