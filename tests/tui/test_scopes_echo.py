@@ -307,3 +307,28 @@ async def test_console_output_can_be_selected_and_copied():
         await pilot.pause()
         assert copied == ["> show DEMO"]
         assert not app.query_one(Console).busy  # ctrl+c copied; nothing to cancel
+
+
+async def test_ctrl_c_cancels_running_command_even_with_text_selected():
+    from tests.tui.test_poc import make_app as slow_app
+    from tests.tui.test_poc import running
+    app, _ = slow_app(delay=30)
+    copied = []
+    app.copy_to_clipboard = copied.append
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, "help")
+        await wait_for(pilot, lambda: "Commands" in log_text(app))
+        await submit(pilot, app, "show DEMO-1")
+        await wait_for(pilot, lambda: running(app))
+        out = app.query_one("#console-output")
+        await pilot.mouse_down(out, offset=(0, 0))
+        await pilot.hover(out, offset=(10, 0))
+        await pilot.mouse_up(out, offset=(10, 0))
+        await pilot.pause()
+        await pilot.press("ctrl+c")
+        await wait_for(pilot, lambda: not running(app))
+        assert copied == []
+        await pilot.press("ctrl+c")  # idle now: the same key copies the selection
+        await pilot.pause()
+        assert len(copied) == 1

@@ -110,6 +110,11 @@ class ConsoleLog(RefLinks, RichLog):
     """Console output; human results carry clickable Jira references. Mouse-drag selects text
     (ctrl+c copies): RichLog has no selection support, so lines carry offsets here."""
 
+    # A drag focuses the log; ctrl+c must still cancel a running command (check_action lets this
+    # fire only while busy, otherwise it falls through to the screen's copy).
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+c", "app.cancel_command", "Cancel command", priority=True, show=False)]
+
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
         return selection.extract("\n".join(strip.text for strip in self.lines)), "\n"
 
@@ -128,6 +133,7 @@ class ConsoleLog(RefLinks, RichLog):
             head, mid, tail = strip.divide([start, end, strip.cell_length])
             style = self.screen.get_component_rich_style("screen--selection")
             strip = Strip.join([head, mid.apply_style(style), tail])
+        # max_lines is never set here, so _start_line stays 0 and (y, scroll_x, width) is unique.
         elif (y, scroll_x, width) in self._line_cache:
             return self._line_cache[(y, scroll_x, width)]
         line = strip.crop_extend(scroll_x, scroll_x + width, self.rich_style).apply_offsets(scroll_x, y)

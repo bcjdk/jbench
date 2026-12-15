@@ -1,5 +1,6 @@
 """`jbench logout`: remove the stored API token; with --purge, every local jbench file too."""
 import asyncio
+import contextlib
 import shutil
 from pathlib import Path
 
@@ -33,21 +34,30 @@ def _remove_all() -> list[str]:
     failed = []
     for d in jbench_dirs():
         try:
-            shutil.rmtree(d)
+            shutil.rmtree(d)  # refuses a symlinked root (OSError) rather than following it
         except FileNotFoundError:
             pass  # absent, or already removed with its parent
         except OSError:
             failed.append(str(d))
+            continue
+        if d.parent.name == "jbench":  # Windows: %LOCALAPPDATA%\jbench\jbench; drop the empty parent
+            with contextlib.suppress(OSError):
+                d.parent.rmdir()
     return failed
 
 
-async def _delete_token(cfg: Config) -> None:
+NO_KEYCHAIN = ("note: the OS keychain could not be reached, so no stored token was removed; "
+               "if one is stored, delete the `jbench` entry with your keychain tool")
+
+
+async def _delete_token(cfg: Config) -> bool:
+    """True when the keychain answered (the token is gone or was never there). No keychain
+    (headless Linux, containers, CI) is not an error: those setups use the env variable."""
     try:
         await asyncio.to_thread(delete_token, cfg.identity)
+        return True
     except JbenchError:
-        raise JbenchError(ExitCode.AUTH, "keychain_unavailable",
-                          "could not reach the OS keychain to remove the API token; "
-                          "nothing was deleted") from None
+        return False
 
 
 async def logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Message:
@@ -66,7 +76,8 @@ async def logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Message:
     if not req.purge:
         if cfg is None:
             return Message(text="\n".join(["Not signed in: jbench has no configuration.", *notes]))
-        await _delete_token(cfg)
+        if not await _delete_token(cfg):
+            notes.append(NO_KEYCHAIN)
 
         def log() -> None:
             ActionLog(identity_dir("data", cfg.identity) / "actions.log").append(
@@ -76,8 +87,10 @@ async def logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Message:
         except (OSError, JbenchError):
             notes.append("warning: the sign-out could not be written to the action log")
         who = sanitize(f"{cfg.display_name} on {cfg.site_host}")
+        done = "the API token was removed from the keychain" if NO_KEYCHAIN not in notes else \
+            "nothing was stored in a keychain"
         return Message(text="\n".join([
-            f"Signed out ({who}): the API token was removed from the keychain.",
+            f"Signed out ({who}): {done}.",
             ("Settings, console history, the saved board and the action log are kept; "
              "`jbench logout --purge` removes them. Run `jbench init` to sign in again."), *notes]))
 
@@ -89,22 +102,24 @@ async def logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Message:
     dirs = jbench_dirs()
     if not req.yes:
         try:
-            ok = await ui.confirm("Remove the API token and delete all local jbench data "
-                                  f"({', '.join(map(str, dirs))})?")
+            ok = await ui.confirm("Quit any open jbench workspace first. Remove the API token and "
+                                  f"delete all local jbench data ({', '.join(map(str, dirs))})?")
         except NeedsInput:
             raise NeedsInput("`logout --purge` deletes local files; pass --yes to confirm "
                              "without a prompt") from None
         if not ok:
             return Message(text="Nothing was deleted.")
-    if cfg is not None:
-        await _delete_token(cfg)
+    token_gone = cfg is not None and await _delete_token(cfg)
+    if cfg is not None and not token_gone:
+        notes.append(NO_KEYCHAIN)
     failed = await asyncio.to_thread(_remove_all)
     if failed:
         raise JbenchError(ExitCode.PARTIAL, "partial",
-                          f"token removed, but could not delete: {', '.join(failed)}")
+                          f"{'token removed, but ' if token_gone else ''}could not delete: "
+                          f"{', '.join(failed)}")
     if cfg is None:  # unreadable or missing config: the keychain entry's account is unknown
         notes.append("note: no readable configuration, so no keychain token was removed; delete "
                      "any `jbench` entry with your OS keychain tool")
-    head = "Removed the API token and all" if cfg else "Removed all"
+    head = "Removed the API token and all" if token_gone else "Removed all"
     return Message(text="\n".join([
         f"{head} local jbench data:", *[f"  {d}" for d in dirs], *notes]))

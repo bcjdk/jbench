@@ -81,9 +81,11 @@ while dragging to use the terminal's own selection, and copy as usual.
 
 `jbench logout` removes the stored API token for the configured account and
 keeps settings, history, the saved board and the action log. `jbench logout
---purge` removes the token and every jbench folder (config, data, cache); it
+--purge` removes the token and every jbench folder (config, data, cache).
+Quit any open workspace first, or it writes its board and history again. It
 asks first (`--yes` skips the question) and refuses while the action log has
-unresolved operations unless `--force`. A token you provide in
+unresolved operations unless `--force`. Without a keychain (headless Linux,
+containers, CI) both still work and say no keychain token was removed. A token you provide in
 `JBENCH_API_TOKEN` is yours to unset; logout warns if it is still set.
 
 ## Output looks truncated

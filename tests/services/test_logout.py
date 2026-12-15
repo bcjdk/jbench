@@ -103,3 +103,54 @@ async def test_purge_works_with_an_unreadable_config():
 def test_cli_logout_is_standalone_only_and_validates_flags(capsys):
     assert main(["logout", "--yes"], stdin_tty=False, stdout_tty=False) == ExitCode.USAGE
     assert "--purge" in capsys.readouterr().err
+
+
+async def test_no_keychain_logout_and_purge_still_work():
+    from keyring.backends.fail import Keyring as NoKeyring
+    _setup_files_only = make()
+    save_config(_setup_files_only)
+    keyring.set_keyring(NoKeyring())
+    result = await _run(LogoutRequest())
+    assert "nothing was stored in a keychain" in result.text and "keychain tool" in result.text
+    result = await _run(LogoutRequest(purge=True, yes=True))
+    assert not config_path().exists()
+    assert result.text.startswith("Removed all local jbench data") and "keychain tool" in result.text
+
+
+async def test_purge_handles_shared_and_nested_folders(monkeypatch, tmp_path):
+    root = tmp_path / "Local" / "jbench" / "jbench"  # Windows-style: cache nested in data
+    dirs = {"config": root, "data": root, "cache": root / "Cache"}
+    for kind, d in dirs.items():
+        monkeypatch.setattr(platformdirs, f"user_{kind}_dir", lambda *a, _d=d, **kw: str(_d))
+    _setup()
+    await _run(LogoutRequest(purge=True, yes=True))
+    assert not (tmp_path / "Local" / "jbench").exists()  # the empty appauthor parent goes too
+
+
+async def test_purge_partial_failure_is_exit_9(monkeypatch):
+    cfg = _setup()
+    import shutil
+
+    def boom(path, *a, **kw):
+        raise OSError("busy")
+    monkeypatch.setattr(shutil, "rmtree", boom)
+    with pytest.raises(JbenchError) as e:
+        await _run(LogoutRequest(purge=True, yes=True))
+    assert e.value.code == ExitCode.PARTIAL and "token removed" in e.value.message
+    assert _token(cfg) is None
+
+
+async def test_logout_sanitizes_display_name():
+    cfg = make(display_name="Evil\x1b]8;;https://x\x07Name")
+    save_config(cfg)
+    result = await _run(LogoutRequest())
+    assert "\x1b" not in result.text and "\x07" not in result.text
+
+
+def test_cli_purge_exit_codes(capsys):
+    cfg = _setup()
+    assert main(["logout", "--purge"], stdin_tty=False, stdout_tty=False) == ExitCode.NEEDS_INPUT
+    ActionLog(identity_dir("data", cfg.identity) / "actions.log").append(
+        "0000000000000", "create", "sent", project="DEMO")
+    assert main(["logout", "--purge", "--yes"], stdin_tty=False, stdout_tty=False) == ExitCode.USAGE
+    assert config_path().exists() and _token(cfg) == "synthetic-token-value"
