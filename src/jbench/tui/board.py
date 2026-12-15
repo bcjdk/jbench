@@ -96,6 +96,23 @@ def _keyed(link: Style | None, roles: dict[str, Style], selected: bool) -> Style
     return link + (Style(bold=True) if selected else roles.get("link", Style()))
 
 
+def wrap_cells(text: str, width: int) -> list[str]:
+    """Greedy word wrap by terminal cells; a word wider than a line is chopped."""
+    lines: list[str] = []
+    cur = ""
+    for word in text.split():
+        for part in chop_cells(word, width) if cell_len(word) > width else [word]:
+            if cur and cell_len(cur) + 1 + cell_len(part) <= width:
+                cur += " " + part
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = part
+    if cur:
+        lines.append(cur)
+    return lines
+
+
 _PRIORITY_ROLE = {"Highest": "failed", "High": "pending"}
 
 
@@ -104,9 +121,9 @@ def _postit(card: CardModel, width: int, selected: bool, sel: Style,
     roles = roles or {}
     iid, key = card.issue.id, sanitize(card.issue.key)
     inner = width - 4
-    chunks = chop_cells(sanitize(card.issue.summary), inner) or [""]
+    chunks = wrap_cells(sanitize(card.issue.summary), inner) or [""]
     if len(chunks) > 2:
-        chunks = [chunks[0], fit(chunks[1] + chunks[2], inner)]
+        chunks = [chunks[0], fit(" ".join(chunks[1:]), inner)]
     chunks += [""] * (2 - len(chunks))
     top = _edge("┌", ("» " if selected else "") + key, "┐", width)
     style = sel if selected else Style()

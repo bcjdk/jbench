@@ -350,3 +350,12 @@ async def test_long_project_name_header_is_one_line():
 
 async def test_cjk_project_name_header_is_one_line():
     await _assert_header_one_line("日本語のとても長いプロジェクト名です" * 3, (60, 40))
+
+
+def test_card_summary_wraps_at_word_boundaries():
+    from jbench.tui.board import wrap_cells
+    assert wrap_cells("Investigate intermittent 502s on the routing service", 30) == [
+        "Investigate intermittent 502s", "on the routing service"]
+    assert wrap_cells("Supercalifragilistic", 8) == ["Supercal", "ifragili", "stic"]  # too long: chop
+    assert all(cell_len(x) <= 6 for x in wrap_cells("模拟服务路由验证", 6))  # wide glyphs by cells
+    assert wrap_cells("", 10) == []
