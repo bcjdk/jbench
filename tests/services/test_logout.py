@@ -12,7 +12,7 @@ from jbench.errors import ExitCode, JbenchError, NeedsInput
 from jbench.executor import default_executor
 from jbench.requests import LogoutRequest
 from jbench.secrets import store_token
-from tests.services.test_init import ScriptedUi
+from tests.helpers import ScriptedUi
 from tests.test_config import make
 
 

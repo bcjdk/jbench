@@ -17,8 +17,7 @@ from jbench.cli.main import main
 from jbench.config import config_path, identity_dir, load_config
 from jbench.requests import InitRequest
 from jbench.services.init import InitService
-from tests.helpers import ME, OTHER
-from tests.services.test_init import ScriptedUi
+from tests.helpers import ME, OTHER, ScriptedUi
 
 FIX = Path(__file__).parent.parent / "fixtures"
 CLOUD_A = "00000000-0000-0000-0000-000000000001"

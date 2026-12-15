@@ -1,16 +1,25 @@
 import asyncio
 import re
 import time
+from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from ..errors import ExitCode, JbenchError
-from ..models import Issue, Project, SearchPage
+from ..errors import ExitCode, JbenchError, unknown_outcome
+from ..models import FieldMeta, Issue, IssueRef, IssueTypeMeta, Project, SearchPage
+
+_CREATED_RE = re.compile(r"created >= -(\d+)m")
 
 
 class FakeJira:
     def __init__(self, issues: list[Issue], projects: list[Project],
                  account_id: str = "557058:00000000-0000-0000-0000-0000000000aa",
                  display_name: str = "Example User", delay: float = 0.0,
-                 blocking_delay: float = 0.0, page_size: int = 100):
+                 blocking_delay: float = 0.0, page_size: int = 100,
+                 issue_types: dict[str, list[IssueTypeMeta]] | None = None,
+                 fields: dict[tuple[str, str], list[FieldMeta]] | None = None,
+                 properties_supported: bool = True, default_assignee: dict[str, str | None] | None = None,
+                 reject_assignee_me: set[str] | None = None,
+                 required_server_fields: dict[str, list[str]] | None = None, search_lag: int = 0):
         self.issues = list(issues)
         self.projects = list(projects)
         self.account_id = account_id
@@ -23,6 +32,18 @@ class FakeJira:
         self._fail: dict[str, Exception] = {}
         self._fail_page: dict[int, Exception] = {}
         self.closed = False
+        self.issue_type_meta = issue_types or {}
+        self.field_meta = fields or {}
+        self.properties_supported = properties_supported
+        self.default_assignee = default_assignee or {}
+        self.reject_assignee_me = reject_assignee_me or set()
+        self.required_server_fields = required_server_fields or {}
+        self.search_lag = search_lag
+        self.now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        self.create_outcome: Literal["ok", "lost_after_create", "lost_before_create", "ack_unreadable"] = "ok"
+        self.created: list[Issue] = []
+        self.properties: dict[str, dict] = {}
+        self._lagged: dict[str, int] = {}  # issue key -> searches still hiding it
 
     def fail_next(self, method: str, error: Exception) -> None:
         self._fail[method] = error
@@ -68,6 +89,15 @@ class FakeJira:
                 found = [i for i in found if i.creator_account_id == self.account_id]
             elif "assignee = currentUser()" in jql:
                 found = [i for i in found if i.assignee_account_id == self.account_id]
+            if m := re.search(r"\bproject = ([A-Z][A-Z0-9_]*)", jql):
+                found = [i for i in found if i.project.key == m.group(1)]
+            if m := _CREATED_RE.search(jql):
+                cutoff = self.now - timedelta(minutes=int(m.group(1)))
+                found = [i for i in found if i.created and i.created >= cutoff]
+            hidden = {k for k, n in self._lagged.items() if n > 0}
+            for k in hidden:
+                self._lagged[k] -= 1
+            found = [i for i in found if i.key not in hidden]
             if m := re.search(r'text ~ "([^"]*)"', jql):
                 t = m.group(1).lower()
                 found = [i for i in found if t in i.summary.lower()]
@@ -79,6 +109,65 @@ class FakeJira:
         last = end >= len(found)
         return SearchPage(issues=[i.model_copy(update={"subtasks": [], "links": []}) for i in found[start:end]],
                           next_page_token=None if last else f"tok{end}", is_last=last)
+
+    async def issue_types(self, project_key: str) -> list[IssueTypeMeta]:
+        await self._enter("issue_types", project_key)
+        return list(self.issue_type_meta.get(project_key, []))
+
+    async def create_fields(self, project_key: str, issuetype_id: str) -> list[FieldMeta]:
+        await self._enter("create_fields", project_key, issuetype_id)
+        return list(self.field_meta.get((project_key, issuetype_id), []))
+
+    async def get_issue_property(self, key: str, prop: str) -> dict | None:
+        await self._enter("get_issue_property", key, prop)
+        return self.properties.get(key) if prop == "jbench.op" else None
+
+    async def create_issue(self, fields: dict, properties: list[dict] | None) -> tuple[str, str]:
+        await self._enter("create_issue", fields, properties)
+        outcome, self.create_outcome = self.create_outcome, "ok"
+        if outcome == "lost_before_create":
+            raise unknown_outcome("?")
+        project = fields["project"]["key"]
+        errors: dict[str, str] = {}
+        if properties and not self.properties_supported:
+            errors["properties"] = "Field 'properties' cannot be set"
+        assignee = fields.get("assignee", ...)
+        if isinstance(assignee, dict) and assignee.get("accountId") == self.account_id \
+                and project in self.reject_assignee_me:
+            errors["assignee"] = "User cannot be assigned issues in this project"
+        errors.update({f: f"{f} is required" for f in self.required_server_fields.get(project, [])
+                       if f not in fields})
+        if errors:
+            raise JbenchError(ExitCode.REJECTED, "rejected", "Jira rejected the request: " + "; ".join(errors),
+                              field_errors=errors)
+        if assignee is ...:
+            who = self.default_assignee.get(project)
+        else:
+            who = assignee.get("accountId") if isinstance(assignee, dict) else None
+        n = 1 + max([int(i.key.rsplit("-", 1)[1]) for i in self.issues if i.project.key == project], default=0)
+        n_id = 1 + max([int(i.id) for i in self.issues if i.id.isdigit()], default=10099)
+        meta = next((t for t in self.issue_type_meta.get(project, [])
+                     if t.id == (fields.get("issuetype") or {}).get("id")), None)
+        parent = fields.get("parent")
+        proj = next((p for p in self.projects if p.key == project), Project(id="0", key=project, name=project))
+        issue = Issue(
+            id=str(n_id), key=f"{project}-{n}", summary=fields.get("summary", ""), status="To Do",
+            status_category="new", issue_type=meta.name if meta else "Task",
+            hierarchy_level=meta.hierarchy_level if meta else 0, project=proj,
+            parent=IssueRef(key=parent["key"], relation="parent") if isinstance(parent, dict) else None,
+            assignee_account_id=who, creator_account_id=self.account_id, updated=self.now, created=self.now)
+        self.issues.append(issue)
+        self.created.append(issue)
+        if properties:
+            self.properties[issue.key] = properties[0]["value"]
+        if self.search_lag:
+            self._lagged[issue.key] = self.search_lag
+        if outcome == "lost_after_create":
+            raise unknown_outcome("?")
+        if outcome == "ack_unreadable":
+            raise JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "ack_unreadable",
+                              "Jira accepted the request but the response was unreadable; check Jira")
+        return issue.id, issue.key
 
     async def aclose(self) -> None:
         self.closed = True

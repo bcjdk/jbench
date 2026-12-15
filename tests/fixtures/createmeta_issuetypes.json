@@ -1,0 +1,4 @@
+{"startAt": 0, "maxResults": 50, "total": 3, "issueTypes": [
+ {"id": "10001", "name": "Task", "subtask": false, "hierarchyLevel": 0},
+ {"id": "10002", "name": "Bug", "subtask": false, "hierarchyLevel": 0},
+ {"id": "10003", "name": "Sub-task", "subtask": true, "hierarchyLevel": -1}]}

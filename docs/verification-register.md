@@ -21,8 +21,8 @@ No row is `verified-live` yet.
 | V06 | `serverInfo` readable unauthenticated; `baseUrl` equals the site | assumed | none | destination preflight |
 | V07 | OAuth 3LO needs a client secret; no Cloud PKCE | documented | [docs](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/), [ECO-283](https://jira.atlassian.com/browse/ECO-283) | auth choice (API tokens only) |
 | V08 | Createmeta `/issue/createmeta/{project}/issuetypes[/{id}]` exposes `schema`/`allowedValues`; may be incomplete | documented + community | [report](https://community.developer.atlassian.com/t/jira-rest-api-no-reliable-way-to-discover-all-fields-available-for-issue-creation/104296) | required fields (later slices) |
-| V09 | Create payload accepts `properties` (entity properties) | assumed | none | reconciliation marker (later slices) |
-| V10 | Issue entity property readable via `/issue/{key}/properties/{key}` | assumed | none | reconciliation (later slices) |
+| V09 | Create payload accepts `properties` (entity properties) | assumed | none | reconciliation marker (`create_issue`, slice 3) |
+| V10 | Issue entity property readable via `/issue/{key}/properties/{key}` | assumed | none | reconciliation (`get_issue_property`, slice 3) |
 | V11 | JQL fields `creator` and `statusCategoryChangedDate` | assumed | none | `list --created` |
 | V12 | Issue type `hierarchyLevel` (-1 subtask, 0 standard, 1 epic); epic child via `parent` | assumed | none | subtasks (later slices) |
 | V13 | Assignee omitted gives project default; explicit null gives unassigned if allowed | assumed | none | capture (later slices) |
@@ -38,6 +38,8 @@ No row is `verified-live` yet.
 | V23 | Custom-domain Jira Cloud sites | unsupported-deferred | none | `trust` rejects non-`*.atlassian.net` hosts |
 | V24 | `--allow-host` for other hosts | unsupported-deferred | none | deferred from MVP |
 | V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | verified-synthetic (`--help`, `list` with fake adapter; workspace keystroke, repaint and cold first frame, headless); real terminals and real Jira not measured | design section 9 | `tests/perf/bench_cli.py`, `tests/perf/bench_tui.py`; see [Performance baseline](#performance-baseline) |
+| V26 | Create metadata is paged: `/issue/createmeta/{key}/issuetypes` (`issueTypes`) and `.../issuetypes/{id}` (`fields`, with `hasDefaultValue`, `schema`, `allowedValues`); `values` accepted as fallback list key | assumed | none | `issue_types`, `create_fields` (synthetic fixtures only) |
+| V27 | A 400 create response carries `errors` keyed by field id, plus `errorMessages` | assumed | none | `JbenchError.extra["field_errors"]` |
 
 ## Performance baseline
 

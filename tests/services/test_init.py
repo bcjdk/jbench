@@ -13,6 +13,7 @@ from jbench.config import Config, config_path, identity_dir, load_config, save_c
 from jbench.errors import ExitCode, JbenchError, NeedsInput
 from jbench.requests import InitRequest
 from jbench.services.init import InitService
+from tests.helpers import ScriptedUi
 
 SITE = "example.atlassian.net"
 CLOUD = "00000000-0000-0000-0000-000000000001"
@@ -20,35 +21,6 @@ ACCOUNT = "557058:00000000-0000-0000-0000-0000000000aa"
 GATEWAY = f"https://api.atlassian.com/ex/jira/{CLOUD}"
 TOKEN = "synthetic-token-value"
 FIX = Path(__file__).parent.parent / "fixtures"
-
-
-class ScriptedUi:
-    """Answers prompts from a script; records every prompt shown."""
-
-    def __init__(self, interactive=True, texts=(), choices=(), confirms=()):
-        self.interactive = interactive
-        self.texts, self.choices, self.confirms = list(texts), list(choices), list(confirms)
-        self.prompts: list[str] = []
-        self.secret_prompts: list[str] = []
-
-    def _check(self, prompt):
-        self.prompts.append(prompt)
-        if not self.interactive:
-            raise NeedsInput(prompt)
-
-    async def choose(self, title, options):
-        self._check(title + " " + " ".join(options))
-        return self.choices.pop(0)
-
-    async def ask_text(self, prompt, secret=False):
-        self._check(prompt)
-        if secret:
-            self.secret_prompts.append(prompt)
-        return self.texts.pop(0)
-
-    async def confirm(self, prompt):
-        self._check(prompt)
-        return self.confirms.pop(0)
 
 
 def fixture(name):
