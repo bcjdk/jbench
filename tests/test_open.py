@@ -1,4 +1,5 @@
 """Safe browser opening: GUI/SSH/text-browser guard, resolver-only URLs, validated refs."""
+import os
 import webbrowser
 
 import pytest
@@ -26,7 +27,8 @@ URL = "https://example.atlassian.net/browse/DEMO-1"
     ({"SSH_TTY": "/dev/ttys001", "DISPLAY": ":0"}, "linux", GUI, False),
     ({"DISPLAY": ":0", "BROWSER": "w3m"}, "linux", GUI, False),
     ({"BROWSER": "/usr/bin/lynx %s"}, "darwin", GUI, False),
-    ({"BROWSER": "firefox:elinks"}, "darwin", GUI, False),
+    # webbrowser splits BROWSER on the host's os.pathsep (";" on Windows), whatever `platform` says
+    ({"BROWSER": f"firefox{os.pathsep}elinks"}, "darwin", GUI, False),
     ({"DISPLAY": ":0"}, "linux", webbrowser.GenericBrowser("w3m"), False),
     ({"DISPLAY": ":0"}, "linux", webbrowser.BackgroundBrowser("xdg-open"), True),
     ({"DISPLAY": ":0"}, "linux", webbrowser.Elinks("elinks"), False),  # UnixBrowser, foreground
