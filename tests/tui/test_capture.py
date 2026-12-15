@@ -263,7 +263,7 @@ async def test_N_on_subtask_refused_at_keypress():
 
 async def test_lane_header_plus_and_pending_rendering():
     app, _, _, store = make()
-    for state in ("sent", "unknown", "rejected", "acked"):
+    for state in ("sent", "unknown", "acked"):
         store.set_pending(PendingOp(op=new_op_id(), project_key="WEB", summary=f"S {state}",
                                     parent_key=None, state=state, key="WEB-1" if state == "acked" else None))
     async with app.run_test(size=(120, 40)) as pilot:
@@ -271,9 +271,127 @@ async def test_lane_header_plus_and_pending_rendering():
         text = lane_text(app, "WEB")
         head = text.splitlines()[0]
         assert head.rstrip().endswith("(0) [+]")
-        for marker in ("◌ creating…", "? outcome unknown", "r reconcile · x dismiss", "✗ rejected",
-                       "r edit · x dismiss", "acked WEB-1", "r retry"):
+        for marker in ("◌ creating…", "? outcome unknown", "r reconcile · x dismiss",
+                       "acked WEB-1", "r retry"):
             assert marker in text, marker
         await pilot.click("#lane-WEB", offset=(head.index("[+]") + 1, 0))
         await wait_for(pilot, lambda: editor(app) is not None)
         assert editor(app).border_title == "NEW · Task in WEB"
+
+
+# -- fix round 1 ----------------------------------------------------------------------------
+def console_input(app):
+    return app.query_one("#console-input")
+
+
+async def _submit_failing(pilot, app, fake, text="Keep me"):
+    fake.fail_next("create_issue", JbenchError(ExitCode.PERMISSION, "permission_denied", "no"))
+    await select(pilot, app, "DEMO-1")
+    await pilot.press("n", *text)
+    fake.delay = 0.5
+    await pilot.press("enter")
+
+
+async def test_failed_create_does_not_steal_focus_from_console_only_mode():
+    app, _, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await _submit_failing(pilot, app, fake)
+        await pilot.press("f2")
+        await settle(pilot)
+        assert app.focused is console_input(app)
+        await pilot.press(*"lis")
+        await wait_for(pilot, lambda: any("draft kept" in m for m in toasts(app)))
+        await pilot.press("t")
+        await settle(pilot)
+        assert app.focused is console_input(app) and console_input(app).value == "list"
+        assert editor(app) is None and board(app).drafts == {"lane:DEMO": "Keep me"}
+        assert "DEMO: create failed — draft kept, press n to edit" in toasts(app)
+
+
+async def test_failed_create_does_not_steal_focus_in_split_mode():
+    app, _, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await _submit_failing(pilot, app, fake)
+        await pilot.press("ctrl+t", *"ab")
+        await wait_for(pilot, lambda: any("draft kept" in m for m in toasts(app)))
+        await settle(pilot)
+        assert app.focused is console_input(app) and console_input(app).value == "ab"
+        assert editor(app) is None and board(app).drafts == {"lane:DEMO": "Keep me"}
+
+
+async def test_unknown_outcome_keeps_draft_without_reopening():
+    app, _, fake, store = make()
+    fake.create_outcome = "lost_after_create"
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await select(pilot, app, "DEMO-1")
+        await pilot.press("n", *"Maybe", "enter")
+        await wait_for(pilot, lambda: "? outcome unknown" in lane_text(app, "DEMO"))
+        await settle(pilot)
+        assert editor(app) is None and app.focused is board(app)
+        assert board(app).drafts == {"lane:DEMO": "Maybe"}
+        assert [p.state for p in store.pending()] == ["unknown"]
+
+
+async def test_store_updates_while_typing_keep_the_editor():
+    app, _, _, store = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await select(pilot, app, "DEMO-1")
+        await pilot.press("n", *"abc")
+        store.apply_issue(store.token(), mk(7, "New one", assignee=ME))
+        store.set_pending(PendingOp(op=new_op_id(), project_key="DEMO", summary="Other",
+                                    parent_key=None, state="sent"))
+        await settle(pilot)
+        await pilot.press("d")
+        ed = editor(app)
+        assert ed is not None and app.focused is ed and ed.value == "abcd"
+
+
+async def test_typed_console_line_does_not_drop_board_draft():
+    app, _, _, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await select(pilot, app, "DEMO-1")
+        await pilot.press("n", *"Same", "escape")
+        console_input(app).value = "add -p DEMO -- Same"
+        console_input(app).focus()
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: "DEMO-101" in log_text(app))
+        assert board(app).drafts == {"lane:DEMO": "Same"}
+
+
+async def test_editor_warns_when_text_matches_an_unknown_create():
+    app, _, _, store = make()
+    store.set_pending(PendingOp(op=new_op_id(), project_key="DEMO", summary="Lost", parent_key=None,
+                                state="unknown"))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await select(pilot, app, "DEMO-1")
+        await pilot.press("n", *"Los")
+        assert editor(app).border_subtitle == "enter create · esc keep · ctrl+u clear"
+        await pilot.press("t")
+        assert editor(app).border_subtitle == (
+            "an earlier create of this text has an unknown outcome — r to reconcile first")
+
+
+async def test_recover_drops_invalid_parent_and_reports_unreadable_log(monkeypatch):
+    app, ctx, _, store = make()
+    op = new_op_id()
+    ctx.actionlog().append(op, "create", "sent", project="DEMO", type="Task", parent="not a key",
+                           assignee="me", summary="Odd")
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await wait_for(pilot, lambda: store.pending())
+        assert store.pending()[0].parent_key is None
+    app2, ctx2, _, _ = make()
+
+    def boom():
+        raise OSError("permission denied \x1b[31m")
+    monkeypatch.setattr(ctx2, "actionlog", boom)
+    async with app2.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await wait_for(pilot, lambda: "could not read the action log: permission denied" in log_text(app2))
+        assert "\x1b" not in log_text(app2)

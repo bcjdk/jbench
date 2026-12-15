@@ -9,6 +9,7 @@ from textual.widgets import Input
 
 HINT = "enter create · esc keep · ctrl+u clear"  # no `tab fields` while D2 stands
 BUSY_NOTE = "console busy — try again when the current command finishes"
+UNKNOWN_NOTE = "an earlier create of this text has an unknown outcome — r to reconcile first"
 
 
 class CaptureEditor(Input):

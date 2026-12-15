@@ -19,7 +19,7 @@ from ..config import Config, UiSettings, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import apply_context, default_executor
-from ..links import PROJECT_RE
+from ..links import ISSUE_RE, PROJECT_RE, sanitize
 from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
 from ..results import ContextInfo, Message
 from ..store import BoardStore, PendingOp
@@ -401,10 +401,13 @@ class JbenchApp(App):
     async def _recover(self) -> None:
         """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create) become `?`
         cards and one console notice; nothing is ever resent."""
+        if self.ctx.config_or_none() is None:
+            return  # not initialised: there is no action log
         try:
             log = await asyncio.to_thread(self.ctx.actionlog)
             ops = await asyncio.to_thread(log.unresolved)
-        except Exception:  # noqa: BLE001 - no config / unreadable log: nothing to surface
+        except Exception as e:  # noqa: BLE001 - surfaced, never fatal
+            self.query_one(Console).log_line(f"could not read the action log: {sanitize(str(e))}")
             return
         if not ops:
             return
@@ -419,7 +422,7 @@ class JbenchApp(App):
             if r.action == "create" and r.op not in known and PROJECT_RE.fullmatch(proj):
                 self.store.set_pending(PendingOp(
                     op=r.op, project_key=proj, summary=f.get("summary", ""),
-                    parent_key=None if parent == "-" else parent, state="unknown"))
+                    parent_key=parent if ISSUE_RE.fullmatch(parent) else None, state="unknown"))
 
     def _open(self, ref: str) -> None:
         """Board, preview, menu and console-output opens all run `open REF` through the console

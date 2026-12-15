@@ -38,7 +38,7 @@ from jbench.tui.board_model import (
     rows,
     selected_issue,
 )
-from jbench.tui.capture import BUSY_NOTE, CaptureEditor
+from jbench.tui.capture import BUSY_NOTE, HINT, UNKNOWN_NOTE, CaptureEditor
 from jbench.tui.theme import role_styles
 
 SEP = " │ "
@@ -181,7 +181,6 @@ def _compact(card: CardModel, width: int, selected: bool, sel: Style,
 _PENDING = {
     "sent": ("pending", "◌ creating…", ""),
     "unknown": ("uncertain", "? outcome unknown", "r reconcile · x dismiss"),
-    "rejected": ("failed", "✗ rejected", "r edit · x dismiss"),
     "acked": ("uncertain", "acked {key}", "r retry"),
     "acked-inaccessible": ("muted", "✓ {key} created, not viewable", "x dismiss"),
 }
@@ -630,10 +629,22 @@ class Board(VerticalScroll, can_focus=True):
             self.view = replace(self.view, collapsed=self.view.collapsed - {lane_key})
         self._editor = ed = CaptureEditor(draft_key, lane_key, self._title(draft_key),
                                           self.drafts.get(draft_key, ""))
+        self._subtitle(ed)
         self.mount(ed)
         self._place_editor()
         self.call_after_refresh(self._place_editor, True)
         ed.focus()
+
+    def _subtitle(self, ed: CaptureEditor) -> None:
+        """Warn (never block) when this text already has a create with an unknown outcome."""
+        text = ed.value.strip()
+        dup = text and any(p.state == "unknown" and p.summary.strip() == text
+                           and self._draft_key(p) == ed.draft_key for p in self.store.pending())
+        ed.border_subtitle = UNKNOWN_NOTE if dup else HINT
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if isinstance(event.input, CaptureEditor):
+            self._subtitle(event.input)
 
     def _open_lane(self, key: str) -> None:
         if PROJECT_RE.fullmatch(key):
@@ -695,9 +706,16 @@ class Board(VerticalScroll, can_focus=True):
         if created:
             if self.drafts.get(key) == text:  # never drop text edited since the submit
                 del self.drafts[key]
-        elif reopen and error.code != ExitCode.UNKNOWN_OUTCOME and self._editor is None:
+        elif reopen and error.code != ExitCode.UNKNOWN_OUTCOME:
             self.drafts.setdefault(key, text)
-            self._open(key)
+            # Reopen only where the user already is: never pull focus out of the console,
+            # the filter or a hidden board (keystrokes would land in an invisible editor).
+            if self._editor is None and self.display and self.app.focused in (None, self):
+                self._open(key)
+            else:
+                kind, ref = key.split(":", 1)
+                self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "
+                            "to edit", severity="warning")
 
     def action_new_task(self) -> None:
         if self.selection is not None and self.selection.lane < len(self._lanes):
@@ -721,11 +739,8 @@ class Board(VerticalScroll, can_focus=True):
         if p is None:
             return
         key = self._draft_key(p)
-        if p.state == "rejected":
-            self.drafts.setdefault(key, p.summary)
-            self._open(key)
-        elif p.state in ("unknown", "acked"):
-            line = f"reconcile {p.op}"
+        if p.state in ("unknown", "acked"):
+            line = shlex.join(["reconcile", p.op])
             if self.run_line(line):
                 self._inflight[line] = (key, p.summary, False)
             else:
