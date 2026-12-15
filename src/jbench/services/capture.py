@@ -7,7 +7,7 @@ from collections import Counter
 from ..actionlog import ActionLog, new_op_id
 from ..config import Config, update_config
 from ..context import AppContext
-from ..errors import ExitCode, JbenchError, unknown_outcome
+from ..errors import Cancelled, ExitCode, JbenchError, unknown_outcome
 from ..links import issue_url, sanitize
 from ..requests import AddRequest, SubRequest
 from ..results import WriteResult
@@ -41,7 +41,8 @@ def classify(exc: BaseException) -> tuple[str, str, int]:
 
 
 # The exit code classify gives each logged `rejected` reason (anything else is 8).
-REJECTED_EXIT = {"auth": 4, "redirect": 4, "rate_limited": 11, "not_sent": 11}
+REJECTED_EXIT = {"auth": 4, "redirect": 4, "rate_limited": 11, "not_sent": 11,
+                 "permission_denied": 5, "not_found": 6, "conflict": 7}
 
 
 def _reject_reason(e: JbenchError) -> str:
@@ -81,6 +82,16 @@ async def _append(log: ActionLog, op: str, state: str, **fields: object) -> None
         raise
 
 
+async def _logged(log: ActionLog, op: str, state: str, res: WriteResult) -> bool:
+    """A line after Jira created the issue: if it cannot be written, keep the key (exit 12)."""
+    try:
+        await _append(log, op, state, key=res.key)
+        return True
+    except OSError:
+        res.warnings.append(f"created {res.key}; the action log could not be updated")
+        return False
+
+
 def _pending(ctx: AppContext, op: str, dest: Destination, summary: str, state, key=None,
              message: str = "") -> None:
     if ctx.store is not None:
@@ -110,20 +121,17 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
         raise _acked_error(op, key) from None
     except JbenchError as e:
         if e.code in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
-            await _append(log, op, "acked-inaccessible", key=key)
-            res.state = "acked-inaccessible"
             res.notes.append(f"{key} was created, but you cannot view it in Jira")
+            if await _logged(log, op, "acked-inaccessible", res):
+                res.state = "acked-inaccessible"
         else:
             res.warnings.append(f"{key} was created, but its details could not be read: "
                                 f"{sanitize(e.message)} — do not create it again")
-        if store is not None:
-            old = next((p for p in store.pending() if p.op == op), None)
-            if old is not None:
-                store.set_pending(old.model_copy(update={"state": res.state, "key": key}))
-        return res
+        return _keep_pending(store, res)
     if store is not None and issue.id != issue_id:  # retrieval retry acked by key: protect the real id
         store.note_ack(issue.id, at=acked_at)
-    await _append(log, op, "confirmed", key=key)
+    if not await _logged(log, op, "confirmed", res):
+        return _keep_pending(store, res)
     mine = issue.assignee_account_id == cfg.account_id
     res.state, res.project, res.project_name, res.assigned_to_me = (
         "confirmed", issue.project.key, issue.project.name, mine)
@@ -134,6 +142,13 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
         if mine:
             store.apply_issue(started, issue)
         store.drop_pending(op)
+    return res
+
+
+def _keep_pending(store, res: WriteResult) -> WriteResult:
+    old = next((p for p in store.pending() if p.op == res.op), None) if store is not None else None
+    if old is not None:
+        store.set_pending(old.model_copy(update={"state": res.state, "key": res.key}))
     return res
 
 
@@ -199,7 +214,7 @@ class CaptureService:
                 if "assignee" in errs:
                     if mode != "me":
                         raise _verbatim(e) from None
-                    mode = await self._assignee_fallback(ui, e)
+                    mode = await _rejected_on_cancel(self._assignee_fallback(ui, e))
                 named = [k for k in errs if k not in ("properties", "assignee")]
                 if named:
                     supplied = set(extra) | {"summary", "project", "issuetype", "parent"}
@@ -219,7 +234,7 @@ class CaptureService:
                     bad_names = [known[k].name if k in known else k for k in named if k not in ok]
                     if bad_names:
                         raise _unsupported(proj, bad_names) from None
-                    extra.update(await self._ask(ui, proj, type_id, more))
+                    extra.update(await _rejected_on_cancel(self._ask(ui, proj, type_id, more)))
                     extra_round = True
                 continue
             try:
@@ -281,6 +296,8 @@ class CaptureService:
                 raise JbenchError(ExitCode.AUTH, "identity_changed",
                                   "the jbench account changed before sending; nothing was sent — "
                                   "check the account and try again")
+            if ctx.identity_blocked:
+                raise JbenchError(ExitCode.AUTH, "identity_mismatch", ctx.identity_blocked)
             adapter = await ctx.adapter()
             log = await asyncio.to_thread(ctx.actionlog)
             try:
@@ -328,6 +345,15 @@ def _acked_error(op: str, key: str) -> JbenchError:
     return JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "acked",
                        f"{key} was created; its details were not retrieved — do not create it again",
                        op=op)
+
+
+async def _rejected_on_cancel(prompt):
+    """A prompt after a rejected send: cancelling it is the "Cancel" choice (exit 8), not 130."""
+    try:
+        return await prompt
+    except Cancelled:
+        raise JbenchError(ExitCode.REJECTED, "rejected",
+                          "cancelled — the earlier create was rejected; nothing was created") from None
 
 
 def _verbatim(e: JbenchError) -> JbenchError:

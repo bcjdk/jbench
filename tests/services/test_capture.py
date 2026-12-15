@@ -495,3 +495,63 @@ async def test_server_named_field_jbench_cannot_fill_stops_after_one_post(w):
     e = await w.fail(add(), ScriptedUi())
     assert (e.code, e.category) == (ExitCode.NEEDS_INPUT, "unsupported_fields") and "Reporter" in e.message
     assert len(w.creates()) == 1 and w.states() == ["sent", "rejected"]
+
+
+def _fail_append_on(log: ActionLog, *states):
+    orig = log.append
+
+    def append(op, action, state, **kw):
+        if state in states:
+            raise OSError(28, "No space left on device")
+        orig(op, action, state, **kw)
+    log.append = append
+
+
+@pytest.mark.parametrize("inaccessible", [False, True])
+async def test_log_failure_after_create_keeps_key_as_acked(w, inaccessible):
+    w = w()
+    w.ctx.store = store = BoardStore()
+    if inaccessible:
+        w.fake.fail_next("get_issue", JbenchError(ExitCode.PERMISSION, "permission_denied", "no"))
+    _fail_append_on(w.log, "confirmed", "acked-inaccessible")
+    r = await w.run(add())
+    assert (r.state, r.key, _exit_code(r)) == ("acked", "DEMO-1", 12)
+    assert "created DEMO-1; the action log could not be updated" in r.warnings
+    assert w.states() == ["sent", "acked"] and len(w.creates()) == 1
+    assert [(p.state, p.key) for p in store.pending()] == [("acked", "DEMO-1")]
+
+
+async def test_identity_blocked_between_resolve_and_send(w):
+    w = w()
+    orig = w.fake.create_fields
+
+    async def block(*a):
+        w.ctx.identity_blocked = "the token belongs to another account"
+        return await orig(*a)
+
+    w.fake.create_fields = block
+    e = await w.fail(add())
+    assert (e.code, e.category) == (ExitCode.AUTH, "identity_mismatch")
+    assert w.states() == [] and w.creates() == []
+
+
+@pytest.mark.parametrize("at", ["assignee", "fields"])
+async def test_cancelling_prompt_after_rejected_send_exits_rejected(w, at):
+    from jbench.errors import Cancelled
+    if at == "assignee":
+        w = w(reject_assignee_me={"DEMO"})
+    else:
+        w = w(required_server_fields={"DEMO": ["customfield_2"]},
+              fields={("DEMO", TASK.id): [fm("customfield_2", "Approver note", required=False)]})
+
+    class Ui(ScriptedUi):
+        async def choose(self, title, options):
+            raise Cancelled()
+
+        async def ask_fields(self, title, specs, values):
+            raise Cancelled()
+
+    e = await w.fail(add(), Ui())
+    assert (e.code, e.category) == (ExitCode.REJECTED, "rejected")
+    assert e.message == "cancelled — the earlier create was rejected; nothing was created"
+    assert w.states() == ["sent", "rejected"] and len(w.creates()) == 1

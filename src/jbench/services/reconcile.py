@@ -153,11 +153,18 @@ async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) ->
     req = (SubRequest(parent=parent, **common) if parent != "-"
            else AddRequest(project=f["project"], **common))
     sent_before = len(ctx.sent_ops)
+    warning = None
     try:
-        return await CaptureService(ctx).create(req, ui)
+        res = await CaptureService(ctx).create(req, ui)
     finally:
         if len(ctx.sent_ops) > sent_before:
             log = await asyncio.to_thread(ctx.actionlog)
-            await _append(log, op.op, "abandoned", reason="create_again")
-            if ctx.store is not None:
-                ctx.store.drop_pending(op.op)
+            try:
+                await _append(log, op.op, "abandoned", reason="create_again")
+                if ctx.store is not None:
+                    ctx.store.drop_pending(op.op)
+            except OSError:  # the old op stays unresolved; never lose the new create's result
+                warning = f"could not mark {op.op} as abandoned in the action log"
+    if warning:
+        res.warnings.append(warning)
+    return res

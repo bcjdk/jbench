@@ -308,3 +308,26 @@ async def test_truncated_search_never_offers_create_again(r):
     e = await r.reconcile_fails(OP_X, ui)
     assert e.code == ExitCode.UNKNOWN_OUTCOME and "create it again" not in ui.prompts[0].lower()
     assert r.creates() == []
+
+
+async def test_acked_retry_log_failure_keeps_key(r):
+    from tests.services.test_capture import _fail_append_on
+    r = r()
+    r.fake.fail_next("get_issue", JbenchError(ExitCode.NETWORK, "network", "could not connect"))
+    acked = await r.run(add())
+    _fail_append_on(r.log, "confirmed")
+    res = await r.run(ReconcileRequest(op=acked.op))
+    assert (res.state, res.key) == ("acked", "DEMO-1")
+    assert "created DEMO-1; the action log could not be updated" in res.warnings
+    assert len(r.creates()) == 1 and r.states() == ["sent", "acked"]
+
+
+async def test_create_again_keeps_new_result_when_abandon_cannot_be_logged(r):
+    from tests.services.test_capture import _fail_append_on
+    r = r()
+    r.sent(summary="Draft rollback steps")
+    _fail_append_on(r.log, "abandoned")
+    res = await r.reconcile(OP_X, ScriptedUi(choices=[0]))
+    assert (res.state, res.key) == ("confirmed", "DEMO-1") and len(r.creates()) == 1
+    assert f"could not mark {OP_X} as abandoned in the action log" in res.warnings
+    assert [o.op for o in r.log.unresolved()] == [OP_X]

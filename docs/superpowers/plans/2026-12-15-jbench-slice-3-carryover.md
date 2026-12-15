@@ -45,3 +45,4 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - README screenshots (`docs/screenshots/`) may need regenerating now that lanes show `[+]` and pending cards.
 - Optional fields at capture time (D2), with a CLI `--field` for parity.
 - Before any claim in release notes: a human-approved live check of capture (create, unknown-outcome reconcile, required fields) must move V09, V10, V13, V26–V30 from `assumed` to `verified-live`.
+  - In that check, verify how Jira Cloud rejects an unsupported `properties` payload on create (`errors["properties"]` vs `errorMessages`); FakeJira assumes `errors["properties"]` (register V09).

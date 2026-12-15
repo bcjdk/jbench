@@ -222,7 +222,8 @@ def test_interrupted_after_rejected_send_exits_8():
 
 
 @pytest.mark.parametrize("reason,code", [("auth", 4), ("redirect", 4), ("rate_limited", 11),
-                                         ("permission_denied", 8), ("properties_unsupported", 8)])
+                                         ("permission_denied", 5), ("not_found", 6), ("conflict", 7),
+                                         ("properties_unsupported", 8)])
 def test_interrupted_rejected_exit_follows_classify(reason, code):
     from jbench.cli.main import _interrupted_write
     ctx = mkctx(fake())()
@@ -268,3 +269,20 @@ def test_reconcile_command_non_interactive_exit10_with_candidates(capsys, monkey
     assert (err["op"], err["candidates"]) == ("0123456789ABC", ["DEMO-7"])
     assert main(["reconcile", "0123456789ABF"], mkctx(f)) == 6
     assert main(["reconcile", "bad"], mkctx(f)) == 2
+
+
+def test_add_confirmed_log_failure_exits_12_with_key(capsys, monkeypatch):
+    f = fake()
+    orig = ActionLog.append
+
+    def append(self, op, action, state, **kw):
+        if state == "confirmed":
+            raise OSError(28, "No space left on device")
+        orig(self, op, action, state, **kw)
+
+    monkeypatch.setattr(ActionLog, "append", append)
+    assert main(["add", "-p", "DEMO", "X", "--json"], mkctx(f)) == 12
+    out = capsys.readouterr()
+    assert json.loads(out.out)["key"] == "DEMO-6"
+    assert "created DEMO-6; the action log could not be updated" in out.err
+    assert len([c for c in f.calls if c[0] == "create_issue"]) == 1

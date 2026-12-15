@@ -95,6 +95,10 @@ board). The issue may or may not exist, so do not run the same `add` again.
 An acknowledged create whose follow-up read failed (exit 12) already has a key;
 `reconcile` just retries the read. Never retry a create blindly.
 
+`jbench add --new-despite-unknown OP ...` (or `sub`) skips the duplicate check
+for operation OP and sends a new create (OP itself stays unresolved). Use it only
+after `jbench reconcile OP` found no matching issue.
+
 ## jbench says a project needs fields it can't fill
 
 Some projects require fields (teams, user pickers, custom types) that jbench
