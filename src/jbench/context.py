@@ -60,6 +60,7 @@ class AppContext:
         self.identity_verified = False  # the token's account matched the config (GET /myself)
         self.generation = 0  # bumped by every reset(): a write refuses to send across one (D7)
         self.store: BoardStore | None = None  # the TUI's board store; None in the CLI
+        self.sent_ops: list[str] = []  # creates whose `sent` line landed (CLI interrupt reporting)
         # session metadata caches for capture (cleared by reset())
         self.type_cache: dict[str, list[IssueTypeMeta]] = {}
         self.field_cache: dict[tuple[str, str], list[FieldMeta]] = {}

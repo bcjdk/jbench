@@ -103,3 +103,107 @@ def test_sigint_during_create_exits_10(capsys):
     states = [ActionLog.parse(ln)["state"] for ln in log().lines(10)]
     assert states == ["sent", "unknown"]
     assert err["op"] == ActionLog.parse(log().lines(10)[0])["op"]
+
+
+def _kill_when(events, f=None):
+    """Deliver SIGINT to the main thread (like Ctrl-C) once each event fires."""
+    main_thread = threading.main_thread().ident
+
+    def run():
+        for ev in events:
+            if not ev.wait(10):
+                return
+            time.sleep(0.05)
+            signal.pthread_kill(main_thread, signal.SIGINT)
+
+    t = threading.Thread(target=run)
+    t.start()
+    return t
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_kill"), reason="POSIX signals")
+def test_sigint_during_close_keeps_confirmed_result(capsys):
+    f = fake()
+    closing = threading.Event()
+
+    async def slow_close():
+        closing.set()
+        await asyncio.sleep(30)
+
+    f.aclose = slow_close
+    t = _kill_when([closing])
+    try:
+        code = main(["add", "-p", "DEMO", "X", "--json"], mkctx(f))
+    finally:
+        t.join()
+    assert code == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["state"], out["key"]) == ("confirmed", "DEMO-6")
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_kill"), reason="POSIX signals")
+def test_double_sigint_during_unknown_append_exits_10(capsys, monkeypatch):
+    f = fake()
+    started, appending = threading.Event(), threading.Event()
+
+    async def slow(fields, properties):
+        started.set()
+        await asyncio.sleep(30)
+
+    f.create_issue = slow
+    orig = ActionLog.append
+
+    def slow_append(self, op, action, state, **kw):
+        if state == "unknown":
+            appending.set()
+            time.sleep(0.3)
+        orig(self, op, action, state, **kw)
+
+    monkeypatch.setattr(ActionLog, "append", slow_append)
+    t = _kill_when([started, appending])
+    try:
+        code = main(["add", "-p", "DEMO", "X", "--json"], mkctx(f))
+    finally:
+        t.join()
+    assert code == 10
+    err = json.loads(capsys.readouterr().err)["error"]
+    op = ActionLog.parse(log().lines(10)[0])["op"]
+    assert err["category"] == "unknown_outcome" and err["op"] == op and f"jbench reconcile {op}" in err["message"]
+    assert [ActionLog.parse(ln)["state"] for ln in log().lines(10)] == ["sent", "unknown"]
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_kill"), reason="POSIX signals")
+def test_sigint_during_retrieval_reports_acked_with_key(capsys, monkeypatch):
+    f = fake()
+    reading = threading.Event()
+
+    async def slow_get(key):
+        reading.set()
+        await asyncio.sleep(30)
+
+    f.get_issue = slow_get
+    t = _kill_when([reading])
+    try:
+        code = main(["add", "-p", "DEMO", "X", "--json"], mkctx(f))
+    finally:
+        t.join()
+    assert code == 12
+
+
+def test_interrupted_write_maps_last_logged_state():
+    from jbench.cli.main import _exit_code, _interrupted_write
+    ctx = mkctx(fake())()
+    assert _interrupted_write(ctx) is None
+    op = "0123456789ABC"
+    ctx.sent_ops.append(op)
+    log().append(op, "create", "sent", project="DEMO", assignee="default", summary="X")
+    assert _interrupted_write(ctx).code == 10
+    for state, code in (("acked", 12), ("confirmed", 0)):
+        log().append(op, "create", state, key="DEMO-6")
+        r = _interrupted_write(ctx)
+        assert (r.state, r.key, r.assignee, _exit_code(r)) == (state, "DEMO-6", "default", code)
+        assert r.url == "https://example.atlassian.net/browse/DEMO-6"
+    log().append("0123456789ABD", "create", "sent", project="DEMO")
+    log().append("0123456789ABD", "create", "rejected", reason="rejected")
+    ctx.sent_ops.append("0123456789ABD")
+    assert _interrupted_write(ctx) is None

@@ -397,12 +397,51 @@ async def test_recent_and_relevant_feed_the_picker(w):
 
 
 async def test_confirm_helper_order(w):
-    w = w()
+    from tests.helpers import mk
+    w = w(issues=[mk(7, assignee=ME)])
     w.ctx.store = store = BoardStore()
-    await w.run(add())
-    r = await capture.confirm(w.ctx, "OPZZZZZZZZZZZ", "10100", "DEMO-1")
-    assert r.state == "confirmed" and w.lines()[-1]["state"] == "confirmed"
-    assert [i.key for i in store.issues()] == ["DEMO-1"]
+    calls = []
+
+    def spy(obj, name):
+        orig = getattr(obj, name)
+
+        def f(*a, **kw):
+            calls.append(name if name != "append" else a[2])
+            return orig(*a, **kw)
+        setattr(obj, name, f)
+
+    for obj, name in ((store, "note_ack"), (store, "token"), (store, "apply_issue"), (w.log, "append")):
+        spy(obj, name)
+    orig_get = w.fake.get_issue
+
+    async def get_issue(key):
+        calls.append("get_issue")
+        return await orig_get(key)
+
+    w.fake.get_issue = get_issue
+    r = await capture.confirm(w.ctx, OP_X, "7", "DEMO-7")
+    assert calls == ["note_ack", "token", "get_issue", "confirmed", "apply_issue"]
+    assert r.state == "confirmed" and [i.key for i in store.issues()] == ["DEMO-7"]
+
+
+@pytest.mark.parametrize("failing", ["acked", "rejected", "unknown"])
+async def test_outcome_line_write_failure_is_unknown(w, failing):
+    w = w()
+    if failing == "rejected":
+        w.fake.fail_next("create_issue", E(ExitCode.PERMISSION, "permission_denied"))
+    elif failing == "unknown":
+        w.fake.fail_next("create_issue", RuntimeError("boom"))
+    orig = w.log.append
+
+    def append(op, action, state, **kw):
+        if state == failing:
+            raise OSError("disk full")
+        orig(op, action, state, **kw)
+
+    w.log.append = append
+    e = await w.fail(add())
+    assert e.code == ExitCode.UNKNOWN_OUTCOME and e.extra["op"] == w.lines()[0]["op"]
+    assert w.states() == ["sent"] and not w.ctx.write_lock.locked()
 
 
 async def test_cancel_during_retrieval_is_acked_not_interrupted(w):

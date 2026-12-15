@@ -48,6 +48,20 @@ def _reject_reason(e: JbenchError) -> str:
     return ",".join(parts)
 
 
+async def _outcome(log: ActionLog, op: str, state: str, **fields: object) -> None:
+    """An outcome line that cannot be written leaves the op `sent` in the log: report it unknown."""
+    try:
+        await _append(log, op, state, **fields)
+    except OSError:
+        raise _unknown(op) from None
+
+
+def _unknown(op: str) -> JbenchError:
+    err = unknown_outcome(op)
+    err.extra["op"] = op
+    return err
+
+
 async def _append(log: ActionLog, op: str, state: str, **fields: object) -> None:
     """Append off the loop; a cancellation while appending still waits for the line to land."""
     fut = asyncio.ensure_future(asyncio.to_thread(log.append, op, "create", state, **fields))
@@ -219,9 +233,7 @@ class CaptureService:
                     f"An earlier create of this task has an unknown outcome (op {r.op}). "
                     "Create another anyway?"):
                 continue
-            err = unknown_outcome(r.op)
-            err.extra["op"] = r.op
-            raise err
+            raise _unknown(r.op)
 
     async def _ask(self, ui: Ui, proj: str, type_id: str,
                    specs: list[FieldSpec]) -> dict[str, object]:
@@ -269,6 +281,7 @@ class CaptureService:
             except asyncio.CancelledError:  # the line landed, the POST never started
                 await _append(log, op, "rejected", reason="not_sent")
                 raise
+            ctx.sent_ops.append(op)
             _pending(ctx, op, dest, summary, "sent")
             try:
                 result = await adapter.create_issue(
@@ -277,18 +290,17 @@ class CaptureService:
                 state, reason, _ = classify(e)
                 if state == "rejected" and isinstance(e, JbenchError):
                     reason = _reject_reason(e) or reason
-                await _append(log, op, state, reason=reason)
                 if state == "unknown":
                     _pending(ctx, op, dest, summary, "unknown", message="outcome unknown")
-                    err = unknown_outcome(op)
-                    err.extra["op"] = op
-                    raise err from None
+                await _outcome(log, op, state, reason=reason)
+                if state == "unknown":
+                    raise _unknown(op) from None
                 if ctx.store is not None:
                     ctx.store.drop_pending(op)
                 raise
             issue_id, key = result
             try:
-                await _append(log, op, "acked", key=key)
+                await _outcome(log, op, "acked", key=key)
             except asyncio.CancelledError:
                 raise _acked_error(op, key) from None
             _pending(ctx, op, dest, summary, "acked", key=key)
