@@ -9,6 +9,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from .errors import ExitCode, JbenchError
 from .links import sanitize
 
@@ -28,6 +30,19 @@ def new_op_id(clock: Callable[[], datetime] = _utcnow) -> str:
     ms = int(clock().timestamp() * 1000)
     head = "".join(_B32[(ms >> s) & 31] for s in range(40, -1, -5))  # 9 chars, 45 bits of ms
     return head + "".join(secrets.choice(_B32) for _ in range(4))
+
+
+OP_RE = re.compile(f"[{_B32}]{{13}}")
+
+
+class OpRecord(BaseModel):
+    """Merged view of every line of one operation; the last value of each field wins."""
+    op: str
+    action: str
+    state: str
+    fields: dict[str, str]
+    first_ts: str
+    last_ts: str
 
 
 def _val(v: object) -> str:
@@ -120,13 +135,42 @@ class ActionLog:
     def lines(self, limit: int) -> list[str]:
         return self._all()[-limit:] if limit > 0 else []
 
-    def _unresolved(self, lines: list[str]) -> list[str]:
-        last: dict[str, str] = {}
+    def _ops(self, lines: list[str]) -> dict[str, OpRecord]:
+        out: dict[str, OpRecord] = {}
         for ln in lines:
             d = self.parse(ln)
-            if "op" in d:
-                last[d["op"]] = d.get("state", "")
-        return [op for op, st in last.items() if st in _OPEN]
+            op = d.get("op")
+            if not op:
+                continue
+            ts = d.pop("ts")
+            for k in ("op", "action", "state"):
+                d.setdefault(k, "")
+            r = out.get(op)
+            if r is None:
+                out[op] = OpRecord(op=op, action=d.pop("action"), state=d.pop("state"),
+                                   fields={k: v for k, v in d.items() if k != "op"},
+                                   first_ts=ts, last_ts=ts)
+            else:
+                r.action = d.pop("action") or r.action
+                r.state = d.pop("state") or r.state
+                r.fields.update({k: v for k, v in d.items() if k != "op"})
+                r.last_ts = ts
+        return out
+
+    def operations(self) -> dict[str, OpRecord]:
+        with _lock(self.path):
+            return self._ops(self._all())
+
+    def unresolved(self) -> list[OpRecord]:
+        return [r.model_copy(update={"state": "unknown"})
+                for r in self.operations().values() if r.state in _OPEN]
+
+    def keys_of_other_ops(self, exclude_op: str) -> set[str]:
+        return {r.fields["key"] for o, r in self.operations().items()
+                if o != exclude_op and "key" in r.fields}
+
+    def _unresolved(self, lines: list[str]) -> list[str]:
+        return [op for op, r in self._ops(lines).items() if r.state in _OPEN]
 
     def unresolved_ops(self) -> list[str]:
         return self._unresolved(self._all())

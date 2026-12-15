@@ -8,7 +8,7 @@ from collections.abc import Callable
 from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError
 from ..executor import default_executor
-from ..results import DoctorReport, IssueList
+from ..results import DoctorReport, IssueList, WriteResult
 from ..ui import TtyUi
 from .commands import check_scope, parse_line, wants_json
 from .render import render, render_error, render_target, render_warnings
@@ -19,6 +19,8 @@ def _exit_code(result) -> int:
         return ExitCode.PARTIAL
     if isinstance(result, DoctorReport):
         return result.exit_code
+    if isinstance(result, WriteResult) and result.state in ("acked", "acked-inaccessible"):
+        return ExitCode.ACKED_DETAILS_UNAVAILABLE
     return ExitCode.OK
 
 

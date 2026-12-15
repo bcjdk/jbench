@@ -1,5 +1,8 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
+from .actionlog import OpRecord
 from .errors import ExitCode
 from .models import Identity, Issue, Project
 
@@ -64,5 +67,26 @@ class Message(BaseModel):
     text: str
 
 
+class WriteResult(BaseModel):
+    op: str
+    state: str
+    key: str | None
+    url: str | None
+    project: str
+    assignee: Literal["me", "default", "none"]
+    assigned_to_me: bool | None = None
+    notes: list[str] = []
+    warnings: list[str] = []
+
+
+class PendingList(BaseModel):
+    ops: list[OpRecord]
+
+
+class Candidates(BaseModel):
+    op: str
+    issues: list[Issue]
+
+
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
-          | InitDone | HelpText | Message)
+          | InitDone | HelpText | Message | WriteResult | PendingList | Candidates)

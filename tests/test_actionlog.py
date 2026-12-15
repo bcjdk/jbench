@@ -216,3 +216,37 @@ def test_actionlog_file_and_dir_modes(tmp_path):
     log.path.chmod(0o644)  # loosened outside jbench: tightened again on the next open
     log.append("0000000000001", "identity", "verified")
     assert stat.S_IMODE(log.path.stat().st_mode) == 0o600
+
+
+def test_operations_merge_last_wins(tmp_path):
+    log = mk(tmp_path)
+    log.append("OPA", "create", "sent", project="DEMO", summary="x y")
+    log.append("OPA", "create", "acked", key="DEMO-1")
+    log.append("OPA", "create", "confirmed", key="DEMO-2")
+    log.append("OPB", "create", "sent", project="OPS")
+    ops = log.operations()
+    a = ops["OPA"]
+    assert (a.state, a.action, a.fields["key"], a.fields["project"], a.fields["summary"]) == (
+        "confirmed", "create", "DEMO-2", "DEMO", "x y")
+    assert a.first_ts == a.last_ts == "2026-12-13T17:02:11Z"
+    assert log.keys_of_other_ops("OPA") == set()
+    assert log.keys_of_other_ops("OPB") == {"DEMO-2"}
+
+
+def test_unresolved_reports_sent_as_unknown_and_skips_abandoned(tmp_path):
+    log = mk(tmp_path)
+    log.append("S", "create", "sent", project="DEMO")
+    log.append("U", "create", "sent")
+    log.append("U", "create", "unknown")
+    log.append("A", "create", "sent")
+    log.append("A", "create", "abandoned")
+    log.append("C", "create", "sent")
+    log.append("C", "create", "confirmed", key="DEMO-3")
+    assert {r.op: r.state for r in log.unresolved()} == {"S": "unknown", "U": "unknown"}
+    assert sorted(log.unresolved_ops()) == ["S", "U"]
+
+
+def test_op_re_matches_new_op_id():
+    from jbench.actionlog import OP_RE
+    assert OP_RE.fullmatch(new_op_id())
+    assert not OP_RE.fullmatch("short") and not OP_RE.fullmatch("I" * 13)
