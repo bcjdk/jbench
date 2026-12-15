@@ -166,8 +166,10 @@ class ActionLog:
                 for r in self.operations().values() if r.state in _OPEN]
 
     def keys_of_other_ops(self, exclude_op: str) -> set[str]:
-        return {r.fields["key"] for o, r in self.operations().items()
-                if o != exclude_op and "key" in r.fields}
+        """Every key= any other operation ever logged (raw lines, not the last-wins merge)."""
+        with _lock(self.path):
+            lines = [self.parse(ln) for ln in self._all()]
+        return {d["key"] for d in lines if d.get("op") not in (None, exclude_op) and d.get("key")}
 
     def _unresolved(self, lines: list[str]) -> list[str]:
         return [op for op, r in self._ops(lines).items() if r.state in _OPEN]

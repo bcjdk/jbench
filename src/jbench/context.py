@@ -63,6 +63,8 @@ class AppContext:
         # session metadata caches for capture (cleared by reset())
         self.type_cache: dict[str, list[IssueTypeMeta]] = {}
         self.field_cache: dict[tuple[str, str], list[FieldMeta]] = {}
+        # field values the user entered per (project, issuetype id), pre-filled on the next ask
+        self.field_values: dict[tuple[str, str], dict[str, str | list[str]]] = {}
         self.working_context, self.context_error = _env_context(env)
 
     def _block(self, message: str) -> None:

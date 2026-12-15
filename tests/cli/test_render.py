@@ -164,12 +164,17 @@ def test_write_result_json_shape_no_escapes():
 
 
 def test_write_result_human_links_and_notes():
-    out = render(_wr(notes=["Assigned to someone else"]), "human", SITE, True)
+    out = render(_wr(notes=["Assigned to someone else"], project_name="Demo Platform"), "human", SITE, True)
     assert sorted(m.group(1) for m in OSC.finditer(out)) == [
-        f"https://{SITE}/browse/DEMO", f"https://{SITE}/browse/DEMO-146"]
+        f"https://{SITE}/browse/DEMO", f"https://{SITE}/browse/DEMO", f"https://{SITE}/browse/DEMO-146"]
     plain = OSC.sub(lambda m: m.group(2), out)
-    assert plain.splitlines() == ["Created DEMO-146 in DEMO", "Assigned to someone else"]
+    assert plain.splitlines() == ["Created DEMO-146 in DEMO Demo Platform", "Assigned to someone else"]
+    assert "Demo Platform" not in render(_wr(project_name="Demo Platform"), "json", SITE, False)
     assert "\x1b" not in render(_wr(), "human", SITE, False)
+
+
+def test_write_result_json_url_without_site_uses_result_url():
+    assert json.loads(render(_wr(), "json", None, False))["url"] == f"https://{SITE}/browse/DEMO-146"
 
 
 def test_write_result_warnings_rendered_sanitized():

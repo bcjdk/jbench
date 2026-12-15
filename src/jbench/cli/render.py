@@ -118,7 +118,8 @@ def _json(result: Result, site: str | None) -> str:
                            "url": site and project_url(site, p.key)} for p in result.projects]}
     elif isinstance(result, WriteResult):
         d = {"op": result.op, "state": result.state, "key": result.key and sanitize(result.key),
-             "url": result.key and site and issue_url(site, result.key) or None,
+             "url": (issue_url(site, result.key) if site and result.key else None)
+             or (result.url and sanitize(result.url)),
              "project": sanitize(result.project), "assignee": result.assignee}
     else:
         d = _clean(result.model_dump(mode="json"))
@@ -171,6 +172,8 @@ def _human_detail(i: Issue, site, links) -> str:
 
 def _human_write(r: WriteResult, site, links) -> str:
     proj = _link(site, links, project_url, r.project, sanitize(r.project))
+    if r.project_name:
+        proj += " " + _link(site, links, project_url, r.project, sanitize(r.project_name))
     if r.key:
         head = f"Created {_link(site, links, issue_url, r.key, sanitize(r.key))} in {proj}"
     else:

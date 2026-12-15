@@ -230,7 +230,7 @@ def test_operations_merge_last_wins(tmp_path):
         "confirmed", "create", "DEMO-2", "DEMO", "x y")
     assert a.first_ts == a.last_ts == "2026-12-13T17:02:11Z"
     assert log.keys_of_other_ops("OPA") == set()
-    assert log.keys_of_other_ops("OPB") == {"DEMO-2"}
+    assert log.keys_of_other_ops("OPB") == {"DEMO-1", "DEMO-2"}  # every key ever logged, not last-wins
 
 
 def test_unresolved_reports_sent_as_unknown_and_skips_abandoned(tmp_path):

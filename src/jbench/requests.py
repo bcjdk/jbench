@@ -1,9 +1,13 @@
+import re
 from typing import ClassVar, Literal
 
 from pydantic import BaseModel, field_validator
 
+from .actionlog import OP_RE
 from .errors import ExitCode, JbenchError
-from .links import ISSUE_RE, PROJECT_RE
+from .links import ISSUE_RE, PROJECT_RE, sanitize
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class CommandRequest(BaseModel):
@@ -21,6 +25,56 @@ class ShowRequest(CommandRequest):
         key = v.strip().upper()
         if not ISSUE_RE.fullmatch(key):
             raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {v!r}")
+        return key
+
+
+def _summary(v: str) -> str:
+    s = v.strip()
+    if not 1 <= len(s) <= 255 or _CONTROL.search(s):
+        raise JbenchError(ExitCode.USAGE, "invalid_summary",
+                          "the summary must be 1–255 characters on one line, without control characters")
+    return s
+
+
+def _op(v: str | None) -> str | None:
+    if v is None:
+        return None
+    op = v.strip().upper()
+    if not OP_RE.fullmatch(op):
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid operation id: {sanitize(v)!r}")
+    return op
+
+
+class _CreateRequest(CommandRequest):
+    needs = "write"
+    summary: str
+    type: str | None = None
+    assignee: Literal["me", "default", "none"] = "me"
+    new_despite_unknown: str | None = None
+
+    _v_summary = field_validator("summary")(_summary)
+    _v_op = field_validator("new_despite_unknown")(_op)
+
+
+class AddRequest(_CreateRequest):
+    project: str | None = None
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+
+class SubRequest(_CreateRequest):
+    parent: str
+
+    @field_validator("parent")
+    @classmethod
+    def _parent(cls, v: str) -> str:
+        key = v.strip().upper()
+        if not ISSUE_RE.fullmatch(key):
+            raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
         return key
 
 

@@ -6,6 +6,7 @@ from . import config as config_mod
 from .context import AppContext
 from .errors import ExitCode, JbenchError
 from .requests import (
+    AddRequest,
     CacheClearRequest,
     CommandRequest,
     DoctorRequest,
@@ -19,6 +20,7 @@ from .requests import (
     ProjectsRequest,
     SearchRequest,
     ShowRequest,
+    SubRequest,
     VersionRequest,
 )
 from .results import IssueList, LogLines, Message, ProjectList, Result
@@ -136,6 +138,11 @@ async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
         await ctx.reset()  # never keep using the previous identity's config, adapter or log
 
 
+async def _capture(req: AddRequest | SubRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.capture import CaptureService
+    return await CaptureService(ctx).create(req, ui)
+
+
 async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.logout import logout
     return await logout(req, ctx, ui)
@@ -156,4 +163,6 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(InitRequest, _init)
     ex.register(DoctorRequest, _doctor)
     ex.register(LogoutRequest, _logout)
+    ex.register(AddRequest, _capture)
+    ex.register(SubRequest, _capture)
     return ex

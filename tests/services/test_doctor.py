@@ -134,3 +134,15 @@ async def test_doctor_oserror_is_failed_check(monkeypatch):
     files = r.checks[-1]
     assert files.name == "files" and not files.ok and "permission denied" in files.detail
     assert r.exit_code == ExitCode.INTERNAL
+
+
+async def test_doctor_clears_create_properties_for_reprobe():
+    from jbench.config import load_config, save_config
+    c = cfg().model_copy(update={"capabilities": {"done_window_field": True, "create_properties": False}})
+    save_config(c)
+    ctx = make_ctx(config=c)
+    r = await DoctorService(ctx).run()
+    assert r.exit_code == ExitCode.OK
+    assert "create_properties" not in ctx.require_config().capabilities
+    assert load_config().capabilities == {"done_window_field": True}
+    assert "re-probed" in r.checks[3].detail

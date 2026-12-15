@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .actionlog import OpRecord
 from .errors import ExitCode
@@ -73,6 +73,7 @@ class WriteResult(BaseModel):
     key: str | None
     url: str | None
     project: str
+    project_name: str = Field("", exclude=True)  # human output only, never JSON
     assignee: Literal["me", "default", "none"]
     assigned_to_me: bool | None = None
     notes: list[str] = []
