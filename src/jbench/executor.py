@@ -15,15 +15,17 @@ from .requests import (
     ListRequest,
     LogClearRequest,
     LogoutRequest,
+    LogPendingRequest,
     LogRequest,
     OpenRequest,
     ProjectsRequest,
+    ReconcileRequest,
     SearchRequest,
     ShowRequest,
     SubRequest,
     VersionRequest,
 )
-from .results import IssueList, LogLines, Message, ProjectList, Result
+from .results import IssueList, LogLines, Message, PendingList, ProjectList, Result
 from .services.workload import WorkloadService
 from .ui import Ui
 
@@ -106,6 +108,16 @@ async def _log(req: LogRequest, ctx: AppContext, ui: Ui) -> Result:
     return LogLines(lines=await asyncio.to_thread(log.lines, req.limit))
 
 
+async def _log_pending(req: LogPendingRequest, ctx: AppContext, ui: Ui) -> Result:
+    log = await asyncio.to_thread(ctx.actionlog)
+    return PendingList(ops=await asyncio.to_thread(log.unresolved))
+
+
+async def _reconcile(req: ReconcileRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services import reconcile
+    return await reconcile.run(req.op, ctx, ui)
+
+
 async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
     log = await asyncio.to_thread(ctx.actionlog)
     await asyncio.to_thread(log.clear, req.force)
@@ -158,6 +170,8 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(VersionRequest, _version)
     ex.register(LogRequest, _log)
     ex.register(LogClearRequest, _log_clear)
+    ex.register(LogPendingRequest, _log_pending)
+    ex.register(ReconcileRequest, _reconcile)
     ex.register(CacheClearRequest, _cache_clear)
     ex.register(HistoryClearRequest, _history_clear)
     ex.register(InitRequest, _init)

@@ -1,0 +1,146 @@
+"""Reconcile creates whose outcome is unknown (§6.5): an op is confirmed only by its `jbench.op`
+marker or by the user's explicit pick, and is never created again without being asked."""
+import asyncio
+import math
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+
+from ..actionlog import OpRecord
+from ..context import AppContext
+from ..errors import ExitCode, JbenchError
+from ..links import PROJECT_RE, sanitize
+from ..models import Issue
+from ..requests import AddRequest, SubRequest
+from ..results import Message, Result, WriteResult
+from ..ui import Ui
+from .capture import MARKER, CaptureService, _append, confirm
+
+DELAYS: tuple[float, ...] = (0, 10, 10, 10)  # ~30 s for Jira's search index to catch up
+_PAGES = 2
+_TS = "%Y-%m-%dT%H:%M:%SZ"
+_CREATE_AGAIN = "None of these — create it again"
+
+
+def window_jql(project: str, sent_ts: str, now: datetime) -> str:
+    """Relative window: an absolute date would be read in the user's Jira profile timezone."""
+    sent = datetime.strptime(sent_ts, _TS).replace(tzinfo=UTC)
+    n = math.ceil(max((now - sent).total_seconds(), 0) / 60) + 2
+    return (f"project = {project} AND creator = currentUser() AND created >= -{n}m "
+            "ORDER BY created DESC")
+
+
+async def run(op_id: str, ctx: AppContext, ui: Ui) -> Result:
+    """`reconcile OP`: look the op up in the action log and do what its state allows."""
+    log = await asyncio.to_thread(ctx.actionlog)
+    r = (await asyncio.to_thread(log.operations)).get(op_id)
+    if r is None:
+        raise JbenchError(ExitCode.NOT_FOUND, "not_found", f"no operation {op_id} in the action log")
+    if r.action != "create":
+        raise JbenchError(ExitCode.USAGE, "usage",
+                          f"operation {op_id} is a {sanitize(r.action)} event, not a create")
+    if r.state in ("sent", "unknown", "acked"):
+        return await reconcile(r, ctx=ctx, ui=ui)
+    return Message(text=f"operation {op_id} is already {sanitize(r.state)} "
+                        f"({sanitize(r.fields.get('key', '-'))})")
+
+
+async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
+                    sleep: Callable[[float], object] = asyncio.sleep,
+                    delays: Sequence[float] | None = None,
+                    now: Callable[[], datetime] | None = None) -> WriteResult:
+    f = op.fields
+    assignee = f.get("assignee", "me")
+    assignee = assignee if assignee in ("me", "default", "none") else "me"
+    if op.state == "acked":  # key known: retry retrieval only, never resubmit
+        # ponytail: the log keeps the key, not the issue id; the key stands in for note_ack
+        return await confirm(ctx, op.op, f["key"], f["key"], assignee)
+    project = f.get("project", "")
+    if not PROJECT_RE.fullmatch(project):
+        raise JbenchError(ExitCode.INTERNAL, "internal",
+                          f"operation {op.op} has no valid project in the action log")
+    adapter = await ctx.adapter()
+    log = await asyncio.to_thread(ctx.actionlog)
+    others = await asyncio.to_thread(log.keys_of_other_ops, op.op)
+    clock = now or (lambda: datetime.now(UTC))
+    seen: dict[str, Issue] = {}
+    for d in DELAYS if delays is None else delays:
+        await sleep(d)
+        jql = window_jql(project, op.first_ts, clock())
+        found: list[Issue] = []
+        token = None
+        for _ in range(_PAGES):  # ponytail: 200 newest creations per poll; page on if users outrun it
+            page = await adapter.search(jql, token, 100)
+            found += page.issues
+            if page.is_last or not page.next_page_token:
+                break
+            token = page.next_page_token
+        for i in found:
+            if i.key in others or i.key in seen:
+                continue
+            seen[i.key] = i
+            try:
+                mark = await adapter.get_issue_property(i.key, MARKER)
+            except JbenchError as e:
+                if e.code in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
+                    continue
+                raise
+            if isinstance(mark, dict) and mark.get("op") == op.op:
+                await _append(log, op.op, "acked", key=i.key, reason="marker")
+                return await confirm(ctx, op.op, i.id, i.key, assignee)
+
+    # Summary/parent only rank what the marker could not prove; they never confirm.
+    summary, parent = f.get("summary", ""), f.get("parent", "-")
+    cands = sorted(seen.values(), key=lambda i: (
+        sanitize(i.summary) != summary, (i.parent.key if i.parent else "-") != parent,
+        -(i.created.timestamp() if i.created else 0)))
+    if cands:
+        if not ui.interactive:
+            raise JbenchError(
+                ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                f"no issue carries operation {op.op}'s marker; possible matches: "
+                f"{', '.join(i.key for i in cands)} — run `jbench reconcile {op.op}` "
+                "interactively to choose", op=op.op, candidates=[i.key for i in cands])
+        pick = await ui.choose("Is one of these the task you created?",
+                               [*map(_label, cands), _CREATE_AGAIN, "Decide later"])
+        if pick < len(cands):
+            i = cands[pick]
+            await _append(log, op.op, "acked", key=i.key, reason="user_confirmed")
+            return await confirm(ctx, op.op, i.id, i.key, assignee)
+        if pick == len(cands):
+            return await _create_again(op, ctx, ui, assignee)
+        raise _still_unknown(op.op)
+    if ui.interactive and await ui.choose(
+            f"Nothing matching was found in {project}. Jira search can lag; create it again?",
+            ["Create it again", "Decide later"]) == 0:
+        return await _create_again(op, ctx, ui, assignee)
+    raise JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                      f"Nothing matching was found in {project} for operation {op.op}. Jira search "
+                      f"can lag — run `jbench reconcile {op.op}` again later",
+                      op=op.op, candidates=[])
+
+
+def _label(i: Issue) -> str:
+    at = i.created.astimezone().strftime("%H:%M") if i.created else "?"
+    return f"{sanitize(i.key)}  {sanitize(i.summary)}  (created {at})"
+
+
+def _still_unknown(op: str) -> JbenchError:
+    return JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                       f"operation {op} is still unknown — run `jbench reconcile {op}` when ready",
+                       op=op)
+
+
+async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) -> WriteResult:
+    """The user chose to create it again: close the old op first, then a new operation from the
+    logged fields. Runs outside write_lock (CaptureService takes it itself)."""
+    log = await asyncio.to_thread(ctx.actionlog)
+    await _append(log, op.op, "abandoned", reason="create_again")
+    if ctx.store is not None:
+        ctx.store.drop_pending(op.op)
+    f = op.fields
+    common = {"summary": f.get("summary", ""), "type": None if f.get("type", "-") == "-" else f["type"],
+              "assignee": assignee, "new_despite_unknown": op.op}
+    parent = f.get("parent", "-")
+    req = (SubRequest(parent=parent, **common) if parent != "-"
+           else AddRequest(project=f["project"], **common))
+    return await CaptureService(ctx).create(req, ui)

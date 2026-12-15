@@ -112,6 +112,17 @@ class LogRequest(CommandRequest):
     limit: int = 50
 
 
+class LogPendingRequest(CommandRequest):
+    needs = "config"
+
+
+class ReconcileRequest(CommandRequest):
+    needs = "write"
+    op: str
+
+    _v_op = field_validator("op")(_op)
+
+
 class LogClearRequest(CommandRequest):
     needs = "config"
     force: bool = False

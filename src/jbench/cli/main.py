@@ -9,6 +9,7 @@ from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError, unknown_outcome
 from ..executor import default_executor
 from ..links import issue_url, sanitize
+from ..requests import DoctorRequest, LogRequest
 from ..results import DoctorReport, IssueList, WriteResult
 from ..ui import TtyUi
 from .commands import check_scope, parse_line, wants_json
@@ -35,16 +36,17 @@ def _out(text: str) -> None:
         raise
 
 
-def _unresolved_warnings(ctx: AppContext) -> list[str]:
-    """D9: one stderr line per unresolved operation before a write; the write itself reports
-    any configuration problem."""
+def _unresolved_warnings(ctx: AppContext, exclude: str | None = None) -> list[str]:
+    """D9: one stderr line per unresolved operation before a write and on doctor/log; the
+    command itself reports any configuration problem."""
     try:
         ops = ctx.actionlog().unresolved()
     except Exception:  # noqa: BLE001
         return []
     return [f'warning: operation {sanitize(r.op)} ({sanitize(r.action)} '
             f'"{sanitize(r.fields.get("summary", ""))}" in {sanitize(r.fields.get("project", "-"))}) '
-            f"has an unknown outcome — run jbench reconcile {sanitize(r.op)}" for r in ops]
+            f"has an unknown outcome — run jbench reconcile {sanitize(r.op)}" for r in ops
+            if r.op != exclude]
 
 
 async def _close(ctx: AppContext) -> None:
@@ -74,7 +76,11 @@ def _interrupted_write(ctx: AppContext | None) -> WriteResult | JbenchError | No
     except Exception:  # noqa: BLE001 - unreadable log: the outcome is unknown
         r = None
     if r is not None and r.state == "rejected":
-        return None
+        reason = r.fields.get("reason", "")
+        if reason == "not_sent":  # the POST never started: a plain interrupt
+            return None
+        return JbenchError(ExitCode.REJECTED, "rejected",
+                           f"Jira rejected the create ({sanitize(reason)}); nothing was created")
     if r is not None and r.state in ("confirmed", "acked", "acked-inaccessible") and r.fields.get("key"):
         key, cfg = r.fields["key"], ctx.config_or_none()
         assignee = r.fields.get("assignee", "me")
@@ -117,8 +123,9 @@ def main(argv: list[str] | None = None,
         stdout_tty = sys.stdout.isatty() if stdout_tty is None else stdout_tty
         interactive = stdin_tty and stdout_tty and not parsed.no_input
         ctx = (ctx_factory or AppContext)()
-        if parsed.request.needs == "write":
-            for w in _unresolved_warnings(ctx):
+        if parsed.request.needs == "write" or isinstance(parsed.request,
+                                                          (DoctorRequest, LogRequest)):
+            for w in _unresolved_warnings(ctx, getattr(parsed.request, "op", None)):
                 print(w, file=sys.stderr)
         result = asyncio.run(_execute(ctx, parsed.request, TtyUi(interactive)))
         site, links = render_target(ctx, parsed.links, parsed.output, stdout_tty)

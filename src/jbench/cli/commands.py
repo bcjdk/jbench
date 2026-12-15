@@ -17,11 +17,13 @@ from ..requests import (
     ListRequest,
     LogClearRequest,
     LogoutRequest,
+    LogPendingRequest,
     LogRequest,
     ModeRequest,
     OpenRequest,
     ProjectsRequest,
     QuitRequest,
+    ReconcileRequest,
     RefreshRequest,
     SearchRequest,
     ShowRequest,
@@ -189,6 +191,21 @@ def log_(limit):
 def log_clear(force):
     """Clear the action log."""
     return LogClearRequest(force=force)
+
+
+@log_.command(name="pending", context_settings={"help_option_names": []})
+@common_options(read=True, csv=False)
+def log_pending():
+    """List operations whose outcome is unknown."""
+    return LogPendingRequest()
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("op")
+@common_options(read=True, csv=False)
+def reconcile(op):
+    """Find out what happened to an operation with an unknown outcome."""
+    return ReconcileRequest(op=op)
 
 
 @cli.group(name="cache", context_settings={"help_option_names": []})

@@ -204,6 +204,55 @@ def test_interrupted_write_maps_last_logged_state():
         assert (r.state, r.key, r.assignee, _exit_code(r)) == (state, "DEMO-6", "default", code)
         assert r.url == "https://example.atlassian.net/browse/DEMO-6"
     log().append("0123456789ABD", "create", "sent", project="DEMO")
-    log().append("0123456789ABD", "create", "rejected", reason="rejected")
+    log().append("0123456789ABD", "create", "rejected", reason="not_sent")  # POST never started
     ctx.sent_ops.append("0123456789ABD")
     assert _interrupted_write(ctx) is None
+
+
+def test_interrupted_after_rejected_send_exits_8():
+    from jbench.cli.main import _interrupted_write
+    ctx = mkctx(fake())()
+    op = "0123456789ABE"
+    ctx.sent_ops.append(op)
+    log().append(op, "create", "sent", project="DEMO", summary="X")
+    log().append(op, "create", "rejected", reason="fields")
+    e = _interrupted_write(ctx)
+    assert (e.code, e.category) == (8, "rejected")
+    assert e.message == "Jira rejected the create (fields); nothing was created"
+
+
+def test_unresolved_ops_warned_on_doctor_and_log(capsys):
+    log().append("0123456789ABC", "create", "sent", project="OPS", type="Task", parent="-",
+                 assignee="me", summary="Rotate certs")
+    for argv in (["log"], ["doctor"]):
+        main(argv, mkctx(fake()))
+        assert "warning: operation 0123456789ABC" in capsys.readouterr().err
+
+
+def test_log_pending_lists_unresolved(capsys):
+    log().append("0123456789ABC", "create", "sent", project="OPS", type="Task", parent="-",
+                 assignee="me", summary="Rotate certs")
+    log().append("0123456789ABD", "create", "sent", project="DEMO", summary="Done one")
+    log().append("0123456789ABD", "create", "confirmed", key="DEMO-1")
+    assert main(["log", "pending", "--json"], mkctx(fake())) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(o["op"], o["state"]) for o in out["ops"]] == [("0123456789ABC", "unknown")]
+    assert main(["log", "pending"], mkctx(fake())) == 0
+    assert capsys.readouterr().out.strip() == '0123456789ABC  unknown  create  OPS  "Rotate certs"  -'
+
+
+def test_reconcile_command_non_interactive_exit10_with_candidates(capsys, monkeypatch):
+    from datetime import timedelta
+
+    from jbench.services import reconcile
+    monkeypatch.setattr(reconcile, "DELAYS", (0,))
+    f = fake()
+    f.issues.append(hier(7, 0).model_copy(update={"summary": "Rotate certs", "created": f.now - timedelta(seconds=30),
+                                                  "creator_account_id": f.account_id}))
+    log().append("0123456789ABC", "create", "sent", project="DEMO", type="Task", parent="-",
+                 assignee="me", summary="Rotate certs")
+    assert main(["reconcile", "0123456789abc", "--json"], mkctx(f), stdin_tty=False) == 10
+    err = json.loads(capsys.readouterr().err)["error"]
+    assert (err["op"], err["candidates"]) == ("0123456789ABC", ["DEMO-7"])
+    assert main(["reconcile", "0123456789ABF"], mkctx(f)) == 6
+    assert main(["reconcile", "bad"], mkctx(f)) == 2
