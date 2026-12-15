@@ -41,6 +41,8 @@ No row is `verified-live` yet.
 | V26 | Create metadata is paged: `/issue/createmeta/{key}/issuetypes` (`issueTypes`) and `.../issuetypes/{id}` (`fields`, with `hasDefaultValue`, `schema`, `allowedValues`); `values` accepted as fallback list key | assumed | none | `issue_types`, `create_fields` (synthetic fixtures only) |
 | V27 | A 400 create response carries `errors` keyed by field id, plus `errorMessages` | assumed | none | `JbenchError.extra["field_errors"]` |
 | V28 | Datetime custom fields accept `yyyy-MM-dd'T'HH:mm:ss.SSSZ` (offset without colon) | assumed | none | required-field serialization (`services/fields.py`) |
+| V29 | Relative JQL `created >= -Nm` is evaluated in Jira's own clock/time zone, so a window computed from elapsed minutes needs no local time zone | assumed | none | reconciliation search (`services/reconcile.py`) |
+| V30 | A 400 on create persists nothing, so a rejected create may be resent as a new operation | assumed | none | `rejected` handling in `services/capture.py` |
 
 ## Performance baseline
 

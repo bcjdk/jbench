@@ -33,8 +33,10 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 
 ## 4. Slice 3 — Capture
 
-- [ ] 4.1 Write the slice 3 plan from design §3.6, §4.3–4.5, §6.5–6.7 — verify plan file exists and is reviewed by the human
-- [ ] 4.2 Execute slice 3 plan — verify AC7, AC8, AC9 tests pass
+- [x] 4.1 Write the slice 3 plan from design §3.6, §4.3–4.5, §6.5–6.7 — verify plan file exists and is reviewed by the human
+- [x] 4.2 Execute slice 3 plan — verify AC7, AC8, AC9 tests pass
+
+Deferred from slice 3 to slice 4 (decision D2, accepted 2026-12-15): capture-time optional fields (`tab` in the board editor, with a matching `--field` option on `add`/`sub`); required fields are supported now.
 
 ## 5. Slice 4 — Transitions, project selection, `jb`
 

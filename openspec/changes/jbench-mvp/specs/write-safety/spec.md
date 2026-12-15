@@ -6,7 +6,7 @@ Ensure every Jira write is recorded, its outcome is represented truthfully, and 
 ## ADDED Requirements
 
 ### Requirement: Operation states
-Every write SHALL be an operation with an ID and one of the states sent, rejected, unknown, acked, confirmed, acked-inaccessible, observed or abandoned. Only rejected operations SHALL be resubmittable directly; acked operations SHALL only retry retrieval; unknown operations SHALL require reconciliation first. No operation SHALL be displayed as confirmed without Jira's acknowledgement.
+Every write SHALL be an operation with an ID and one of the states sent, rejected, unknown, acked, confirmed, acked-inaccessible, observed or abandoned. Only rejected operations SHALL be resubmittable directly; acked operations SHALL only retry retrieval; unknown operations SHALL require reconciliation first. No operation SHALL be displayed as confirmed without Jira's acknowledgement. A create rejected with a 400 (Jira persisted nothing) MAY be resent as a NEW operation with a new operation ID.
 
 #### Scenario: Create acknowledged but retrieval fails
 - **WHEN** Jira returns key DEMO-146 for a create and the follow-up read times out
