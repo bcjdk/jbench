@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import os
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from .errors import ExitCode, JbenchError
 from .jira.adapter import JiraAdapter
@@ -67,6 +67,9 @@ class AppContext:
         # field values the user entered per (project, issuetype id), pre-filled on the next ask
         self.field_values: dict[tuple[str, str], dict[str, str | list[str]]] = {}
         self.working_context, self.context_error = _env_context(env)
+        # where the working context came from (the destination label names it)
+        self.context_source: Literal["env", "command"] | None = (
+            "env" if self.working_context else None)
 
     def _block(self, message: str) -> None:
         self.identity_blocked = message

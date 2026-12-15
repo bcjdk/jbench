@@ -68,7 +68,8 @@ async def create_fields(adapter: JiraAdapter, ctx: AppContext, project: str, typ
 
 
 async def _validated(adapter: JiraAdapter, key: str, source: str) -> Project:
-    prefix = {"-p": f"project {key}", "context": f"JBENCH_CONTEXT {key}",
+    prefix = {"-p": f"project {key}", "context": f"context {key}",
+              "env": f"JBENCH_CONTEXT {key}",
               "inbox": f"inbox {key} is not available"}[source]
     try:
         return await adapter.get_project(key)
@@ -197,7 +198,8 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
     elif ctx.context_error:
         raise JbenchError(ExitCode.USAGE, "usage", ctx.context_error)
     elif ctx.working_context:
-        proj = await _validated(adapter, ctx.working_context, "context")
+        proj = await _validated(adapter, ctx.working_context,
+                                "context" if ctx.context_source == "command" else "env")
     elif cfg.capture.inbox:
         proj = await _validated(adapter, cfg.capture.inbox, "inbox")
     else:

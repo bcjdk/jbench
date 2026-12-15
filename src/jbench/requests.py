@@ -1,7 +1,7 @@
 import re
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from .actionlog import OP_RE
 from .errors import ExitCode, JbenchError
@@ -161,6 +161,24 @@ class LogoutRequest(CommandRequest):
 
 class VersionRequest(CommandRequest):
     needs = "none"
+
+
+class ContextRequest(CommandRequest):
+    needs = "adapter"
+    key: str | None = None
+    clear: bool = False
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> "ContextRequest":
+        if self.key and self.clear:
+            raise JbenchError(ExitCode.USAGE, "usage", "give a project key or --clear, not both")
+        return self
 
 
 class RefreshRequest(CommandRequest):

@@ -11,6 +11,7 @@ from ..requests import (
     AddRequest,
     CacheClearRequest,
     CommandRequest,
+    ContextRequest,
     DoctorRequest,
     HistoryClearRequest,
     InitRequest,
@@ -167,6 +168,21 @@ def sub_(type_, assignee, new_despite_unknown, parent, summary):
     """Create a sub-task of PARENT (or a child of an epic)."""
     return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
                       new_despite_unknown=new_despite_unknown)
+
+
+@cli.command(name="context", context_settings={"help_option_names": []})
+@click.argument("key", required=False)
+@click.option("--clear", is_flag=True, help="Forget the working context.")
+@common_options(read=True, csv=False)
+def context_(key, clear):
+    """Show or set where new issues go (the working context).
+
+    \b
+    Outside the workspace this prints a shell line (POSIX shells):
+      eval "$(jbench context KEY)"
+    --clear prints `unset JBENCH_CONTEXT`. Inside the workspace it changes
+    the session only."""
+    return ContextRequest(key=key, clear=clear)
 
 
 @cli.command(name="open", context_settings={"help_option_names": []})

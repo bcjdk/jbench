@@ -9,6 +9,7 @@ from .requests import (
     AddRequest,
     CacheClearRequest,
     CommandRequest,
+    ContextRequest,
     DoctorRequest,
     HistoryClearRequest,
     InitRequest,
@@ -25,7 +26,15 @@ from .requests import (
     SubRequest,
     VersionRequest,
 )
-from .results import IssueList, LogLines, Message, PendingList, ProjectList, Result
+from .results import (
+    ContextInfo,
+    IssueList,
+    LogLines,
+    Message,
+    PendingList,
+    ProjectList,
+    Result,
+)
 from .services.workload import WorkloadService
 from .ui import Ui
 
@@ -160,6 +169,38 @@ async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
     return await logout(req, ctx, ui)
 
 
+async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
+    """Set, clear or show the session's working context (never written to config)."""
+    adapter = await ctx.adapter()
+    if req.clear:
+        ctx.working_context = ctx.context_source = None
+        ctx.context_error = None
+        return ContextInfo(key=None)
+    if req.key:
+        proj = await adapter.get_project(req.key)
+        ctx.working_context, ctx.context_source, ctx.context_error = proj.key, "command", None
+        return ContextInfo(key=proj.key, project_name=proj.name)
+    if ctx.context_error:
+        raise JbenchError(ExitCode.USAGE, "usage", ctx.context_error)
+    if not ctx.working_context:
+        return ContextInfo(key=None)
+    try:
+        name = (await adapter.get_project(ctx.working_context)).name
+    except JbenchError:  # the name is a courtesy; the key is what matters
+        name = None
+    return ContextInfo(key=ctx.working_context, project_name=name)
+
+
+async def _context(req: ContextRequest, ctx: AppContext, ui: Ui) -> Result:
+    """Standalone: also the shell line that carries the context into the user's shell."""
+    info = await apply_context(req, ctx)
+    if req.clear:
+        info.export_line = "unset JBENCH_CONTEXT"
+    elif req.key:
+        info.export_line = f"export JBENCH_CONTEXT={info.key}"
+    return info
+
+
 def default_executor(ctx: AppContext) -> Executor:
     ex = Executor(ctx)
     ex.register(ShowRequest, _show)
@@ -179,4 +220,5 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(LogoutRequest, _logout)
     ex.register(AddRequest, _capture)
     ex.register(SubRequest, _capture)
+    ex.register(ContextRequest, _context)
     return ex

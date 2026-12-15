@@ -18,9 +18,9 @@ from textual.widgets import Footer, Input, Static
 from ..config import Config, UiSettings, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
-from ..executor import default_executor
-from ..requests import ModeRequest, QuitRequest, RefreshRequest
-from ..results import Message
+from ..executor import apply_context, default_executor
+from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
+from ..results import ContextInfo, Message
 from ..store import BoardStore
 from .board import Board
 from .board_model import ViewState
@@ -83,6 +83,7 @@ class JbenchApp(App):
         self.ctx = ctx
         self.executor = default_executor(ctx)
         self.executor.register(RefreshRequest, self._do_refresh)
+        self.executor.register(ContextRequest, self._do_context)
         self.executor.register(ModeRequest, self._do_mode)
         self.executor.register(QuitRequest, self._do_quit)
         self.store = store or BoardStore()
@@ -180,6 +181,8 @@ class JbenchApp(App):
         issues = self.store.issues()
         n, m = len(issues), len({i.project.key for i in issues})
         text = f"jbench · Assigned to me · {n} issues · {m} projects · {self.sync_status()}"
+        if self.ctx.working_context:
+            text += f" · context {self.ctx.working_context}"
         if (f := self.query_one(Board).view.filter_text):
             text += f" [Filter: {f}]"
         head = self.query_one("#header-text", Static)
@@ -315,6 +318,12 @@ class JbenchApp(App):
         if state == "failed" or status.startswith(IDENTITY_FAILED):
             raise JbenchError(ExitCode.NETWORK, "refresh_failed", status)
         return Message(text=f"Refreshed · {status}")
+
+    async def _do_context(self, req: ContextRequest, ctx, ui) -> ContextInfo:
+        info = await apply_context(req, ctx)  # no shell line: the session changes in place
+        self.query_one(Console).refresh_prompt()
+        self._refresh_header()
+        return info
 
     async def _do_mode(self, req: ModeRequest, ctx, ui) -> Message:
         self.action_set_mode(req.mode)

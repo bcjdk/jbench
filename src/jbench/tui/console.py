@@ -171,12 +171,22 @@ class Console(Widget):
     def compose(self) -> ComposeResult:
         yield ConsoleLog(id="console-output", wrap=True, markup=False, highlight=False)
         with Horizontal(id="console-row"):
-            # Reserved slot: a working-context `[KEY]` joins the prompt in slice 3.
             yield Static("jbench ›", id="console-prompt", markup=False)
             yield ConsoleInput(placeholder="help", id="console-input")
 
+    def refresh_prompt(self) -> None:
+        """`jbench [KEY] ›` with the working context in the theme's context colour."""
+        key = self.executor.ctx.working_context
+        text = Text("jbench ")
+        if key:
+            text.append(f"[{key}]", style=role_styles(self.app.get_css_variables())["context"])
+            text.append(" ")
+        text.append("›")
+        self.query_one("#console-prompt", Static).update(text)
+
     async def on_mount(self) -> None:
         self.query_one(ConsoleInput).border_title = "Console"
+        self.refresh_prompt()
         cfg = self.executor.ctx.config_or_none()
         if cfg is not None:
             self.history = History.for_identity(cfg.identity, cfg.history)

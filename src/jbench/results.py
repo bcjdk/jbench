@@ -89,5 +89,11 @@ class Candidates(BaseModel):
     issues: list[Issue]
 
 
+class ContextInfo(BaseModel):
+    key: str | None
+    project_name: str | None = None
+    export_line: str | None = None
+
+
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
-          | InitDone | HelpText | Message | WriteResult | PendingList | Candidates)
+          | InitDone | HelpText | Message | WriteResult | PendingList | Candidates | ContextInfo)

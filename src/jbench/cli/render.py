@@ -20,6 +20,7 @@ from ..links import (
 from ..models import Issue, IssueRef
 from ..results import (
     Candidates,
+    ContextInfo,
     DoctorReport,
     HelpText,
     InitDone,
@@ -234,6 +235,13 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
             f"{_link(site, links, project_url, p.key, sanitize(p.name))}" for p in result.projects)
     if isinstance(result, WriteResult):
         return _human_write(result, site, links)
+    if isinstance(result, ContextInfo):
+        if result.export_line:
+            return result.export_line
+        if not result.key:
+            return "No working context"
+        name = f" {sanitize(result.project_name)}" if result.project_name else ""
+        return f"Working context: {sanitize(result.key)}{name}"
     if isinstance(result, PendingList):
         return _human_pending(result)
     if isinstance(result, Candidates):
