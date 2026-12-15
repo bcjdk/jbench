@@ -3,6 +3,7 @@ import subprocess
 import sys
 import time
 
+import click
 import pytest
 
 from jbench.errors import NeedsInput
@@ -57,3 +58,28 @@ async def test_prompt_keeps_ignored_sigint():
         assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
     finally:
         signal.signal(signal.SIGINT, old)
+
+
+async def test_ask_fields_noninteractive_lists_names():
+    from jbench.services.fields import FieldSpec
+
+    specs = [FieldSpec(field_id="a", name="Due date", kind="date", required=True),
+             FieldSpec(field_id="b", name="Te\x1b[31mam", kind="text", required=True)]
+    with pytest.raises(NeedsInput) as e:
+        await TtyUi(interactive=False).ask_fields("DEMO", specs, {})
+    assert e.value.message == "input required: DEMO needs Due date, Te[31mam"
+
+
+async def test_ask_fields_interactive_reasks_and_prefills(monkeypatch):
+    from jbench.models import AllowedValue
+    from jbench.services.fields import FieldSpec
+
+    specs = [FieldSpec(field_id="d", name="Due", kind="date", required=True),
+             FieldSpec(field_id="o", name="Team", kind="option", required=True,
+                       options=[AllowedValue(id="7", name="Red"), AllowedValue(id="8", name="Blue")]),
+             FieldSpec(field_id="m", name="Comp", kind="multi_option", required=True,
+                       options=[AllowedValue(id="7", name="Red"), AllowedValue(id="8", name="Blue")])]
+    answers = iter(["bad", "2026-02-01", "2", "1,2"])
+    monkeypatch.setattr(click.termui, "visible_prompt_func", lambda p="": next(answers))
+    out = await TtyUi(interactive=True).ask_fields("DEMO", specs, {})
+    assert out == {"d": "2026-02-01", "o": "8", "m": ["7", "8"]}
