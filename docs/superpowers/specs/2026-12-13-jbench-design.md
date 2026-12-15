@@ -193,12 +193,12 @@ Parsing, execution, prompting and rendering are separated:
 - Help, usage errors and command exceptions are captured into `Result`/error objects and rendered in the console; nothing writes to the real terminal while the TUI owns it.
 - No subprocess.
 - **Proof of concept first** (plan task 0, mocked data only): help, invalid arguments, an async command, a required-field prompt via overlay, cancellation, and navigation during a running command. The integration approach is confirmed only after this passes; if Click cannot be confined to parsing, the fallback is argparse with the same request/executor split [builder].
-- Workspace-only commands: layout/mode commands, `quit`. Standalone-only: `init`, `shell install/uninstall`, `--version`, launching the TUI. `doctor` runs in both. Documented in help.
+- Workspace-only commands: layout/mode commands, `quit`. Standalone-only: `init`, `logout`, `shell install/uninstall`, `--version`, launching the TUI. `doctor` runs in both. Documented in help.
 - Completion: commands, flags, project keys/aliases, issue keys from current state. Contextual help: `help`, `<cmd> --help`, `?`.
 - History: persisted per identity (§6.3), `ctrl+r` search. Privacy: `history.enabled` (default on), `history.max_entries`, `history clear`; secret-bearing inputs are never recorded; file mode 0600.
 
 ### 4.2 MVP command set (illustrative names, final names [builder])
-`init`, `doctor`, `list [--created] [-p KEY]... [--json|--csv]`, `projects [--all]`, `search TEXT`, `show KEY`, `open KEY|PROJECT`, `add [-p KEY] [--type T] [--assignee me|default|none] SUMMARY`, `sub PARENT SUMMARY`, `status KEY [TARGET]`, `done KEY`, `context [KEY|--clear]`, `pin/unpin PROJECT`, `alias NAME PROJECT`, `refresh`, `log [pending]`, `reconcile OP`, `log clear`, `cache clear`, `history clear`, `config …`, `shell install|uninstall`.
+`init`, `logout [--purge]`, `doctor`, `list [--created] [-p KEY]... [--json|--csv]`, `projects [--all]`, `search TEXT`, `show KEY`, `open KEY|PROJECT`, `add [-p KEY] [--type T] [--assignee me|default|none] SUMMARY`, `sub PARENT SUMMARY`, `status KEY [TARGET]`, `done KEY`, `context [KEY|--clear]`, `pin/unpin PROJECT`, `alias NAME PROJECT`, `refresh`, `log [pending]`, `reconcile OP`, `log clear`, `cache clear`, `history clear`, `config …`, `shell install|uninstall`.
 
 ### 4.3 Selection, filter, context [decided]
 - **Selection**: transient highlighted card; drives `o`, `N`, `s`, preview. Never affects console writes.

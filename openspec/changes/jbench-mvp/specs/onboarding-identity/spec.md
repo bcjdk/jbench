@@ -34,6 +34,13 @@ API tokens SHALL be read from the OS keychain or the `JBENCH_API_TOKEN` environm
 - **WHEN** the user runs `jbench doctor`
 - **THEN** the output reports credential source and status but never the token value
 
+### Requirement: Sign-out and local data removal
+`jbench logout` SHALL remove the stored keychain token for the configured identity, record an identity event, and keep other local data. `jbench logout --purge` SHALL also remove the configuration, cache, history and action log for all identities, after confirmation (`--yes` in non-interactive use; otherwise exit 3 without deleting), and SHALL refuse with exit code 2 while the action log has unresolved operations unless `--force` is given. Both SHALL warn when the token environment variable is still set, and SHALL work only outside the workspace.
+
+#### Scenario: Purge with an unresolved operation
+- **WHEN** `jbench logout --purge --yes` runs while the action log holds an operation in state `sent`
+- **THEN** it exits 2 and nothing is deleted
+
 ### Requirement: Identity-scoped local data
 Credentials, snapshot cache, console history and action log SHALL be scoped to the verified identity (cloud ID and account ID). Re-running init SHALL take effect only after the new identity is verified. If the active token resolves to a different account than configured, jbench SHALL stop displaying cached data and refuse writes with exit code 4.
 

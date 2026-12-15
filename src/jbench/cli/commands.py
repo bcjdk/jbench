@@ -15,6 +15,7 @@ from ..requests import (
     InitRequest,
     ListRequest,
     LogClearRequest,
+    LogoutRequest,
     LogRequest,
     ModeRequest,
     OpenRequest,
@@ -196,6 +197,19 @@ def init(site, email, token_env, scoped, yes, import_jira_cli):
     """Set up jbench for a Jira Cloud site (verifies before saving)."""
     return InitRequest(site=site, email=email, token_env=token_env, scoped=scoped, yes=yes,
                        import_jira_cli=import_jira_cli)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.option("--purge", is_flag=True,
+              help="Also delete the config, saved board, console history and action log.")
+@click.option("--force", is_flag=True, help="With --purge: delete even with unresolved operations.")
+@click.option("--yes", is_flag=True, help="With --purge: don't ask for confirmation.")
+@common_options()
+def logout(purge, force, yes):
+    """Remove the stored API token (--purge: all local jbench data)."""
+    if (force or yes) and not purge:
+        raise click.UsageError("--force and --yes only apply with --purge")
+    return LogoutRequest(purge=purge, force=force, yes=yes)
 
 
 @cli.command(context_settings={"help_option_names": []})

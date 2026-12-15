@@ -67,6 +67,14 @@ class InitRequest(CommandRequest):
     import_jira_cli: bool = False
 
 
+class LogoutRequest(CommandRequest):
+    needs = "none"
+    scope = "standalone"
+    purge: bool = False
+    force: bool = False
+    yes: bool = False
+
+
 class VersionRequest(CommandRequest):
     needs = "none"
 

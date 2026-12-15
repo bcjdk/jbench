@@ -13,6 +13,7 @@ from .requests import (
     InitRequest,
     ListRequest,
     LogClearRequest,
+    LogoutRequest,
     LogRequest,
     OpenRequest,
     ProjectsRequest,
@@ -133,6 +134,11 @@ async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
         await ctx.reset()  # never keep using the previous identity's config, adapter or log
 
 
+async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.logout import logout
+    return await logout(req, ctx, ui)
+
+
 def default_executor(ctx: AppContext) -> Executor:
     ex = Executor(ctx)
     ex.register(ShowRequest, _show)
@@ -147,4 +153,5 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(HistoryClearRequest, _history_clear)
     ex.register(InitRequest, _init)
     ex.register(DoctorRequest, _doctor)
+    ex.register(LogoutRequest, _logout)
     return ex
