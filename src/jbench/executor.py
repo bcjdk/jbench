@@ -1,10 +1,12 @@
 import asyncio
+import shlex
 from collections.abc import Awaitable, Callable
 
 from . import __version__
 from . import config as config_mod
 from .context import AppContext
 from .errors import ExitCode, JbenchError
+from .links import PROJECT_RE, sanitize
 from .requests import (
     AddRequest,
     CacheClearRequest,
@@ -170,23 +172,29 @@ async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
 
 
 async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
-    """Set, clear or show the session's working context (never written to config)."""
-    adapter = await ctx.adapter()
+    """Set, clear or show the session's working context (never written to config).
+    Clearing needs no token; the adapter is taken only to validate or to name the project."""
     if req.clear:
         ctx.working_context = ctx.context_source = None
         ctx.context_error = None
         return ContextInfo(key=None)
     if req.key:
-        proj = await adapter.get_project(req.key)
-        ctx.working_context, ctx.context_source, ctx.context_error = proj.key, "command", None
-        return ContextInfo(key=proj.key, project_name=proj.name)
+        if ctx.identity_blocked:
+            raise JbenchError(ExitCode.AUTH, "identity_mismatch", ctx.identity_blocked)
+        proj = await (await ctx.adapter()).get_project(req.key)
+        if proj.key != req.key or not PROJECT_RE.fullmatch(proj.key):
+            # Jira may canonicalise; the key ends up in a shell line, so refuse rather than guess
+            raise JbenchError(ExitCode.NOT_FOUND, "not_found",
+                              f"project {sanitize(req.key)} is not available as a context")
+        ctx.working_context, ctx.context_source, ctx.context_error = req.key, "command", None
+        return ContextInfo(key=req.key, project_name=proj.name)
     if ctx.context_error:
         raise JbenchError(ExitCode.USAGE, "usage", ctx.context_error)
     if not ctx.working_context:
         return ContextInfo(key=None)
-    try:
-        name = (await adapter.get_project(ctx.working_context)).name
-    except JbenchError:  # the name is a courtesy; the key is what matters
+    try:  # the name is a courtesy: show works without a token
+        name = (await (await ctx.adapter()).get_project(ctx.working_context)).name
+    except JbenchError:
         name = None
     return ContextInfo(key=ctx.working_context, project_name=name)
 
@@ -197,7 +205,7 @@ async def _context(req: ContextRequest, ctx: AppContext, ui: Ui) -> Result:
     if req.clear:
         info.export_line = "unset JBENCH_CONTEXT"
     elif req.key:
-        info.export_line = f"export JBENCH_CONTEXT={info.key}"
+        info.export_line = f"export JBENCH_CONTEXT={shlex.quote(req.key)}"
     return info
 
 

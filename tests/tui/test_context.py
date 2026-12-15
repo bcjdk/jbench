@@ -77,7 +77,7 @@ async def test_browsing_and_filtering_never_change_context():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         board = app.query_one(Board)
-        await pilot.press("escape", *["down"] * 3, "right")
+        await pilot.press("escape", *["down"] * 3, "right", "z", "z")
         await settle(pilot)
         await pilot.press("slash", *"OPS")
         await wait_for(pilot, lambda: board.view.filter_text == "OPS")
@@ -105,3 +105,31 @@ async def test_destination_label_names_source(source, label):
     with pytest.raises(JbenchError) as e:
         await go(fake, conf, ctx)
     assert e.value.code == ExitCode.NOT_FOUND and label in e.value.message
+
+
+async def test_set_clears_context_error_and_add_goes_to_demo():
+    app, ctx, fake = make()
+    ctx.context_error = "JBENCH_CONTEXT='DEMO-1' is not a project key"
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await run(pilot, app, 'add "X"')
+        await wait_for(pilot, lambda: "not a project key" in log_text(app))
+        await run(pilot, app, "context DEMO")
+        await wait_for(pilot, lambda: ctx.working_context == "DEMO")
+        assert ctx.context_error is None
+        await run(pilot, app, 'add "X"')
+        await wait_for(pilot, lambda: any(c[0] == "create_issue" for c in fake.calls))
+        assert next(c for c in fake.calls if c[0] == "create_issue")[1]["project"] == {"key": "DEMO"}
+
+
+async def test_clear_works_while_adapter_fails_auth(monkeypatch):
+    app, ctx, _ = make("DEMO")
+
+    async def boom():
+        raise JbenchError(ExitCode.AUTH, "auth", "no token")
+    monkeypatch.setattr(ctx, "adapter", boom)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await run(pilot, app, "context --clear")
+        await wait_for(pilot, lambda: ctx.working_context is None)
+        assert prompt(app).strip() == "jbench ›"

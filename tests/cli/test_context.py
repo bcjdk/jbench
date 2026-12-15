@@ -72,3 +72,36 @@ def test_help_mentions_shell_line(capsys):
     make, _ = ctxf()
     main(["help", "context"], make)
     assert 'eval "$(jbench context KEY)"' in capsys.readouterr().out
+
+
+class Canonicalising(FakeJira):
+    """Jira answers with a different (hostile or canonicalised) key than the one asked for."""
+
+    def __init__(self, key, *a, **kw):
+        super().__init__(*a, **kw)
+        self.answer = key
+
+    async def get_project(self, key):
+        p = await super().get_project(key)
+        return p.model_copy(update={"key": self.answer})
+
+
+@pytest.mark.parametrize("answer", ["DEMO;rm -rf ~", "X$(id)", "OPS"])
+def test_returned_key_must_match_typed_key(answer, capsys):
+    f = Canonicalising(answer, [hier(1, 0)], [DEMO, OPS])
+    assert main(["context", "DEMO"], lambda: AppContext.for_tests(f, config=CFG)) != 0
+    assert capsys.readouterr().out == ""
+
+
+def test_clear_and_show_need_no_token(capsys):
+    def make():  # configured, but no token anywhere: any adapter lookup would be exit 4
+        return AppContext(config_loader=lambda: CFG, env={})
+    assert main(["context", "--clear"], make) == 0
+    assert capsys.readouterr().out == "unset JBENCH_CONTEXT\n"
+
+    def make2():
+        ctx = AppContext(config_loader=lambda: CFG, env={})
+        ctx.working_context, ctx.context_source = "DEMO", "env"
+        return ctx
+    assert main(["context"], make2) == 0
+    assert capsys.readouterr().out.strip() == "Working context: DEMO"

@@ -164,7 +164,7 @@ class VersionRequest(CommandRequest):
 
 
 class ContextRequest(CommandRequest):
-    needs = "adapter"
+    needs = "config"  # the adapter is taken lazily, only to validate a key
     key: str | None = None
     clear: bool = False
 
