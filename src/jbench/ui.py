@@ -67,7 +67,7 @@ class TtyUi:
                 out[s.field_id] = self._ask_one(s, values.get(s.field_id))
             return out
 
-        return await self._run(f"{title} needs {names}", fn)
+        return await self._run(f"{sanitize(title)} needs {names}", fn)
 
     @staticmethod
     def _ask_one(s: FieldSpec, prev):
@@ -100,7 +100,7 @@ class TtyUi:
                     if len(chosen) != 1:
                         raise click.BadParameter("choose exactly one")
                     return chosen[0]
-                return chosen
+                return list(dict.fromkeys(chosen))
 
             label = "Choice" if s.kind == "option" else "Choices (comma-separated)"
             return click.prompt(label, default=default, value_proc=pick, err=True)

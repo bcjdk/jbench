@@ -40,6 +40,7 @@ No row is `verified-live` yet.
 | V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | verified-synthetic (`--help`, `list` with fake adapter; workspace keystroke, repaint and cold first frame, headless); real terminals and real Jira not measured | design section 9 | `tests/perf/bench_cli.py`, `tests/perf/bench_tui.py`; see [Performance baseline](#performance-baseline) |
 | V26 | Create metadata is paged: `/issue/createmeta/{key}/issuetypes` (`issueTypes`) and `.../issuetypes/{id}` (`fields`, with `hasDefaultValue`, `schema`, `allowedValues`); `values` accepted as fallback list key | assumed | none | `issue_types`, `create_fields` (synthetic fixtures only) |
 | V27 | A 400 create response carries `errors` keyed by field id, plus `errorMessages` | assumed | none | `JbenchError.extra["field_errors"]` |
+| V28 | Datetime custom fields accept `yyyy-MM-dd'T'HH:mm:ss.SSSZ` (offset without colon) | assumed | none | required-field serialization (`services/fields.py`) |
 
 ## Performance baseline
 

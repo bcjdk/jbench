@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from ..links import sanitize
 from ..models import AllowedValue, FieldMeta
 
 FieldKind = Literal["text", "textarea", "number", "date", "datetime",
@@ -54,7 +55,7 @@ def classify(fields: list[FieldMeta]) -> tuple[list[FieldSpec], list[FieldMeta]]
 
 def serialize(spec: FieldSpec, raw: str | list[str]) -> Any:
     def bad(msg: str) -> ValueError:
-        return ValueError(f"{spec.name}: {msg}")
+        return ValueError(f"{sanitize(spec.name)}: {msg}")
 
     k = spec.kind
     if k == "multi_option":
@@ -62,7 +63,7 @@ def serialize(spec: FieldSpec, raw: str | list[str]) -> Any:
         valid = {o.id for o in spec.options}
         if not ids or any(i not in valid for i in ids):
             raise bad("choose from the listed options")
-        return [{"id": i} for i in ids]
+        return [{"id": i} for i in dict.fromkeys(ids)]
     if k == "labels":
         parts = raw if isinstance(raw, list) else raw.split(",")
         labels = [p.strip() for p in parts if p.strip()]
@@ -103,8 +104,8 @@ def serialize(spec: FieldSpec, raw: str | list[str]) -> Any:
         except ValueError:
             dt = None
         if dt is None or dt.tzinfo is None:
-            raise bad("use ISO-8601 with a UTC offset, e.g. 2026-01-31T10:00:00+00:00")
-        return s
+            raise bad("use ISO-8601 with a UTC offset, e.g. 2026-01-31T10:00+01:00")
+        return dt.strftime("%Y-%m-%dT%H:%M:%S.000%z")
     # option
     if s not in {o.id for o in spec.options}:
         raise bad("choose one of the listed options")

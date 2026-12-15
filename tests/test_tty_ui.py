@@ -83,3 +83,36 @@ async def test_ask_fields_interactive_reasks_and_prefills(monkeypatch):
     monkeypatch.setattr(click.termui, "visible_prompt_func", lambda p="": next(answers))
     out = await TtyUi(interactive=True).ask_fields("DEMO", specs, {})
     assert out == {"d": "2026-02-01", "o": "8", "m": ["7", "8"]}
+
+
+async def test_ask_fields_prefill_used_as_defaults(monkeypatch):
+    from jbench.models import AllowedValue
+    from jbench.services.fields import FieldSpec
+
+    opts = [AllowedValue(id="7", name="Red"), AllowedValue(id="8", name="Blue")]
+    specs = [FieldSpec(field_id="d", name="Due", kind="date", required=True),
+             FieldSpec(field_id="o", name="Team", kind="option", required=True, options=opts),
+             FieldSpec(field_id="m", name="Comp", kind="multi_option", required=True, options=opts)]
+    monkeypatch.setattr(click.termui, "visible_prompt_func", lambda p="": "")
+    values = {"d": "2026-03-04", "o": "8", "m": ["7", "8"]}
+    out = await TtyUi(interactive=True).ask_fields("DEMO", specs, values)
+    assert out == values
+
+
+async def test_ask_fields_dedupes_multi_picks(monkeypatch):
+    from jbench.models import AllowedValue
+    from jbench.services.fields import FieldSpec
+
+    opts = [AllowedValue(id="7", name="Red"), AllowedValue(id="8", name="Blue")]
+    spec = FieldSpec(field_id="m", name="Comp", kind="multi_option", required=True, options=opts)
+    monkeypatch.setattr(click.termui, "visible_prompt_func", lambda p="": "2,1,2")
+    assert await TtyUi(interactive=True).ask_fields("DEMO", [spec], {}) == {"m": ["8", "7"]}
+
+
+async def test_ask_fields_noninteractive_title_sanitized():
+    from jbench.services.fields import FieldSpec
+
+    spec = FieldSpec(field_id="a", name="A", kind="text", required=True)
+    with pytest.raises(NeedsInput) as e:
+        await TtyUi(interactive=False).ask_fields("DE\x1b]8;;x\x07MO", [spec], {})
+    assert "\x1b" not in e.value.message and "\x07" not in e.value.message

@@ -46,9 +46,11 @@ def test_serialize_table():
     assert serialize(spec("number"), "3") == 3
     assert serialize(spec("number"), "2.5") == 2.5
     assert serialize(spec("date"), "2026-01-31") == "2026-01-31"
-    assert serialize(spec("datetime"), "2026-01-31T10:00:00+01:00") == "2026-01-31T10:00:00+01:00"
+    assert serialize(spec("datetime"), "2026-12-15T10:30+01:00") == "2026-12-15T10:30:00.000+0100"
+    assert serialize(spec("datetime"), "2026-12-15T10:30:00Z") == "2026-12-15T10:30:00.000+0000"
     assert serialize(spec("option", options=OPTS), "2") == {"id": "2"}
     assert serialize(spec("multi_option", options=OPTS), ["1", "2"]) == [{"id": "1"}, {"id": "2"}]
+    assert serialize(spec("multi_option", options=OPTS), ["2", "1", "2"]) == [{"id": "2"}, {"id": "1"}]
     assert serialize(spec("labels"), "a, b") == ["a", "b"]
     assert serialize(spec("textarea"), "x") == {"type": "doc", "version": 1, "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": "x"}]}]}
@@ -57,7 +59,7 @@ def test_serialize_table():
 @pytest.mark.parametrize("kind,raw,msg", [
     ("date", "31/01/2026", "Due date: use YYYY-MM-DD"),
     ("date", "20260131", "Due date: use YYYY-MM-DD"),
-    ("datetime", "2026-01-31T10:00:00", "Due date: use ISO-8601 with a UTC offset, e.g. 2026-01-31T10:00:00+00:00"),
+    ("datetime", "2026-01-31T10:00:00", "Due date: use ISO-8601 with a UTC offset, e.g. 2026-01-31T10:00+01:00"),
     ("number", "abc", "Due date: not a number"),
     ("number", "nan", "Due date: not a number"),
     ("text", "  ", "Due date: required"),
@@ -68,3 +70,9 @@ def test_serialize_errors(kind, raw, msg):
     with pytest.raises(ValueError) as e:
         serialize(spec(kind, options=OPTS), raw)
     assert str(e.value) == msg
+
+
+def test_error_message_sanitizes_field_name():
+    with pytest.raises(ValueError) as e:
+        serialize(spec("date", name="Due\x1b]8;;http://x\x07"), "bad")
+    assert "\x1b" not in str(e.value) and "\x07" not in str(e.value)
