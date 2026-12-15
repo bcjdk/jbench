@@ -1,6 +1,7 @@
 """Where a new issue goes (§4.4): explicit arguments, then working context, then the configured
 inbox, then an interactive picker. A candidate that fails validation is an error naming it; the
 next step is never tried."""
+import asyncio
 import contextlib
 from collections.abc import Sequence
 from typing import Literal
@@ -67,7 +68,7 @@ async def create_fields(adapter: JiraAdapter, ctx: AppContext, project: str, typ
 
 
 async def _validated(adapter: JiraAdapter, key: str, source: str) -> Project:
-    prefix = {"-p": f"project {key}", "context": f"context {key}",
+    prefix = {"-p": f"project {key}", "context": f"JBENCH_CONTEXT {key}",
               "inbox": f"inbox {key} is not available"}[source]
     try:
         return await adapter.get_project(key)
@@ -94,8 +95,9 @@ async def _search(adapter: JiraAdapter, ui: Ui) -> str:
     if not found:
         raise JbenchError(ExitCode.NOT_FOUND, "not_found",
                           f"no project matches {sanitize(query)!r}")
-    found = found[:20]
-    return found[await ui.choose("Which project?", [_option(p) for p in found])].key
+    total, found = len(found), found[:20]  # ponytail: cap of 20 options, user refines the query
+    title = "Which project?" + (f" (showing 20 of {total} — refine the search)" if total > 20 else "")
+    return found[await ui.choose(title, [_option(p) for p in found])].key
 
 
 def _subseq(needle: str, hay: str) -> bool:
@@ -121,9 +123,9 @@ async def _pick_project(adapter: JiraAdapter, ui: Ui, relevant: list[Project],
     return keys[i] if i < len(keys) else await _search(adapter, ui)
 
 
-async def _choose_type(adapter, cfg, ctx, ui, project: str, subtask: bool,
-                       type_name: str | None) -> IssueTypeMeta:
-    def eligible(types):
+async def _choose_type(adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
+                       project: str, subtask: bool, type_name: str | None) -> IssueTypeMeta:
+    def eligible(types: list[IssueTypeMeta]) -> list[IssueTypeMeta]:
         return [t for t in types if t.subtask == subtask
                 and (subtask or t.hierarchy_level in (0, None))]
 
@@ -158,8 +160,11 @@ async def _choose_type(adapter, cfg, ctx, ui, project: str, subtask: bool,
             return tasks[0]
     chosen = elig[await ui.choose(f"Issue type in {project}?", [sanitize(t.name) for t in elig])]
     with contextlib.suppress(Exception):  # remembering is best-effort, never fails the create
-        update_config(cfg, lambda c: c.model_copy(update={"capture": c.capture.model_copy(
-            update={"issue_types": {**c.capture.issue_types, mem: chosen.id}})}))
+        new = await asyncio.to_thread(
+            update_config, cfg, lambda c: c.model_copy(update={"capture": c.capture.model_copy(
+                update={"issue_types": {**c.capture.issue_types, mem: chosen.id}})}))
+        if new is not None:
+            ctx.set_config(new)  # the running session sees it without a reset
     return chosen
 
 

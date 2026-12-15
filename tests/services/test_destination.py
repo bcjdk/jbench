@@ -119,7 +119,8 @@ async def test_type_ambiguous_asks_once_and_remembers_id():
     assert d.issuetype.id == "10009"
     assert load_config().capture.issue_types == {"DEMO": "10009"}
     ui2 = ScriptedUi()
-    assert (await go(fake, load_config(), ctx, ui2, project="DEMO")).issuetype.id == "10009"
+    # same ctx, no reload: the running session's config must carry the remembered id
+    assert (await go(fake, ctx.require_config(), ctx, ui2, project="DEMO")).issuetype.id == "10009"
     assert ui2.prompts == []
     # remembered id removed -> asks again
     fake.issue_type_meta["DEMO"] = [BUG, TASK.model_copy(update={"id": "10010", "name": "Chore"})]
