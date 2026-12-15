@@ -2,6 +2,8 @@
 
 Usage: uv run python scripts/demo_workspace.py --interactive   (run the TUI in your terminal)
        uv run python scripts/demo_workspace.py                 (export SVGs to docs/screenshots/)
+       uv run python scripts/demo_workspace.py --readme        (README screenshots: readme-*.svg)
+Add --readme to --interactive to browse the README dataset.
 """
 import asyncio
 import sys
@@ -13,9 +15,11 @@ from jbench.config import Config
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
 from jbench.models import Issue, IssueRef, Project
+from jbench.results import IssueList
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
 
+README = "--readme" in sys.argv
 ACCOUNT = "557058:00000000-0000-0000-0000-0000000000aa"
 OUT = Path(__file__).resolve().parent.parent / "docs" / "screenshots"
 CJK = "模拟服务路由验证任务"
@@ -48,15 +52,57 @@ def dataset(n_issues: int = 200, n_projects: int = 30) -> FakeJira:
     return FakeJira(issues, projects, account_id=ACCOUNT, page_size=100)
 
 
+README_ISSUES = [  # (key, summary, status, category, priority, type, parent)
+    ("DEMO-142", "Investigate intermittent 502s on the routing service", "In Progress", "indeterminate", "High", "Task", None),
+    ("DEMO-151", "Verify return path after failover", "To Do", "new", "Medium", "Sub-task", "DEMO-142"),
+    ("DEMO-138", "Review proposed retry policy change", "In Review", "indeterminate", "Medium", "Task", None),
+    ("DEMO-155", "Add timeout metrics to the gateway dashboard", "To Do", "new", "Low", "Task", None),
+    ("DEMO-120", "Rotate service certificates", "Done", "done", "High", "Task", None),
+    ("OPS-84", "Test backup restore for the billing database", "To Do", "new", "Highest", "Task", None),
+    ("OPS-77", "Patch staging hosts for the kernel update", "To Do", "new", "High", "Task", None),
+    ("OPS-81", "Document on-call escalation steps", "In Progress", "indeterminate", "Low", "Task", None),
+    ("OPS-69", "Remove unused DNS records", "Done", "done", "Low", "Task", None),
+    ("WEB-312", "Fix cart total rounding for multi-currency orders", "In Progress", "indeterminate", "Highest", "Bug", None),
+    ("WEB-321", "Accessibility pass on the checkout form", "To Do", "new", "Medium", "Story", "WEB-300"),
+    ("WEB-318", "Update cookie banner copy", "To Do", "new", "Low", "Task", None),
+    ("WEB-305", "Lazy-load product images on category pages", "Done", "done", "Medium", "Story", None),
+]
+
+
+PARENTS = {"DEMO-142": README_ISSUES[0][1], "WEB-300": "Checkout redesign"}
+
+
+def readme_dataset() -> FakeJira:
+    names = {"DEMO": "Demo Platform", "OPS": "Operations", "WEB": "Web Storefront"}
+    projects = {k: Project(id=str(i), key=k, name=n) for i, (k, n) in enumerate(names.items())}
+    issues = []
+    for n, (key, summary, status, cat, prio, itype, parent) in enumerate(README_ISSUES):
+        issues.append(Issue(
+            id=str(n), key=key, summary=summary, status=status, status_category=cat,
+            issue_type=itype, hierarchy_level=-1 if itype == "Sub-task" else 0,
+            project=projects[key.split("-")[0]], assignee_account_id=ACCOUNT,
+            creator_account_id=ACCOUNT, priority=prio,
+            parent=IssueRef(key=parent, summary=PARENTS[parent]) if parent else None,
+            updated=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=100 - n)))
+    return FakeJira(issues, list(projects.values()), account_id=ACCOUNT, page_size=100)
+
+
 def build() -> JbenchApp:
-    fake = dataset()
+    fake = readme_dataset() if README else dataset()
     cfg = Config(site_host="example.atlassian.net", api_base="https://example.atlassian.net",
                  token_type="classic", email="user@example.com",
                  cloud_id="00000000-0000-0000-0000-000000000001", account_id=ACCOUNT,
                  display_name="Example User")
     store = BoardStore()
-    store.load_snapshot(Snapshot(list(fake.issues), datetime.now(UTC)))
-    return JbenchApp(AppContext.for_tests(fake, config=cfg), store, syncer_factory=lambda c, s: None)
+    if README:  # a fresh, complete sync rather than a stale cached start
+        store.apply_collection(store.begin_collection(),
+                               IssueList(issues=list(fake.issues), complete=True, title="Assigned to me"))
+    else:
+        store.load_snapshot(Snapshot(list(fake.issues), datetime.now(UTC)))
+    app = JbenchApp(AppContext.for_tests(fake, config=cfg), store, syncer_factory=lambda c, s: None)
+    if README:  # the demo has no background sync; show what a synced board says
+        app.sync_status = lambda: "synced 12s ago"
+    return app
 
 
 async def shot(name: str, size: tuple[int, int], setup=None) -> None:
@@ -112,8 +158,32 @@ async def main_export() -> None:
     await shot("context-menu-120x40", (120, 40), menu)
 
 
+async def readme_export() -> None:
+    async def show(app, pilot):
+        app.action_set_mode("console")
+        await pilot.pause()
+        await pilot.press(*"list", "enter")
+        await pilot.pause(0.5)
+        await pilot.press(*"show WEB-312", "enter")
+        await pilot.pause(0.5)
+
+    async def card_preview(app, pilot):
+        await app.run_action("focus_board")
+        await pilot.press("enter")
+        await pilot.pause(0.5)
+    async def split(app, pilot):
+        await pilot.press(*"show DEMO-142", "enter")
+        await pilot.pause(0.5)
+        await app.run_action("focus_board")
+    await shot("readme-split", (124, 48), split)
+    await shot("readme-preview", (124, 34), card_preview)
+    await shot("readme-console", (124, 26), show)
+
+
 if __name__ == "__main__":
     if "--interactive" in sys.argv:
         build().run()
+    elif README:
+        asyncio.run(readme_export())
     else:
         asyncio.run(main_export())

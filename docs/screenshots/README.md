@@ -95,3 +95,8 @@ unchanged; screenshots above regenerated).
 9. **Footer.** `ENABLE_COMMAND_PALETTE = False`; no `^p palette` hint.
 10. **Console frame.** Input border titled `Console`; the prompt colour/weight changes with focus (not colour only).
 11. **Priority.** Words stay; `Highest` uses `$jb-failed`, `High` uses `$jb-pending` (unselected cards only).
+
+## README images
+
+`readme-*.png` come from `uv run python scripts/demo_workspace.py --readme` (made-up data), rendered from the exported SVGs with headless Chrome at 2x:
+`chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=W,H --screenshot=readme-NAME.png file://.../readme-NAME.svg`, where W,H is the SVG's viewBox size.

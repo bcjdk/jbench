@@ -1,30 +1,96 @@
 # jbench
 
-A terminal-native personal work view backed by Jira Cloud. Jira stays the
-system of record; jbench shows the work assigned to (or created by) *you*
-across every project, without requiring a default project.
+**Your Jira work across every project, in one terminal.**
 
-> Status: early. This release is the read-only CLI foundation. See
-> [Roadmap](#roadmap) for what is not built yet. Nothing here has been verified
-> against a live Jira site; see [docs/verification-register.md](docs/verification-register.md)
-> and [docs/support-matrix.md](docs/support-matrix.md).
+jbench is a personal work bench backed by Jira Cloud: a cross-project Kanban
+board of the issues assigned to you, with a command console underneath that
+runs the same commands as the `jbench` CLI. Jira stays the system of record;
+jbench is just a faster way to see and handle your part of it.
+
+![jbench workspace: a board of assigned issues in project lanes above a command console](docs/screenshots/readme-split.png)
+
+## Why another Jira tool?
+
+Jira is organised by project. Your workload isn't: it is spread across
+however many projects people assign you work in, and new tasks turn up while
+you are in the middle of something else.
+
+There are good Jira command-line tools already, and jbench doesn't try to
+replace them:
+
+- **[jira-cli](https://github.com/ankitpokhrel/jira-cli)** is a feature-rich
+  interactive CLI. It works from a configured default project and board,
+  which suits working inside one project at a time.
+- **[Atlassian CLI (`acli`)](https://developer.atlassian.com/cloud/acli/guides/how-to-get-started/)**
+  is Atlassian's official CLI: one command per operation, JQL search, JSON
+  output. It suits scripts, automation and admin work.
+
+jbench starts from the person instead of the project:
+
+- **No default project.** It shows everything assigned to you, grouped by
+  project, and never asks you to pick a "home" project.
+- **Board and console together.** See the whole picture above, type commands
+  below. Board actions and typed commands go through the same code and give
+  the same result; the CLI works on its own for scripts.
+- **Links everywhere.** Issue keys, titles and project names open the real
+  Jira page, in the terminal (OSC 8 links) and in the workspace.
+- **Capture like a post-it** *(next release)*: jot down a task or subtask
+  from wherever you are, in the project or under the issue you are looking
+  at, without losing your train of thought.
+- **Writes you can trust** *(with capture)*: every Jira change is logged in a
+  readable local action log, and an uncertain write is checked before it is
+  retried, so you never get duplicate issues.
+
+It is a single Python package with no server and no telemetry; it talks only
+to your Jira site.
+
+## Status
+
+Early, and honest about it:
+
+- **Works today:** the read-only side. The workspace (board, console, issue
+  preview, filters, layouts, background refresh, cached fast start) and the
+  CLI (`list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`).
+- **Next:** task and subtask capture, then status changes from the board.
+  See the [roadmap](#roadmap).
+- **Tested:** over 600 automated tests against a mock Jira, on macOS, Linux
+  and Windows in CI; used by hand against a live Jira Cloud site. Details in
+  the [verification register](docs/verification-register.md) and
+  [support matrix](docs/support-matrix.md).
+- **Jira Cloud only** (`*.atlassian.net`). Data Center is not supported.
+
+| Issue preview | Same commands in the console |
+|---|---|
+| ![Issue preview with numbered, clickable references](docs/screenshots/readme-preview.png) | ![Console-only mode with list and show output](docs/screenshots/readme-console.png) |
+
+Screenshots use made-up data (`scripts/demo_workspace.py --readme`).
 
 ## Install
 
-Requires Python 3.12 or newer. jbench is not yet published on PyPI; install it
-from a checkout of this repository:
+Requires Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) (or pipx).
+jbench is not on PyPI yet; install it from GitHub:
 
 ```sh
-uv tool install .      # puts `jbench` on your PATH
-# or, for development
-uv sync --group dev && uv run jbench --help
+uv tool install git+https://github.com/OWNER/jbench    # puts `jbench` on your PATH
+# or: pipx install git+https://github.com/OWNER/jbench
 ```
+
+Try the workspace without a Jira account, on made-up data:
+
+```sh
+git clone https://github.com/OWNER/jbench && cd jbench
+uv run python scripts/demo_workspace.py --interactive --readme
+```
+
+For development: `uv sync --group dev && uv run pytest`.
 
 ## Set up
 
 ```sh
 jbench init
 ```
+
+Then run `jbench` to open the workspace, or `jbench list` for a plain list.
 
 `init` asks for your site (`https://example.atlassian.net`), your Atlassian
 account email and an API token. Only `*.atlassian.net` Jira Cloud sites are
