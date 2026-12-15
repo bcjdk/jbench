@@ -262,3 +262,49 @@ def test_raising_subscriber_never_stops_others_or_the_caller(store, caplog):
     store.apply_issue(store.token(), mk(1))  # must not raise
     assert seen == [1] and [i.key for i in store.issues()] == ["DEMO-1"]
     assert "subscriber bug" in caplog.text
+
+
+def _op(state="sent", op="A", project="DEMO"):
+    from jbench.store import PendingOp
+    return PendingOp(op=op, project_key=project, summary="x", parent_key=None, state=state)
+
+
+def test_pending_overlay_roundtrip(store):
+    calls = []
+    store.subscribe(lambda: calls.append(1))
+    store.set_pending(_op("sent"))
+    store.set_pending(_op("sent", op="B"))
+    store.set_pending(_op("unknown"))  # replaces by op id, keeps insertion order
+    assert [(p.op, p.state) for p in store.pending()] == [("A", "unknown"), ("B", "sent")]
+    store.drop_pending("A")
+    store.drop_pending("missing")
+    assert [p.op for p in store.pending()] == ["B"] and len(calls) == 4
+
+
+def test_clear_drops_pending_and_rereads(store, clk):
+    store.set_pending(_op())
+    store.apply_collection(1.0, run(mk(1)))
+    store.note_ack("1")
+    store.apply_collection(clk.t, run(mk(2)))
+    store.clear("blocked", "x")
+    assert store.pending() == [] and store.take_rereads() == []
+
+
+def test_take_rereads_once_for_ack_retained_omissions(store, clk):
+    store.apply_collection(1.0, run(mk(1)))
+    store.note_ack("1")
+    assert store.take_rereads() == []
+    store.apply_collection(clk.t + 1, run(mk(2)))
+    assert store.take_rereads() == ["DEMO-1"] and store.take_rereads() == []
+    store.apply_collection(clk.t + 2, run(mk(2)))  # omitted again: not re-read again
+    assert store.take_rereads() == []
+    store.apply_collection(clk.t + 3, run(mk(1), mk(2)))  # seen again, then omitted: once more
+    store.note_ack("1")
+    store.apply_collection(clk.t + 4, run(mk(2)))
+    assert store.take_rereads() == ["DEMO-1"]
+
+
+def test_remove_drops_record(store):
+    store.apply_collection(1.0, run(mk(1)))
+    store.remove("1")
+    assert keys(store) == []

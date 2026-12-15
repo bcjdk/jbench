@@ -1,8 +1,9 @@
 """Pure board layout model: issues + view state -> lanes/columns/cards and selection movement."""
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from jbench.models import Issue, Project
+from jbench.store import PendingOp
 
 COLUMNS = ("TO DO", "IN PROGRESS", "DONE · last 7 days")
 VISIBLE_ROWS = 3
@@ -29,6 +30,7 @@ class LaneModel:
     expanded: bool
     columns: tuple[tuple[CardModel, ...], ...]
     counts: tuple[int, int, int]
+    pending: tuple[PendingOp, ...] = ()  # drawn first in TO DO; not counted
 
     def visible(self, column: int) -> tuple[CardModel, ...]:
         cards = self.columns[column]
@@ -38,6 +40,7 @@ class LaneModel:
         """Hash of everything drawn; hidden (undrawn) cards only count via `counts`."""
         return hash((
             self.project.key, self.project.name, self.collapsed, self.expanded, self.counts,
+            tuple((p.op, p.state, p.key) for p in self.pending),
             tuple(
                 tuple((c.issue.key, c.issue.summary, c.issue.status, c.issue.issue_type, c.issue.priority,
                        c.parent_label, c.flagged, c.child_of) for c in self.visible(i))
@@ -96,24 +99,30 @@ def _order(cards: list[Issue], compact: bool) -> list[tuple[Issue, str | None]]:
     return out
 
 
-def build_lanes(issues: Iterable[Issue], view: ViewState) -> list[LaneModel]:
+def build_lanes(issues: Iterable[Issue], view: ViewState, pending: Iterable[PendingOp] = (),
+                names: Mapping[str, str] = {}) -> list[LaneModel]:
     needle = view.filter_text.strip().casefold()
     by_project: dict[str, list[Issue]] = {}
     for i in issues:
         if not needle or _matches(i, needle):
             by_project.setdefault(i.project.key, []).append(i)
+    ops: dict[str, list[PendingOp]] = {}
+    for p in pending:  # ignore the filter: an unresolved create must stay visible
+        ops.setdefault(p.project_key, []).append(p)
     lanes = []
-    for pkey in sorted(by_project):
-        group = by_project[pkey]
+    for pkey in sorted(by_project.keys() | ops.keys()):
+        group = by_project.get(pkey, [])
         cols = []
         for c in range(len(COLUMNS)):
             ordered = _order([i for i in group if column_of(i) == c], view.compact)
             cols.append(tuple(
                 CardModel(i, c, i.status_category == "unknown", parent, _label(i))
                 for i, parent in ordered))
+        project = group[0].project if group else Project(id="", key=pkey, name=names.get(pkey, pkey))
         lanes.append(LaneModel(
-            group[0].project, pkey in view.collapsed, pkey in view.expanded, tuple(cols),
-            (len(cols[0]), len(cols[1]), len(cols[2]))))
+            project, pkey in view.collapsed, pkey in view.expanded, tuple(cols),
+            (len(cols[0]), len(cols[1]), len(cols[2])),
+            tuple(ops.get(pkey, ()))))
     return lanes
 
 
@@ -132,10 +141,11 @@ class Selection:
     lane: int
     column: int
     row: int
+    pending: int | None = None  # index of a pending row above the issue cards (TO DO)
 
 
 def selected_issue(lanes: list[LaneModel], sel: Selection) -> Issue | None:
-    if 0 <= sel.lane < len(lanes) and 0 <= sel.column < len(COLUMNS):
+    if sel.pending is None and 0 <= sel.lane < len(lanes) and 0 <= sel.column < len(COLUMNS):
         cards = lanes[sel.lane].columns[sel.column]
         if 0 <= sel.row < len(cards):
             return cards[sel.row].issue

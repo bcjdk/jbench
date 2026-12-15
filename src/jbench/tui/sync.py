@@ -182,6 +182,27 @@ class Syncer:
         await self.ctx.ensure_verified()  # shared with writes: one GET /myself per context
         self._identity_error = None
 
+    async def _reread(self, adapter, account_id: str) -> None:
+        """D10: an acked issue omitted by a complete collection may be search-index lag or may
+        have moved on; read it once and keep it only if it is still mine."""
+        for key in self.store.take_rereads():
+            token = self.store.token()  # before the read, so apply_issue accepts it
+            try:
+                issue = await adapter.get_issue(key)
+            except JbenchError as e:
+                if e.code in (ExitCode.NOT_FOUND, ExitCode.PERMISSION):
+                    self.store.remove(self._id_of(key))
+                elif e.code == ExitCode.AUTH:
+                    raise
+                continue  # other failures: the card stays until ack retention decides
+            if issue.assignee_account_id == account_id:
+                self.store.apply_issue(token, issue)
+            else:
+                self.store.remove(issue.id)
+
+    def _id_of(self, key: str) -> str:
+        return next((i.id for i in self.store.issues() if i.key == key), "")
+
     async def _refresh(self) -> None:
         cfg = self.ctx.require_config()
         svc = WorkloadService(await self.ctx.adapter(), cfg.capabilities)
@@ -195,6 +216,7 @@ class Syncer:
                 self.on_warning(w)
         if self.store.state != "complete":  # partial (or ignored) runs are never cached
             return
+        await self._reread(await self.ctx.adapter(), cfg.account_id)
         self._last_ok = self.clock()
         if cfg.cache.enabled and self.store.synced_at:
             snap = Snapshot(self.store.issues(), self.store.synced_at)
