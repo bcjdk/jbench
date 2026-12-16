@@ -18,7 +18,7 @@ from jbench.jira.fake import FakeJira
 from jbench.jira.rest import RestJira
 from jbench.models import Project
 from jbench.requests import AddRequest, ContextRequest, ListRequest, OpenRequest
-from jbench.services.destination import resolve
+from jbench.services.destination import resolve, resolve_project
 from jbench.services.workload import WorkloadService
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
@@ -122,7 +122,9 @@ def test_cli_key_wins_note_on_stderr_only(capsys):
         return c
     assert main(["add", "-p", "KAN", "x", "--json"], make) == 0
     cap = capsys.readouterr()
-    assert json.loads(cap.out)["project"] == "KAN"
+    out = json.loads(cap.out)
+    assert out["project"] == "KAN"
+    assert "ZED" not in cap.out
     assert "use -p ZED for that one" in cap.err
     assert main(["context", "KAN", "--json"], make) == 0
     cap = capsys.readouterr()
@@ -397,4 +399,11 @@ async def test_name_never_selects_a_project_whose_key_is_malformed():
     fake, ctx = world([*ALL, Project(id="40", key="EV;rm -rf ~", name="Evil")])
     with pytest.raises(JbenchError) as e:
         await dest(fake, ctx, "Evil")
+    assert e.value.code == ExitCode.NOT_FOUND
+
+
+async def test_non_ascii_issue_lookalike_name_gets_not_found_not_usage():
+    fake, _ = world()
+    with pytest.raises(JbenchError) as e:
+        await resolve_project(fake, "dımo-1", "-p")
     assert e.value.code == ExitCode.NOT_FOUND

@@ -126,7 +126,7 @@ async def resolve_project(adapter: JiraAdapter, ref: str,
                           "— pass the key you mean")
     if hits:
         return Resolved(hits[0], False, [])
-    if ISSUE_RE.fullmatch(text.upper()):  # an issue key passed as a project stays a usage error
+    if text.isascii() and ISSUE_RE.fullmatch(text.upper()):  # an issue key passed as a project stays a usage error
         raise JbenchError(ExitCode.USAGE, "usage", f"invalid project key: {sanitize(text)!r} "
                           "(an issue key, and no project has that name)")
     want = _fold(text)
