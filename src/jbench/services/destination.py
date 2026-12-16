@@ -108,7 +108,7 @@ async def resolve_project(adapter: JiraAdapter, ref: str,
             notes: list[str] = []
             if source and not exact_key:
                 hint = "-p" if source == "-p" else "context"
-                notes = [f"note: a different project {p.key} ({sanitize(p.name)}) is named "
+                notes = [f"a different project {p.key} ({sanitize(p.name)}) is named "
                          f"{sanitize(text)!r} — use {hint} {p.key} for that one"
                          for p in _named(await _all_projects(adapter, text), text)
                          if p.key != proj.key]

@@ -30,6 +30,7 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - R11: README PNG screenshots were not regenerated in slice 3 (needs a headless-Chrome render); regenerate if the layout is judged to have changed.
 
 ## Deferred minor findings
+- An ASCII project name typed exactly (e.g. STRASSE) does not detect a casefold twin (Straße) that Jira's search doesn't return; closing it needs a full project listing per name-based write.
 - Capture service: `_choose_type` lacks annotations; pre-fill test would hang rather than fail if defaults broke; datetime truncates sub-ms, no test for negative offset or fractional seconds; `MARKER_WARNING` lost on the error path; summary-rejection service test only checks request construction; cancel during the confirmed append exits 12 (safe); the `sent_ops` growth check has a false positive if a TUI capture runs concurrently (console is busy-gated, so unlikely).
 - Store/sync: reappearance re-arm untested (test uses `note_ack`); `take_rereads` returns keys so `_id_of` scans; `store.remove` has no token guard (race harmless, add a ponytail comment); a pending-only lane uses `Project(id="")` (links resolve by key); `names={}` noqa B006; token-before-`get_issue` order unpinned.
 - Fake/contract: `search_lag` counts every search; contract test on the REST side only checks mock wiring.

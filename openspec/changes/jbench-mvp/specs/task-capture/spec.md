@@ -51,7 +51,7 @@ Wherever a project is named (`add -p`, `context`, `list -p`, `open`), in the CLI
 
 #### Scenario: Key wins over a same-named project
 - **WHEN** project KAN exists and another project ZED is named "kan", and the user runs `add -p KAN "X"`
-- **THEN** the issue is created in KAN and a warning (stderr, not `--json` stdout) says `note: a different project ZED (kan) is named 'KAN' — use -p ZED for that one`
+- **THEN** the issue is created in KAN and a warning (stderr, not `--json` stdout) says `warning: a different project ZED (kan) is named 'KAN' — use -p ZED for that one`
 
 #### Scenario: Unicode name twins
 - **WHEN** projects are named "Straße" and "STRASSE" and the user runs `add -p straße "X"`

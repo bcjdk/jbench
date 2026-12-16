@@ -106,11 +106,11 @@ async def test_key_wins_over_a_same_named_project_with_a_note():
     fake, ctx = world([*ALL, other])
     d = await dest(fake, ctx, "KAN")
     assert d.project.key == "KAN"
-    assert d.notes == ["note: a different project ZED (kan) is named 'KAN' — use -p ZED for that one"]
+    assert d.notes == ["a different project ZED (kan) is named 'KAN' — use -p ZED for that one"]
     info = await apply_context(ContextRequest(key="kan"), ctx)
     assert ctx.working_context == "KAN" and info.key == "KAN"
     assert info.warnings == [
-        "note: a different project ZED (kan) is named 'KAN' — use context ZED for that one"]
+        "a different project ZED (kan) is named 'KAN' — use context ZED for that one"]
 
 
 def test_cli_key_wins_note_on_stderr_only(capsys):
