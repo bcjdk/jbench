@@ -18,10 +18,11 @@ from textual.widgets import Footer, Input, Static
 from ..config import Config, UiSettings, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
-from ..executor import default_executor
-from ..requests import ModeRequest, QuitRequest, RefreshRequest
-from ..results import Message
-from ..store import BoardStore
+from ..executor import apply_context, default_executor
+from ..links import ISSUE_RE, PROJECT_RE, sanitize
+from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
+from ..results import ContextInfo, Message
+from ..store import BoardStore, PendingOp
 from .board import Board
 from .board_model import ViewState
 from .console import BUSY, Console, ConsoleInput
@@ -83,9 +84,11 @@ class JbenchApp(App):
         self.ctx = ctx
         self.executor = default_executor(ctx)
         self.executor.register(RefreshRequest, self._do_refresh)
+        self.executor.register(ContextRequest, self._do_context)
         self.executor.register(ModeRequest, self._do_mode)
         self.executor.register(QuitRequest, self._do_quit)
         self.store = store or BoardStore()
+        ctx.store = self.store  # an identity mismatch from any path blanks the board
         cfg = ctx.config_or_none()
         # syncer_factory(ctx, store) lets tests inject sleep/clock; it may return None (no sync).
         factory = syncer_factory or (
@@ -128,6 +131,9 @@ class JbenchApp(App):
         self.store.subscribe(self._on_store)
         console = self.query_one(Console)
         console.on_issue, console.token = self.store.update_issue, self.store.token
+        board = self.query_one(Board)
+        board.run_line, console.on_write_done = self._run_from_board, board.write_done
+        self.run_worker(self._recover, group="recover", exit_on_error=False)
         self.query_one("#console-input", ConsoleInput).sources = lambda: (
             [i.key for i in self.store.issues()], sorted({i.project.key for i in self.store.issues()}))
         self.watch(self.query_one(Board), "view", self._on_view, init=False)
@@ -179,6 +185,8 @@ class JbenchApp(App):
         issues = self.store.issues()
         n, m = len(issues), len({i.project.key for i in issues})
         text = f"jbench · Assigned to me · {n} issues · {m} projects · {self.sync_status()}"
+        if self.ctx.working_context:
+            text += f" · context {self.ctx.working_context}"
         if (f := self.query_one(Board).view.filter_text):
             text += f" [Filter: {f}]"
         head = self.query_one("#header-text", Static)
@@ -239,6 +247,8 @@ class JbenchApp(App):
             self._apply_layout()
 
     def _pane(self) -> str | None:
+        if not self._screen_stack:  # shutting down: a late focus event has no screen to ask
+            return None
         f = self.focused
         if f is None:
             return None
@@ -315,6 +325,12 @@ class JbenchApp(App):
             raise JbenchError(ExitCode.NETWORK, "refresh_failed", status)
         return Message(text=f"Refreshed · {status}")
 
+    async def _do_context(self, req: ContextRequest, ctx, ui) -> ContextInfo:
+        info = await apply_context(req, ctx)  # no shell line: the session changes in place
+        self.query_one(Console).refresh_prompt()
+        self._refresh_header()
+        return info
+
     async def _do_mode(self, req: ModeRequest, ctx, ui) -> Message:
         self.action_set_mode(req.mode)
         return Message(text=f"Mode: {req.mode}")
@@ -376,6 +392,40 @@ class JbenchApp(App):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "filter":
             self.query_one(Board).set_filter(event.value)
+
+    def _run_from_board(self, line: str) -> bool:
+        """Board capture runs the console command a user would type (D1); echoed if started.
+        Board lines carry Jira keys (lane project, card, op), so `-p` skips the name lookup."""
+        if not self.query_one(Console).start(line, exact_project=True):
+            return False
+        self._echo(line)
+        return True
+
+    async def _recover(self) -> None:
+        """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create) become `?`
+        cards and one console notice; nothing is ever resent."""
+        if self.ctx.config_or_none() is None:
+            return  # not initialised: there is no action log
+        try:
+            log = await asyncio.to_thread(self.ctx.actionlog)
+            ops = await asyncio.to_thread(log.unresolved)
+        except Exception as e:  # noqa: BLE001 - surfaced, never fatal
+            self.query_one(Console).log_line(f"could not read the action log: {sanitize(str(e))}")
+            return
+        if not ops:
+            return
+        n = len(ops)
+        self.query_one(Console).log_line(
+            f"{n} operation{' has' if n == 1 else 's have'} an unknown outcome — "
+            "log pending · reconcile OP")
+        known = {p.op for p in self.store.pending()}
+        for r in ops:
+            f = r.fields
+            proj, parent = f.get("project", ""), f.get("parent", "-")
+            if r.action == "create" and r.op not in known and PROJECT_RE.fullmatch(proj):
+                self.store.set_pending(PendingOp(
+                    op=r.op, project_key=proj, summary=f.get("summary", ""),
+                    parent_key=parent if ISSUE_RE.fullmatch(parent) else None, state="unknown"))
 
     def _open(self, ref: str) -> None:
         """Board, preview, menu and console-output opens all run `open REF` through the console

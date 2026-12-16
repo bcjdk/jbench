@@ -146,3 +146,68 @@ def test_priority_in_human_json_and_csv():
     assert "Priority: High" in render(r, "human", None, False)
     assert _json.loads(render(r, "json", None, False))["priority"] == "High"
     assert render(r, "csv", None, False).splitlines()[1].endswith(",High")
+
+
+def _wr(**kw):
+    from jbench.results import WriteResult
+    base = {"op": "0123456789ABC", "state": "confirmed", "key": "DEMO-146",
+            "url": f"https://{SITE}/browse/DEMO-146", "project": "DEMO", "assignee": "me"}
+    return WriteResult(**(base | kw))
+
+
+def test_write_result_json_shape_no_escapes():
+    out = render(_wr(notes=["n"], warnings=["w"]), "json", SITE, False)
+    assert json.loads(out) == {"op": "0123456789ABC", "state": "confirmed", "key": "DEMO-146",
+                               "url": f"https://{SITE}/browse/DEMO-146", "project": "DEMO",
+                               "assignee": "me"}
+    assert "\x1b" not in out
+
+
+def test_write_result_human_links_and_notes():
+    out = render(_wr(notes=["Assigned to someone else"], project_name="Demo Platform"), "human", SITE, True)
+    assert sorted(m.group(1) for m in OSC.finditer(out)) == [
+        f"https://{SITE}/browse/DEMO", f"https://{SITE}/browse/DEMO", f"https://{SITE}/browse/DEMO-146"]
+    plain = OSC.sub(lambda m: m.group(2), out)
+    assert plain.splitlines() == ["Created DEMO-146 in DEMO Demo Platform", "Assigned to someone else"]
+    assert "Demo Platform" not in render(_wr(project_name="Demo Platform"), "json", SITE, False)
+    assert "\x1b" not in render(_wr(), "human", SITE, False)
+
+
+def test_write_result_json_url_without_site_uses_result_url():
+    assert json.loads(render(_wr(), "json", None, False))["url"] == f"https://{SITE}/browse/DEMO-146"
+
+
+def test_write_result_warnings_rendered_sanitized():
+    from jbench.cli.render import render_warnings
+    assert render_warnings(_wr(warnings=["ok"])) == ["warning: ok"]
+    assert all("\x1b" not in w for w in render_warnings(_wr(warnings=["a\x1b[2Jb"])))
+
+
+def test_exit_code_acked_is_12():
+    from jbench.cli.main import _exit_code
+    assert _exit_code(_wr()) == 0
+    assert _exit_code(_wr(state="acked")) == 12
+    assert _exit_code(_wr(state="acked-inaccessible", key=None)) == 12
+
+
+def test_unknown_outcome_json_error_has_op_and_candidates():
+    from jbench.cli.render import render_error
+    from jbench.errors import unknown_outcome
+    e = unknown_outcome("0123456789ABC")
+    e.extra.update(op="0123456789ABC", candidates=["DEMO-1", "DEMO-2"])
+    err = json.loads(render_error(e, True))["error"]
+    assert err["code"] == 10 and err["op"] == "0123456789ABC"
+    assert err["candidates"] == ["DEMO-1", "DEMO-2"]
+    assert "jbench reconcile 0123456789ABC" in render_error(e, False)
+
+
+def test_pending_and_candidates_render():
+    from jbench.actionlog import OpRecord
+    from jbench.results import Candidates, PendingList
+    r = OpRecord(op="OP1", action="create", state="unknown", first_ts="t", last_ts="t",
+                 fields={"project": "DEMO", "summary": "Do it", "key": "DEMO-9"})
+    assert render(PendingList(ops=[r]), "human", SITE, False) == 'OP1  unknown  create  DEMO  "Do it"  DEMO-9'
+    assert json.loads(render(PendingList(ops=[r]), "json", SITE, False))["ops"][0]["op"] == "OP1"
+    c = Candidates(op="OP1", issues=[mk("DEMO-9", "Do it")])
+    assert render(c, "human", SITE, False) == "DEMO-9  Do it"
+    assert json.loads(render(c, "json", SITE, False))["op"] == "OP1"

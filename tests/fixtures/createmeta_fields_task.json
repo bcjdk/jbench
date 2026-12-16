@@ -1,0 +1,9 @@
+{"startAt": 0, "maxResults": 50, "total": 3, "fields": [
+ {"fieldId": "summary", "name": "Summary", "required": true, "hasDefaultValue": false,
+  "schema": {"type": "string", "system": "summary"}},
+ {"fieldId": "priority", "name": "Priority", "required": false, "hasDefaultValue": true,
+  "schema": {"type": "priority", "system": "priority"},
+  "allowedValues": [{"id": "3", "name": "Medium"}, {"id": "4", "name": "Low"}]},
+ {"fieldId": "customfield_10050", "name": "Team", "required": true, "hasDefaultValue": false,
+  "schema": {"type": "array", "items": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multiselect"},
+  "allowedValues": [{"id": "20001", "value": "Alpha"}, {"id": "20002", "value": "Beta"}]}]}

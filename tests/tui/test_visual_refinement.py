@@ -65,7 +65,7 @@ async def test_lane_header_band_count_and_no_palette():
                        for _, b, *_ in app.screen.active_bindings.values())
         assert not [k for k in app.query("FooterKey") if "palette" in str(k.render()).lower()]
         head = lanes_text(app)[0]
-        assert re.fullmatch(r"▾ \S+  .*\(\d+\)", head) and cell_len(head) >= 100
+        assert re.fullmatch(r"▾ \S+  .*\(\d+\) \[\+\]", head) and cell_len(head) >= 100
 
 
 def lanes_text(app):

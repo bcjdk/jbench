@@ -36,6 +36,7 @@ class Issue(_Frozen):
     subtasks: list[IssueRef] = []
     links: list[IssueRef] = []
     priority: str | None = None
+    created: datetime | None = None
 
 
 class Identity(_Frozen):
@@ -49,3 +50,27 @@ class SearchPage(_Frozen):
     issues: list[Issue]
     next_page_token: str | None
     is_last: bool
+
+
+class AllowedValue(_Frozen):
+    id: str
+    name: str
+
+
+class IssueTypeMeta(_Frozen):
+    id: str
+    name: str
+    subtask: bool
+    hierarchy_level: int | None
+
+
+class FieldMeta(_Frozen):
+    field_id: str
+    name: str
+    required: bool
+    has_default: bool
+    schema_type: str
+    items: str | None = None
+    system: str | None = None
+    custom: str | None = None
+    allowed_values: list[AllowedValue] = []

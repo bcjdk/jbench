@@ -10,11 +10,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from ..cache import Snapshot, load_snapshot, save_snapshot
-from ..context import AppContext
+from ..context import IDENTITY_CHANGED, AppContext
 from ..errors import ExitCode, JbenchError
 from ..executor import remember_capabilities
 from ..links import sanitize
-from ..services import verify_identity
 from ..services.workload import WorkloadService
 from ..store import BoardStore
 
@@ -41,8 +40,8 @@ class Syncer:
                  clock: Callable[[], float] = time.monotonic,
                  now: Callable[[], datetime] = lambda: datetime.now(UTC)):
         self.ctx, self.store, self.interval = ctx, store, interval
+        ctx.store = store  # the context blocks and clears the board on an identity mismatch
         self.sleep, self.clock, self.now = sleep, clock, now
-        self._verified = False
         self._paused = False  # auth failed: wait for a manual refresh
         self._stopped = False
         self._failures = 0
@@ -90,7 +89,8 @@ class Syncer:
     def status(self) -> str:
         st = self.store
         if st.state == "blocked":
-            return BLOCKED
+            changed = self.ctx.identity_blocked == IDENTITY_CHANGED
+            return f"blocked: {IDENTITY_CHANGED}" if changed else BLOCKED
         if self._identity_error is not None:
             return f"{IDENTITY_FAILED}: {self._identity_error} · retrying"
         if st.state == "auth_failed":
@@ -149,15 +149,14 @@ class Syncer:
                 if not manual:
                     return
                 await self._resume()
-            if not self._verified:
+            if not self.ctx.identity_verified:
                 await self._verify()
             await self._refresh()
             self._failures = 0
             return
         except JbenchError as e:
             if e.category == "identity_mismatch":
-                self._block(e.message)
-                return
+                return  # ctx.ensure_verified/reset already blocked (or deliberately skipped: a reset intervened)
             if e.code == ExitCode.AUTH:
                 self._paused, self._identity_error = True, None
                 self.store.fail("auth_failed", sanitize(e.message))
@@ -166,35 +165,43 @@ class Syncer:
         except Exception as e:  # noqa: BLE001 - the sync loop must never take down the app
             reason = f"unexpected error: {sanitize(str(e))}"
         self._failures += 1
-        if self._verified:
+        if self.ctx.identity_verified:
             self.store.fail("failed", reason)
         else:
             self._identity_error = reason
 
     async def _resume(self) -> None:
-        old = self.ctx.config_or_none()
-        await self.ctx.reset()
-        self._paused, self._verified = False, False
-        new = await asyncio.to_thread(self.ctx.require_config)
-        if old is None or (old.cloud_id, old.account_id) != (new.cloud_id, new.account_id):
-            self.store.clear("empty", None)  # config now names another account: drop its cards
-
-    def _log_or_none(self):
-        try:
-            return self.ctx.actionlog()
-        except Exception:  # noqa: BLE001 - verify_identity tolerates a missing log
-            return None
+        self.ctx.config_or_none()  # loaded, so reset() can tell whether the account changed
+        await self.ctx.reset()  # waits for an in-flight write (write_lock)
+        self._paused = False
+        if self.ctx.identity_blocked:  # the config now names another account (D7)
+            raise JbenchError(ExitCode.AUTH, "identity_mismatch", self.ctx.identity_blocked)
+        await asyncio.to_thread(self.ctx.require_config)
 
     async def _verify(self) -> None:
-        cfg = self.ctx.require_config()
-        adapter = await self.ctx.adapter()
-        log = await asyncio.to_thread(self._log_or_none)
-        await verify_identity(adapter, cfg, log)
-        self._verified, self._identity_error = True, None
+        await self.ctx.ensure_verified()  # shared with writes: one GET /myself per context
+        self._identity_error = None
 
-    def _block(self, message: str) -> None:
-        self.ctx.identity_blocked = message  # executor refuses Jira commands; history stops
-        self.store.clear("blocked", message)
+    async def _reread(self, adapter, account_id: str) -> None:
+        """D10: an acked issue omitted by a complete collection may be search-index lag or may
+        have moved on; read it once and keep it only if it is still mine."""
+        for key in self.store.take_rereads():
+            token = self.store.token()  # before the read, so apply_issue accepts it
+            try:
+                issue = await adapter.get_issue(key)
+            except JbenchError as e:
+                if e.code in (ExitCode.NOT_FOUND, ExitCode.PERMISSION):
+                    self.store.remove(self._id_of(key))
+                elif e.code == ExitCode.AUTH:
+                    raise
+                continue  # other failures: the card stays until ack retention decides
+            if issue.assignee_account_id == account_id:
+                self.store.apply_issue(token, issue)
+            else:
+                self.store.remove(issue.id)
+
+    def _id_of(self, key: str) -> str:
+        return next((i.id for i in self.store.issues() if i.key == key), "")
 
     async def _refresh(self) -> None:
         cfg = self.ctx.require_config()
@@ -209,6 +216,7 @@ class Syncer:
                 self.on_warning(w)
         if self.store.state != "complete":  # partial (or ignored) runs are never cached
             return
+        await self._reread(await self.ctx.adapter(), cfg.account_id)
         self._last_ok = self.clock()
         if cfg.cache.enabled and self.store.synced_at:
             snap = Snapshot(self.store.issues(), self.store.synced_at)

@@ -1,4 +1,6 @@
 """Text-rendered board: one `Lane` widget per project, each a single `rich.text.Text`."""
+import shlex
+from collections.abc import Callable
 from dataclasses import replace
 from typing import ClassVar
 
@@ -12,10 +14,13 @@ from textual.geometry import Region
 from textual.message import Message
 from textual.reactive import reactive
 from textual.timer import Timer
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
+from jbench.errors import ExitCode, JbenchError
 from jbench.links import ISSUE_RE, PROJECT_RE, click_style, fit, is_ref, sanitize
-from jbench.store import BoardStore
+from jbench.models import Issue
+from jbench.results import WriteResult
+from jbench.store import BoardStore, PendingOp
 from jbench.tui.board_model import (
     COLUMNS,
     VISIBLE_ROWS,
@@ -23,13 +28,17 @@ from jbench.tui.board_model import (
     LaneModel,
     Selection,
     ViewState,
+    at,
     build_lanes,
     column_counts,
     hidden_count,
     move,
     reselect,
+    row_index,
+    rows,
     selected_issue,
 )
+from jbench.tui.capture import BUSY_NOTE, HINT, UNKNOWN_NOTE, CaptureEditor
 from jbench.tui.theme import role_styles
 
 SEP = " │ "
@@ -168,6 +177,44 @@ def _compact(card: CardModel, width: int, selected: bool, sel: Style,
     return [_row("".join(t for t, _ in parts), width, i.id, sel if selected else Style(), tuple(spans))]
 
 
+# state -> (role, label, recovery hint); the text markers carry the meaning without colour
+_PENDING = {
+    "sent": ("pending", "◌ creating…", ""),
+    "unknown": ("uncertain", "? outcome unknown", "r reconcile · x dismiss"),
+    "acked": ("uncertain", "acked {key}", "r retry"),
+    "acked-inaccessible": ("muted", "✓ {key} created, not viewable", "x dismiss"),
+}
+
+
+def _pending(p: PendingOp, width: int, compact: bool, selected: bool, sel: Style,
+             roles: dict[str, Style]) -> list[Text]:
+    """A pending create: never a Jira issue, so no card meta and no issue link."""
+    role, label, hint = _PENDING.get(p.state, ("uncertain", "? " + p.state, "x dismiss"))
+    label = ("» " if selected else "") + label.format(key=sanitize(p.key or "?"))
+    summary = sanitize(p.summary)
+    style = sel if selected else Style()
+    meta = Style(meta={"pending": p.op})
+    if compact:
+        rows_ = [Text(fit(f"{label}{' · ' + hint if hint else ''}  {summary}", width), style=style)]
+        if not selected:
+            rows_[0].stylize(roles.get(role, Style()), 0, len(label))
+    else:
+        inner = width - 4
+        chunks = wrap_cells(summary, inner) or [""]
+        if len(chunks) > 2:
+            chunks = [chunks[0], fit(" ".join(chunks[1:]), inner)]
+        chunks += [""] * (2 - len(chunks))
+        bottom = hint or (f"under {sanitize(p.parent_key)}" if p.parent_key else "")
+        rows_ = [Text(fit(_edge("┌", label, "┐", width), width), style=style),
+                 *[Text(fit(f"│ {fit(c, inner)} │", width), style=style) for c in chunks],
+                 Text(fit(_edge("└", bottom, "┘", width), width), style=style)]
+        if not selected:
+            rows_[0].stylize(roles.get(role, Style()), 3, 3 + len(label))
+    for t in rows_:
+        t.stylize(meta)
+    return rows_
+
+
 def card_height(compact: bool) -> int:
     return 1 if compact else POSTIT_LINES
 
@@ -177,15 +224,19 @@ def lane_height(lane: LaneModel, compact: bool) -> int:
     if lane.collapsed:
         return 1
     h = card_height(compact)
-    return 1 + max(len(lane.visible(c)) * h + (1 if hidden_count(lane, c) else 0) for c in range(len(COLUMNS)))
+    return 1 + max(rows(lane, c, visible=True) * h + (1 if hidden_count(lane, c) else 0)
+                   for c in range(len(COLUMNS)))
 
 
 def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | None,
-            roles: dict[str, Style]) -> list[Text]:
+            roles: dict[str, Style], sel_pending: int | None = None) -> list[Text]:
     out: list[Text] = []
+    sel = Style(bold=True, reverse=True) + roles.get("selected", Style())
+    for r, p in enumerate(lane.pending if c == 0 else ()):
+        out += _pending(p, width, compact, r == sel_pending, sel, roles)
     for r, card in enumerate(lane.visible(c)):
         build = _compact if compact else _postit
-        out += build(card, width, r == sel_row, Style(bold=True, reverse=True) + roles.get("selected", Style()), roles)
+        out += build(card, width, r == sel_row, sel, roles)
     if (n := hidden_count(lane, c)):
         more = _row(f"+{n} more (↓ to expand)", width, None, roles.get("muted", Style()))
         more.stylize(Style(meta={"more": True}))
@@ -193,13 +244,13 @@ def _column(lane: LaneModel, c: int, width: int, compact: bool, sel_row: int | N
     return out
 
 
-def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compact: bool,
-                roles: dict[str, Style] | None = None) -> Text:
+def render_lane(lane: LaneModel, sel: tuple[int, int, int | None] | tuple[int, int] | None,
+                width: int, compact: bool, roles: dict[str, Style] | None = None) -> Text:
     p = lane.project
     n = sum(lane.counts)
-    mark = "» " if sel and sel[1] < 0 else ""
+    mark = "» " if sel and sel[1] < 0 and (len(sel) < 3 or sel[2] is None) else ""
     key = sanitize(p.key)
-    head, tail = f"{'▸' if lane.collapsed else '▾'} {mark}{key}  ", f" ({n})"
+    head, tail = f"{'▸' if lane.collapsed else '▾'} {mark}{key}  ", f" ({n}) [+]"
     room = min(width - cell_len(head) - cell_len(tail), NAME_MAX)
     name = fit(sanitize(p.name), room).rstrip() if room > 0 else ""
     # exactly one line: `lane_height` (placeholders, culling, reveal) assumes it
@@ -212,13 +263,18 @@ def render_lane(lane: LaneModel, sel: tuple[int, int] | None, width: int, compac
     k0 = 2 + len(mark)
     text.stylize(Style(bold=False), k0 + len(key), len(text))
     text.stylize(roles.get("muted", Style()), len(head + name), len(text))  # the count
-    if (link := click_style(p.key, PROJECT_RE)):
+    if (link := click_style(p.key, PROJECT_RE)):  # by key: a pending-only lane has no project id
         text.stylize(link + roles.get("link", Style()), k0, k0 + len(key))
         text.stylize(link, k0 + len(key) + 2, k0 + len(key) + 2 + len(name))
+        if (plus := text.plain.rfind("[+]")) >= 0:  # same as `n` in this lane
+            text.stylize(Style(meta={"new": p.key}) + roles.get("link", Style()), plus, plus + 3)
     if lane.collapsed:
         return text
     cw = col_width(width)
-    cols = [_column(lane, c, cw, compact, sel[1] if sel and sel[0] == c else None, roles)
+    sel_pending = sel[2] if sel and len(sel) > 2 else None
+    cols = [_column(lane, c, cw, compact,
+                    sel[1] if sel and sel[0] == c and sel_pending is None else None, roles,
+                    sel_pending if sel and sel[0] == c else None)
             for c in range(len(COLUMNS))]
     for y in range(max(map(len, cols), default=0)):
         text.append("\n")
@@ -241,7 +297,7 @@ class Lane(RefLinks, Static):
         self._key: tuple | None = None
         self._height = -1
 
-    def update_model(self, lane: LaneModel, selection_row: tuple[int, int] | None,
+    def update_model(self, lane: LaneModel, selection_row: tuple[int, int, int | None] | None,
                      width: int, compact: bool = False, visible: bool = True) -> None:
         key = (lane.signature(), selection_row, width, compact)
         self.lane = lane
@@ -296,9 +352,13 @@ class Board(VerticalScroll, can_focus=True):
         Binding("z", "toggle_lane", "Collapse lane", show=False),
         Binding("v", "toggle_compact", "Compact", show=False),
         Binding("R", "refresh_board", "Refresh", show=False),
+        Binding("n", "new_task", "New task in lane", show=False),
+        Binding("N", "new_child", "New child of card", show=False),
+        Binding("r", "recover", "Recover pending card", show=False),
+        Binding("x", "dismiss", "Dismiss pending card", show=False),
     ]
     DEFAULT_CSS = """
-    Board { height: 1fr; }
+    Board { height: 1fr; layers: default capture; }
     Board > #board-header { dock: top; height: 1; background: $panel; text-style: bold; }
     Lane { height: auto; margin-bottom: 1; link-style: none; link-style-hover: underline; }
     """
@@ -332,6 +392,12 @@ class Board(VerticalScroll, can_focus=True):
         self._header = Static("", id="board-header", markup=False)
         self._width = _DEFAULT_WIDTH
         self._filter_timer: Timer | None = None
+        # Capture (§3.6): session-only drafts keyed `lane:KEY` / `card:KEY`; lines this board
+        # started -> (draft key, submitted text, reopen the editor on failure).
+        self.drafts: dict[str, str] = {}
+        self._inflight: dict[str, tuple[str, str, bool]] = {}
+        self._editor: CaptureEditor | None = None
+        self.run_line: Callable[[str], bool] = lambda line: False  # set by the app
 
     def on_mount(self) -> None:
         self.mount(self._header)
@@ -363,23 +429,35 @@ class Board(VerticalScroll, can_focus=True):
     def selected_issue(self):
         return selected_issue(self._lanes, self.selection) if self.selection else None
 
+    def selected_pending(self) -> PendingOp | None:
+        s = self.selection
+        if s is None or s.pending is None or s.lane >= len(self._lanes):
+            return None
+        ops = self._lanes[s.lane].pending
+        return ops[s.pending] if s.pending < len(ops) else None
+
     # -- model/selection ---------------------------------------------------------------
     def _first_selectable(self) -> Selection | None:
         for li, la in enumerate(self._lanes):
             if la.collapsed:
                 return Selection(li, 0, -1)
             for c in range(len(COLUMNS)):
-                if la.columns[c]:
-                    return Selection(li, c, 0)
+                if rows(la, c):
+                    return at(li, la, c, 0)
         return None
 
     def _rebuild(self) -> None:
         old = self.selected_issue()
+        old_op = self.selected_pending()
         fallback = self.selection
         view = self.view
         for _ in range(2):
-            lanes = build_lanes(self.store.issues(), view)
-            sel = reselect(lanes, old.id if old else "", fallback) if fallback else None
+            lanes = build_lanes(self.store.issues(), view, self.store.pending())
+            sel = next((Selection(li, 0, 0, pending=pi) for li, la in enumerate(lanes)
+                        if old_op and not la.collapsed
+                        for pi, p in enumerate(la.pending) if p.op == old_op.op), None)
+            if sel is None and fallback:
+                sel = reselect(lanes, old.id if old else "", replace(fallback, pending=None))
             self._lanes = lanes
             if sel is None:
                 sel = self._first_selectable()
@@ -408,6 +486,7 @@ class Board(VerticalScroll, can_focus=True):
         self._header.update(head)
         self._sync_lanes()
         self.call_after_refresh(self._reveal)
+        self.call_after_refresh(self._place_editor)
 
     def _sync_lanes(self) -> None:
         """Mount/remove/update lanes; only lanes within one screen of the viewport render."""
@@ -421,7 +500,7 @@ class Board(VerticalScroll, can_focus=True):
         for li, la in enumerate(self._lanes):
             k = la.project.key
             here = self.selection is not None and self.selection.lane == li
-            sel = (self.selection.column, self.selection.row) if here else None
+            sel = (self.selection.column, self.selection.row, self.selection.pending) if here else None
             h = lane_height(la, compact)
             visible = here or (y < hi and y + h > lo)
             y += h + 1  # Lane margin-bottom
@@ -441,8 +520,9 @@ class Board(VerticalScroll, can_focus=True):
         widget = self._widgets.get(self._lanes[s.lane].project.key)
         if widget is None or not widget.is_mounted:
             return
-        h = card_height(self.view.compact) if s.row >= 0 else 1
-        y = widget.virtual_region.y + (1 + s.row * h if s.row >= 0 else 0)
+        header = s.row < 0 and s.pending is None
+        h = 1 if header else card_height(self.view.compact)
+        y = widget.virtual_region.y + (0 if header else 1 + row_index(self._lanes[s.lane], s) * h)
         self.scroll_to_region(Region(0, y, 1, h), animate=False, center=False, immediate=False)
 
     # -- actions -----------------------------------------------------------------------
@@ -482,7 +562,7 @@ class Board(VerticalScroll, can_focus=True):
         x = y = 0
         if widget is not None and widget.is_mounted:
             x = widget.region.x + s.column * (col_width(self._width) + len(SEP))
-            y = widget.region.y + 2 + s.row * card_height(self.view.compact)
+            y = widget.region.y + 2 + row_index(self._lanes[s.lane], s) * card_height(self.view.compact)
         self.post_message(self.ContextMenuRequested(issue.id, x, y))
 
     def action_toggle_lane(self) -> None:
@@ -508,10 +588,168 @@ class Board(VerticalScroll, can_focus=True):
         if li is None:
             return
         la = self._lanes[li]
-        if (iid := meta.get("card")):
+        if (key := meta.get("new")):
+            self._open_lane(key)
+        elif (iid := meta.get("card")):
             if (sel := reselect(self._lanes, iid)):
                 self._select(sel)
+        elif (op := meta.get("pending")):
+            pi = next((i for i, p in enumerate(la.pending) if p.op == op), None)
+            if pi is not None:
+                self._select(Selection(li, 0, 0, pending=pi))
         elif meta.get("more"):
             self.view = replace(self.view, expanded=self.view.expanded | {la.project.key})
         elif meta.get("header") and la.collapsed:
             self._select(Selection(li, 0, -1))
+
+    # -- capture (§3.6) ----------------------------------------------------------------
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        # Typing in the editor never triggers board keys (it is a descendant of the board).
+        return not isinstance(self.app.focused, CaptureEditor)
+
+    def _issue_by_key(self, key: str) -> Issue | None:
+        return next((i for i in self.store.issues() if i.key == key), None)
+
+    def _title(self, draft_key: str) -> str:
+        """Destination preview computed locally; the resolved type shows in the result."""
+        kind, ref = draft_key.split(":", 1)
+        if kind == "card":
+            level = (i.hierarchy_level if (i := self._issue_by_key(ref)) else None) or 0
+            what = "Task under epic" if level == 1 else "Child of" if level > 1 else "Sub-task of"
+            return f"NEW · {what} {ref}"
+        name = next((sanitize(la.project.name) for la in self._lanes if la.project.key == ref), ref)
+        return f"NEW · Task in {ref}" + (f" {name}" if name != ref else "")
+
+    def _open(self, draft_key: str) -> None:
+        kind, ref = draft_key.split(":", 1)
+        lane_key = ref if kind == "lane" else (
+            i.project.key if (i := self._issue_by_key(ref)) else ref.rsplit("-", 1)[0])
+        self.close_editor(focus=False)
+        if lane_key in self.view.collapsed:
+            self.view = replace(self.view, collapsed=self.view.collapsed - {lane_key})
+        self._editor = ed = CaptureEditor(draft_key, lane_key, self._title(draft_key),
+                                          self.drafts.get(draft_key, ""))
+        self._subtitle(ed)
+        self.mount(ed)
+        self._place_editor()
+        self.call_after_refresh(self._place_editor, True)
+        ed.focus()
+
+    def _subtitle(self, ed: CaptureEditor) -> None:
+        """Warn (never block) when this text already has a create with an unknown outcome."""
+        text = ed.value.strip()
+        dup = text and any(p.state == "unknown" and p.summary.strip() == text
+                           and self._draft_key(p) == ed.draft_key for p in self.store.pending())
+        ed.border_subtitle = UNKNOWN_NOTE if dup else HINT
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if isinstance(event.input, CaptureEditor):
+            self._subtitle(event.input)
+
+    def _open_lane(self, key: str) -> None:
+        if PROJECT_RE.fullmatch(key):
+            self._open(f"lane:{key}")
+
+    def _place_editor(self, reveal: bool = False) -> None:
+        """Overlay row under the lane header, over the top of the TO DO column."""
+        ed = self._editor
+        if ed is None or not ed.is_attached:
+            return
+        lane = self._widgets.get(ed.lane_key)
+        y = lane.virtual_region.y + 1 if lane is not None and lane.is_mounted else 0
+        ed.styles.offset = (0, y)
+        ed.styles.width = min(self._width, max(col_width(self._width), 48))
+        if reveal:  # only on open: a store update must not fight the user's scrolling
+            self.scroll_to_region(Region(0, y, 1, 3), animate=False, immediate=False)
+
+    def close_editor(self, focus: bool = True) -> None:
+        """Close and keep the text as the draft for its lane/card (empty text: no draft)."""
+        ed, self._editor = self._editor, None
+        if ed is None:
+            return
+        if ed.value:
+            self.drafts[ed.draft_key] = ed.value
+        else:
+            self.drafts.pop(ed.draft_key, None)
+        if focus:
+            self.focus()
+        ed.remove()
+
+    def on_capture_editor_closed(self, message: CaptureEditor.Closed) -> None:
+        message.stop()
+        self.close_editor()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        ed = event.input
+        if not isinstance(ed, CaptureEditor):
+            return
+        event.stop()
+        text = ed.value
+        if not text.strip():
+            return
+        kind, ref = ed.draft_key.split(":", 1)
+        # `--`: a summary starting with `-` is never an option
+        line = shlex.join(["add", "-p", ref, "--", text] if kind == "lane" else ["sub", ref, "--", text])
+        if not self.run_line(line):
+            ed.border_subtitle = BUSY_NOTE  # text and focus stay in the editor
+            return
+        self._inflight[line] = (ed.draft_key, text, True)
+        self.close_editor()
+
+    def write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
+        """Console callback for every finished add/sub/reconcile line; only ours matter."""
+        got = self._inflight.pop(line, None)
+        if got is None or not self.is_attached:
+            return
+        key, text, reopen = got
+        created = error is None or error.code == ExitCode.ACKED_DETAILS_UNAVAILABLE
+        if created:
+            if self.drafts.get(key) == text:  # never drop text edited since the submit
+                del self.drafts[key]
+        elif reopen and error.code != ExitCode.UNKNOWN_OUTCOME:
+            self.drafts.setdefault(key, text)
+            # Reopen only where the user already is: never pull focus out of the console,
+            # the filter or a hidden board (keystrokes would land in an invisible editor).
+            if self._editor is None and self.display and self.app.focused in (None, self):
+                self._open(key)
+            else:
+                kind, ref = key.split(":", 1)
+                self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "
+                            "to edit", severity="warning")
+
+    def action_new_task(self) -> None:
+        if self.selection is not None and self.selection.lane < len(self._lanes):
+            self._open_lane(self._lanes[self.selection.lane].project.key)
+
+    def action_new_child(self) -> None:
+        issue = self.selected_issue()
+        if issue is None or not ISSUE_RE.fullmatch(issue.key):
+            return
+        if issue.hierarchy_level == -1:
+            self.notify("sub-tasks cannot have children", severity="warning")
+            return
+        self._open(f"card:{issue.key}")
+
+    @staticmethod
+    def _draft_key(p: PendingOp) -> str:
+        return f"card:{p.parent_key}" if p.parent_key else f"lane:{p.project_key}"
+
+    def action_recover(self) -> None:
+        p = self.selected_pending()
+        if p is None:
+            return
+        key = self._draft_key(p)
+        if p.state in ("unknown", "acked"):
+            line = shlex.join(["reconcile", p.op])
+            if self.run_line(line):
+                self._inflight[line] = (key, p.summary, False)
+            else:
+                self.notify(BUSY_NOTE, severity="warning")
+        elif p.state == "sent":
+            self.notify("still creating — wait for the outcome", severity="information")
+
+    def action_dismiss(self) -> None:
+        """Hide the card; the operation stays in the action log and `log pending`."""
+        p = self.selected_pending()
+        if p is not None and p.state != "sent":
+            self.store.drop_pending(p.op)

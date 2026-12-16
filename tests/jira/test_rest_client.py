@@ -172,14 +172,15 @@ async def test_retry_after_non_finite_never_reaches_sleep(value, expected):
     assert sleeps == [expected]
 
 
-@pytest.mark.parametrize("idem,code", [(True, ExitCode.NETWORK), (False, ExitCode.ACKED_DETAILS_UNAVAILABLE)])
-async def test_2xx_invalid_json_is_jbench_error(idem, code):
+@pytest.mark.parametrize("idem,code,cat", [(True, ExitCode.NETWORK, "bad_response"),
+                                           (False, ExitCode.ACKED_DETAILS_UNAVAILABLE, "ack_unreadable")])
+async def test_2xx_invalid_json_is_jbench_error(idem, code, cat):
     with respx.mock(assert_all_mocked=True) as r:
         r.route(method="GET" if idem else "POST", url=f"{BASE}/p").respond(200, content=b"<html>")
         c, _ = client()
         with pytest.raises(JbenchError) as e:
             await c._request("GET" if idem else "POST", "/p", idempotent=idem)
-    assert (e.value.code, e.value.category) == (code, "bad_response")
+    assert (e.value.code, e.value.category) == (code, cat)
 
 
 async def test_204_returns_none():

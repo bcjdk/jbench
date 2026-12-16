@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import respx
 
-from jbench.actionlog import ActionLog, new_op_id
+from jbench.actionlog import OP_RE, ActionLog, new_op_id
 from jbench.cli.main import main
 from jbench.config import Config
 from jbench.context import AppContext
@@ -205,3 +205,56 @@ def test_append_without_pread(tmp_path, monkeypatch):
         f.write(b"torn")
     log.append("P2", "create", "confirmed")
     assert len(log.lines(10)) == 3 and log.unresolved_ops() == ["P1"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_actionlog_file_and_dir_modes(tmp_path):
+    log = ActionLog(tmp_path / "new" / "actions.log")
+    log.append("0000000000000", "identity", "verified")
+    assert stat.S_IMODE((tmp_path / "new").stat().st_mode) == 0o700
+    assert stat.S_IMODE(log.path.stat().st_mode) == 0o600
+    log.path.chmod(0o644)  # loosened outside jbench: tightened again on the next open
+    log.append("0000000000001", "identity", "verified")
+    assert stat.S_IMODE(log.path.stat().st_mode) == 0o600
+
+
+def test_operations_merge_last_wins(tmp_path):
+    log = mk(tmp_path)
+    log.append("OPA", "create", "sent", project="DEMO", summary="x y")
+    log.append("OPA", "create", "acked", key="DEMO-1")
+    log.append("OPA", "create", "confirmed", key="DEMO-2")
+    log.append("OPB", "create", "sent", project="OPS")
+    ops = log.operations()
+    a = ops["OPA"]
+    assert (a.state, a.action, a.fields["key"], a.fields["project"], a.fields["summary"]) == (
+        "confirmed", "create", "DEMO-2", "DEMO", "x y")
+    assert a.first_ts == a.last_ts == "2026-12-13T17:02:11Z"
+    assert log.keys_of_other_ops("OPA") == set()
+    assert log.keys_of_other_ops("OPB") == {"DEMO-1", "DEMO-2"}  # every key ever logged, not last-wins
+
+
+def test_unresolved_reports_sent_as_unknown_and_skips_abandoned(tmp_path):
+    log = mk(tmp_path)
+    log.append("S", "create", "sent", project="DEMO")
+    log.append("U", "create", "sent")
+    log.append("U", "create", "unknown")
+    log.append("A", "create", "sent")
+    log.append("A", "create", "abandoned")
+    log.append("C", "create", "sent")
+    log.append("C", "create", "confirmed", key="DEMO-3")
+    assert {r.op: r.state for r in log.unresolved()} == {"S": "unknown", "U": "unknown"}
+    assert sorted(log.unresolved_ops()) == ["S", "U"]
+
+
+def test_op_re_matches_new_op_id():
+    from jbench.actionlog import OP_RE
+    assert OP_RE.fullmatch(new_op_id())
+    assert not OP_RE.fullmatch("short") and not OP_RE.fullmatch("I" * 13)
+
+
+def test_op_ids_unique_when_the_clock_does_not_move():
+    # Windows' clock ticks every ~15 ms: many ids share one millisecond.
+    t = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    ids = [new_op_id(lambda: t) for _ in range(5000)]
+    assert len(set(ids)) == 5000 and ids == sorted(ids)
+    assert all(OP_RE.fullmatch(i) for i in ids)

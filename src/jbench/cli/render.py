@@ -19,6 +19,8 @@ from ..links import (
 )
 from ..models import Issue, IssueRef
 from ..results import (
+    Candidates,
+    ContextInfo,
     DoctorReport,
     HelpText,
     InitDone,
@@ -27,8 +29,10 @@ from ..results import (
     LogLines,
     Message,
     Opened,
+    PendingList,
     ProjectList,
     Result,
+    WriteResult,
 )
 
 if TYPE_CHECKING:
@@ -113,6 +117,11 @@ def _json(result: Result, site: str | None) -> str:
     elif isinstance(result, ProjectList):
         d = {"projects": [{"key": sanitize(p.key), "name": sanitize(p.name),
                            "url": site and project_url(site, p.key)} for p in result.projects]}
+    elif isinstance(result, WriteResult):
+        d = {"op": result.op, "state": result.state, "key": result.key and sanitize(result.key),
+             "url": (issue_url(site, result.key) if site and result.key else None)
+             or (result.url and sanitize(result.url)),
+             "project": sanitize(result.project), "assignee": result.assignee}
     else:
         d = _clean(result.model_dump(mode="json"))
     return json.dumps(d, ensure_ascii=False)
@@ -162,6 +171,36 @@ def _human_detail(i: Issue, site, links) -> str:
     return "\n".join(out)
 
 
+def _human_write(r: WriteResult, site, links) -> str:
+    proj = _link(site, links, project_url, r.project, sanitize(r.project))
+    if r.project_name:
+        proj += " " + _link(site, links, project_url, r.project, sanitize(r.project_name))
+    if r.key:
+        head = f"Created {_link(site, links, issue_url, r.key, sanitize(r.key))} in {proj}"
+    else:
+        head = f"Created an issue in {proj} (key not known yet)"
+    if r.state != "confirmed":
+        head += f" ({sanitize(r.state)})"
+    return "\n".join([head] + [sanitize(n) for n in r.notes])
+
+
+def _human_pending(r: PendingList) -> str:
+    if not r.ops:
+        return "No unresolved operations."
+    return "\n".join(
+        f"{sanitize(o.op)}  {sanitize(o.state)}  {sanitize(o.action)}  "
+        f"{sanitize(o.fields.get('project', '-'))}  \"{sanitize(o.fields.get('summary', ''))}\"  "
+        f"{sanitize(o.fields.get('key', '-'))}" for o in r.ops)
+
+
+def _human_candidates(r: Candidates, site, links) -> str:
+    if not r.issues:
+        return f"No candidates for {sanitize(r.op)}."
+    return "\n".join(
+        f"{_link(site, links, issue_url, i.key, sanitize(i.key))}  "
+        f"{_link(site, links, issue_url, i.key, sanitize(i.summary))}" for i in r.issues)
+
+
 def render_target(ctx: "AppContext", links_flag: str | None, output: str,
                   is_tty: bool) -> tuple[str | None, bool]:
     """(site, links) for rendering; shared by the CLI and the console. Only human output links."""
@@ -194,6 +233,19 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
             f"{_link(site, links, project_url, p.key, sanitize(p.key))}"
             f"{' ' * max(12 - cell_len(sanitize(p.key)), 0)}  "
             f"{_link(site, links, project_url, p.key, sanitize(p.name))}" for p in result.projects)
+    if isinstance(result, WriteResult):
+        return _human_write(result, site, links)
+    if isinstance(result, ContextInfo):
+        if result.export_line:
+            return result.export_line
+        if not result.key:
+            return "No working context"
+        name = f" {sanitize(result.project_name)}" if result.project_name else ""
+        return f"Working context: {sanitize(result.key)}{name}"
+    if isinstance(result, PendingList):
+        return _human_pending(result)
+    if isinstance(result, Candidates):
+        return _human_candidates(result, site, links)
     if isinstance(result, Opened):
         return f"{'Opened' if result.launched else 'Open in your browser:'} {sanitize(result.url)}"
     if isinstance(result, DoctorReport):
@@ -211,13 +263,19 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
 
 def render_warnings(result: Result) -> list[str]:
     """Warning lines for results that carry them outside their main output (stderr / console)."""
-    ws = result.warnings if isinstance(result, (IssueList, ProjectList)) else []
+    ws = (result.warnings
+          if isinstance(result, (IssueList, ProjectList, WriteResult, ContextInfo)) else [])
     return [f"warning: {sanitize(w)}" for w in ws]
 
 
 def render_error(err: JbenchError, as_json: bool) -> str:
     if as_json:
+        extra = {k: v for k, v in err.extra.items() if k not in ("op", "candidates")}
+        for k in ("op", "candidates"):
+            if k in err.extra:
+                v = err.extra[k]
+                extra[k] = [str(x) for x in v] if k == "candidates" else str(v)
         return json.dumps({"error": {"code": int(err.code), "category": err.category,
-                                     "message": sanitize(err.message), **_clean(err.extra)}},
+                                     "message": sanitize(err.message), **_clean(extra)}},
                           ensure_ascii=False)
     return f"error: {sanitize(err.message)}"

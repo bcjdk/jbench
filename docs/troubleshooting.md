@@ -77,6 +77,35 @@ to the clipboard with OSC 52. If nothing pastes, the terminal blocks that
 clipboard"). Alternatively hold Option (iTerm2) or Shift (most other terminals)
 while dragging to use the terminal's own selection, and copy as usual.
 
+## A create says "outcome unknown"
+
+jbench sent the create but never learned whether Jira made the issue (timeout,
+dropped connection, quit or ctrl+c mid-request). It exits 10 (`?` card on the
+board). The issue may or may not exist, so do not run the same `add` again.
+
+1. `jbench log pending` lists unresolved operations; they are also reported
+   when the workspace starts and before the next write command.
+2. `jbench reconcile OP` looks for the issue (by the marker jbench attached,
+   then by recent issues you created in that project) and either confirms it,
+   shows candidates for you to choose from, or finds nothing. Jira search can
+   lag by a few seconds; run it again if nothing is found.
+3. Only when nothing was created does `reconcile` offer "create it again", and
+   only after you choose it. In the workspace press `r` on the `?` card.
+
+An acknowledged create whose follow-up read failed (exit 12) already has a key;
+`reconcile` just retries the read. Never retry a create blindly.
+
+`jbench add --new-despite-unknown OP ...` (or `sub`) skips the duplicate check
+for operation OP and sends a new create (OP itself stays unresolved). Use it only
+after `jbench reconcile OP` found no matching issue.
+
+## jbench says a project needs fields it can't fill
+
+Some projects require fields (teams, user pickers, custom types) that jbench
+cannot enter. jbench names the fields, sends nothing, and keeps your text.
+Create the issue in Jira with `jbench open KEY` (the project key, for example
+`jbench open DEMO`), or ask a project admin whether the field must be required.
+
 ## Signing out and removing local data
 
 `jbench logout` removes the stored API token for the configured account and

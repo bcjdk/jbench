@@ -20,13 +20,13 @@ from textual.worker import Worker
 
 from ..cli.commands import check_scope, parse_line, split_line
 from ..cli.render import render, render_error, render_target, render_warnings
-from ..errors import Cancelled, JbenchError
+from ..errors import Cancelled, ExitCode, JbenchError
 from ..executor import Executor
 from ..history import History
 from ..links import sanitize
 from ..models import Issue
-from ..requests import HistoryClearRequest
-from ..results import IssueDetail, Message, Opened
+from ..requests import AddRequest, HistoryClearRequest
+from ..results import IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete
 from .help import HistorySearchScreen
@@ -35,6 +35,7 @@ from .theme import role_styles
 from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
+WRITES = {"add", "sub", "reconcile"}
 
 
 class ConsoleInput(Input):
@@ -165,18 +166,30 @@ class Console(Widget):
         # Set by the app: lets `show KEY` refresh a board card (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
+        # Set by the app: told about every finished add/sub/reconcile line (typed or not).
+        self.on_write_done: Callable[[str, WriteResult | None, JbenchError | None], None] | None = None
         # The workspace clears under the append lock and forgets the in-memory entries too.
         executor.register(HistoryClearRequest, self._clear_history)
 
     def compose(self) -> ComposeResult:
         yield ConsoleLog(id="console-output", wrap=True, markup=False, highlight=False)
         with Horizontal(id="console-row"):
-            # Reserved slot: a working-context `[KEY]` joins the prompt in slice 3.
             yield Static("jbench ›", id="console-prompt", markup=False)
             yield ConsoleInput(placeholder="help", id="console-input")
 
+    def refresh_prompt(self) -> None:
+        """`jbench [KEY] ›` with the working context in the theme's context colour."""
+        key = self.executor.ctx.working_context
+        text = Text("jbench ")
+        if key:
+            text.append(f"[{key}]", style=role_styles(self.app.get_css_variables())["context"])
+            text.append(" ")
+        text.append("›")
+        self.query_one("#console-prompt", Static).update(text)
+
     async def on_mount(self) -> None:
         self.query_one(ConsoleInput).border_title = "Console"
+        self.refresh_prompt()
         cfg = self.executor.ctx.config_or_none()
         if cfg is not None:
             self.history = History.for_identity(cfg.identity, cfg.history)
@@ -233,19 +246,20 @@ class Console(Widget):
         self._record(line)
         self.start(line, typed=True)
 
-    def start(self, line: str, typed: bool = False) -> bool:
-        """Run `line` as a command (typed, or issued by a board action); False when busy."""
+    def start(self, line: str, typed: bool = False, exact_project: bool = False) -> bool:
+        """Run `line` as a command (typed, or issued by a board action); False when busy.
+        `exact_project`: the caller built `-p` from a Jira key (board lane), so no name lookup."""
         if self.busy:
             self.log_line(BUSY)
             return False
         self._line, self._typed = line, typed
         # A callable, not a coroutine object: a worker cancelled before its first step
         # would otherwise leave an un-awaited coroutine behind.
-        self._worker = self.run_worker(partial(self._run, line, typed), group="command",
+        self._worker = self.run_worker(partial(self._run, line, typed, exact_project), group="command",
                                        exit_on_error=False)
         return True
 
-    async def _run(self, line: str, typed: bool = False) -> None:
+    async def _run(self, line: str, typed: bool = False, exact_project: bool = False) -> None:
         self._started = worker = self._worker  # busy-gating: only the latest worker can start
         try:
             parsed = parse_line(split_line("help" if line == "?" else line))
@@ -253,6 +267,8 @@ class Console(Widget):
                 self.log_line(parsed.help.text)
                 return
             check_scope(parsed.request, "workspace")  # before the executor: init must never run here
+            if exact_project and isinstance(parsed.request, AddRequest):
+                parsed.request = parsed.request.model_copy(update={"project_is_key": True})
             started = self.token() if self.token else 0.0
             result = await self.executor.run(parsed.request, TuiUi(self.app))
             if isinstance(result, IssueDetail) and self.on_issue:
@@ -265,23 +281,31 @@ class Console(Widget):
                 self.log_line(w)
             if isinstance(result, Opened) and not result.launched:  # console may be hidden
                 self.notify(render(result, "human", site, links=False), markup=False)
+            self._write_done(line, result if isinstance(result, WriteResult) else None, None)
         except asyncio.CancelledError:
             # App shutting down: widgets/screens already gone.
             with contextlib.suppress(NoMatches, NoScreen, ScreenStackError):
                 self._fail("cancelled", line, worker, typed)  # after the command has unwound
             raise
-        except Cancelled:
-            self._fail("cancelled", line, worker, typed)
+        except Cancelled as e:
+            self._fail("cancelled", line, worker, typed, e)
         except JbenchError as e:
-            self._fail(render_error(e, as_json=False), line, worker, typed)
+            self._fail(render_error(e, as_json=False), line, worker, typed, e)
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
-            self._fail(f"error: {sanitize(str(e))}", line, worker, typed)
+            msg = f"error: {sanitize(str(e))}"
+            self._fail(msg, line, worker, typed, JbenchError(ExitCode.INTERNAL, "internal", msg))
 
-    def _fail(self, message: str, line: str, worker: Worker | None, typed: bool) -> None:
+    def _write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
+        if self.on_write_done is not None and (line.split() or [''])[0] in WRITES:
+            self.on_write_done(line, result, error)
+
+    def _fail(self, message: str, line: str, worker: Worker | None, typed: bool,
+              error: JbenchError | None = None) -> None:
         """Log a failure and give the user back the line they typed, unless a newer
         submission has replaced this worker (a late unwind must not resurrect an old line).
         Board-started commands never fill the input; hidden or covered, they toast."""
         self.log_line(message)
+        self._write_done(line, None, error or Cancelled())
         if not typed:
             if not self.display or self.screen is not self.app.screen:
                 self.notify(message, severity="error", markup=False)  # message is sanitized

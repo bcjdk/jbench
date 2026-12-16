@@ -199,3 +199,36 @@ def test_reselect_falls_back_to_collapsed_header():
     assert reselect(lanes, "gone", Selection(0, 0, 0)) == Selection(0, 0, -1)
     open_ = build_lanes([iss(1)], ViewState())
     assert reselect(open_, "gone", Selection(0, 0, -1)) == Selection(0, 0, 0)  # expanded -> first card
+
+
+def _op(state="sent", op="A", project="OPS"):
+    from jbench.store import PendingOp
+    return PendingOp(op=op, project_key=project, summary="x", parent_key=None, state=state)
+
+
+def test_pending_card_first_in_todo_and_new_lane():
+    lanes = build_lanes([iss(1)], ViewState(), [_op()], {"OPS": "Operations"})
+    assert [la.project.key for la in lanes] == ["DEMO", "OPS"]
+    ops = lanes[1]
+    assert ops.pending[0].op == "A" and ops.project.name == "Operations"
+    assert ops.counts == (0, 0, 0) and ops.columns == ((), (), ())
+    assert build_lanes([], ViewState(), [_op()])[0].project.name == "OPS"
+
+
+def test_pending_ignores_filter_and_is_not_counted():
+    lanes = build_lanes([iss(1)], ViewState(filter_text="zzz"), [_op(project="DEMO")])
+    assert len(lanes) == 1 and lanes[0].pending and lanes[0].counts == (0, 0, 0)
+    lanes = build_lanes([iss(1)], ViewState(), [_op(project="DEMO")])
+    assert lanes[0].counts == (1, 0, 0) and column_counts(lanes) == (1, 0, 0)
+
+
+def test_signature_changes_with_op_state():
+    a = build_lanes([], ViewState(), [_op("sent")])[0].signature()
+    b = build_lanes([], ViewState(), [_op("unknown")])[0].signature()
+    assert a != b
+
+
+def test_selected_issue_none_on_pending_row():
+    lanes = build_lanes([iss(1, project=OPS)], ViewState(), [_op()])
+    assert selected_issue(lanes, Selection(0, 0, 0)).key == "OPS-1"
+    assert selected_issue(lanes, Selection(0, 0, 0, pending=0)) is None

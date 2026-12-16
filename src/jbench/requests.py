@@ -1,10 +1,17 @@
+import re
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
+
+from .actionlog import OP_RE
+from .errors import ExitCode, JbenchError
+from .links import ISSUE_RE, sanitize
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class CommandRequest(BaseModel):
-    needs: ClassVar[Literal["none", "config", "adapter"]] = "none"
+    needs: ClassVar[Literal["none", "config", "adapter", "write"]] = "none"
     scope: ClassVar[Literal["any", "standalone", "workspace"]] = "any"
 
 
@@ -12,11 +19,76 @@ class ShowRequest(CommandRequest):
     needs = "adapter"
     key: str
 
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:  # before any token lookup (Executor.run needs the adapter)
+        key = v.strip().upper()
+        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):  # "ı".upper() == "I"
+            raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {v!r}")
+        return key
+
+
+def _summary(v: str) -> str:
+    s = v.strip()
+    if not 1 <= len(s) <= 255 or _CONTROL.search(s):
+        raise JbenchError(ExitCode.USAGE, "invalid_summary",
+                          "the summary must be 1–255 characters on one line, without control characters")
+    return s
+
+
+def _op(v: str | None) -> str | None:
+    if v is None:
+        return None
+    op = v.strip().upper()
+    if not OP_RE.fullmatch(op):
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid operation id: {sanitize(v)!r}")
+    return op
+
+
+class _CreateRequest(CommandRequest):
+    needs = "write"
+    summary: str
+    type: str | None = None
+    assignee: Literal["me", "default", "none"] = "me"
+    new_despite_unknown: str | None = None
+
+    _v_summary = field_validator("summary")(_summary)
+    _v_op = field_validator("new_despite_unknown")(_op)
+
+
+class AddRequest(_CreateRequest):
+    project: str | None = None
+    project_is_key: bool = False  # set only by callers holding a Jira key (board lane, create again)
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+
+class SubRequest(_CreateRequest):
+    parent: str
+
+    @field_validator("parent")
+    @classmethod
+    def _parent(cls, v: str) -> str:
+        key = v.strip().upper()
+        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):
+            raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
+        return key
+
 
 class ListRequest(CommandRequest):
     needs = "adapter"
     created: bool = False
     projects: list[str] = []
+
+    @field_validator("projects")
+    @classmethod
+    def _projects(cls, v: list[str]) -> list[str]:
+        from .services.destination import normalise_project
+        return [normalise_project(p) for p in v]
 
 
 class SearchRequest(CommandRequest):
@@ -33,10 +105,29 @@ class OpenRequest(CommandRequest):
     needs = "adapter"
     ref: str
 
+    @field_validator("ref")
+    @classmethod
+    def _ref(cls, v: str) -> str:
+        from .services.destination import normalise_project
+        ref = v.strip().upper()
+        is_issue = v.strip().isascii() and ISSUE_RE.fullmatch(ref)  # "ı".upper() == "I"
+        return ref if is_issue else normalise_project(v)  # issue key, else project
+
 
 class LogRequest(CommandRequest):
     needs = "config"
     limit: int = 50
+
+
+class LogPendingRequest(CommandRequest):
+    needs = "config"
+
+
+class ReconcileRequest(CommandRequest):
+    needs = "write"
+    op: str
+
+    _v_op = field_validator("op")(_op)
 
 
 class LogClearRequest(CommandRequest):
@@ -77,6 +168,24 @@ class LogoutRequest(CommandRequest):
 
 class VersionRequest(CommandRequest):
     needs = "none"
+
+
+class ContextRequest(CommandRequest):
+    needs = "config"  # the adapter is taken lazily, only to validate a key
+    key: str | None = None
+    clear: bool = False
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> "ContextRequest":
+        if self.key and self.clear:
+            raise JbenchError(ExitCode.USAGE, "usage", "give a project key or --clear, not both")
+        return self
 
 
 class RefreshRequest(CommandRequest):

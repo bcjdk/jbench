@@ -407,3 +407,60 @@ async def test_refresh_command_reports_blocked():
     out = await _refresh_output(setup(account_id=OTHER, park=True))
     assert "error: blocked: token belongs to a different account" in out
     assert "Refreshed" not in out
+
+
+async def test_syncer_mismatch_after_reset_does_not_block(monkeypatch):
+    _fake, ctx, store, syncer, _clock = setup()
+
+    async def mismatch(adapter, cfg, log):
+        ctx.generation += 1  # reset() intervened: ensure_verified deliberately skips blocking
+        raise JbenchError(ExitCode.AUTH, "identity_mismatch", "other account")
+    monkeypatch.setattr("jbench.services.verify_identity", mismatch)
+    await syncer.start()
+    assert ctx.identity_blocked is None and store.state != "blocked"
+
+
+async def test_syncer_rereads_then_removes_if_assigned_elsewhere():
+    fake, _ctx, store, syncer, clock = setup()
+    await syncer.start()
+    store.note_ack("1")
+    fake.issues[0] = mk(1, assignee=OTHER)  # reassigned: the search now omits it
+    clock.advance(1)
+    await syncer.refresh_now()
+    assert ("get_issue", "DEMO-1") in fake.calls and keys(store) == ["DEMO-2"]
+
+
+async def test_syncer_reread_not_found_removes_and_other_errors_keep():
+    fake, _ctx, store, syncer, clock = setup()
+    await syncer.start()
+    store.apply_issue(store.token(), mk(9, assignee=ME))
+    store.note_ack("9")
+    clock.advance(1)
+    await syncer.refresh_now()  # get_issue(DEMO-9) -> NOT_FOUND
+    assert keys(store) == ["DEMO-1", "DEMO-2"]
+    store.apply_issue(store.token(), mk(8, assignee=ME))
+    store.note_ack("8")
+    fake.fail_next("get_issue", JbenchError(ExitCode.NETWORK, "network", "down"))
+    clock.advance(1)
+    await syncer.refresh_now()
+    assert keys(store) == ["DEMO-1", "DEMO-2", "DEMO-8"]  # other errors keep the card
+
+
+async def test_syncer_reread_still_mine_keeps_refreshed_card_and_reads_once():
+    fake, _ctx, store, syncer, clock = setup()
+    fake.issues.append(mk(9, summary="new", assignee=ME))
+    real_search = fake.search
+
+    async def search(jql, page_token=None, max_results=100):  # index lag: DEMO-9 not found yet
+        page = await real_search(jql, page_token, max_results)
+        return page.model_copy(update={"issues": [i for i in page.issues if i.id != "9"]})
+    fake.search = search
+    await syncer.start()
+    store.apply_issue(store.token(), mk(9, summary="old", assignee=ME))
+    store.note_ack("9")
+    clock.advance(1)
+    await syncer.refresh_now()
+    assert store.get("9").summary == "new"
+    clock.advance(1)
+    await syncer.refresh_now()  # omitted again: no second read
+    assert fake.calls.count(("get_issue", "DEMO-9")) == 1 and store.get("9") is not None

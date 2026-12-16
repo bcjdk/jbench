@@ -6,6 +6,7 @@ from ..links import ISSUE_RE, PROJECT_RE, issue_url, project_url
 from ..models import Issue, Project
 from ..opener import open_url
 from ..results import IssueDetail, IssueList, Opened, ProjectList
+from .destination import resolve_project
 
 DONE_WINDOW = "statusCategoryChangedDate >= -7d"
 DONE_WINDOW_FALLBACK = "resolutiondate >= -7d"
@@ -53,6 +54,8 @@ class WorkloadService:
         return list(issues.values()), False
 
     async def list_issues(self, created: bool, projects: list[str]) -> IssueList:
+        # names -> keys; only Jira-returned keys that pass PROJECT_RE reach the JQL
+        projects = [(await resolve_project(self.adapter, p))[0].key for p in projects]
         title = "Created by me" if created else "Assigned to me"
         changed: dict[str, bool] = {}
         window = (DONE_WINDOW if self.capabilities.get("done_window_field", True)
@@ -110,14 +113,11 @@ class WorkloadService:
 
     async def open(self, ref: str, site: str, env: Mapping[str, str]) -> Opened:
         key = ref.strip().upper()
-        if ISSUE_RE.fullmatch(key):
+        if ref.strip().isascii() and ISSUE_RE.fullmatch(key):
             await self.adapter.get_issue(key)
             url = issue_url(site, key)
-        elif PROJECT_RE.fullmatch(key):
-            await self.adapter.get_project(key)
-            url = project_url(site, key)
         else:
-            raise JbenchError(ExitCode.USAGE, "usage", f"not an issue or project key: {ref!r}")
+            url = project_url(site, (await resolve_project(self.adapter, ref))[0].key)
         if url is None:
             raise JbenchError(ExitCode.INTERNAL, "internal", "cannot build a Jira URL")
         return Opened(url=url, launched=await open_url(url, env))

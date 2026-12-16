@@ -5,6 +5,8 @@ from typing import Protocol
 import click
 
 from .errors import Cancelled, NeedsInput
+from .links import sanitize
+from .services.fields import FieldSpec, serialize
 
 
 class Ui(Protocol):
@@ -13,6 +15,8 @@ class Ui(Protocol):
     async def choose(self, title: str, options: list[str]) -> int: ...
     async def ask_text(self, prompt: str, secret: bool = False) -> str: ...
     async def confirm(self, prompt: str) -> bool: ...
+    async def ask_fields(self, title: str, specs: list[FieldSpec],
+                         values: dict[str, str | list[str]]) -> dict[str, str | list[str]]: ...
 
 
 class TtyUi:
@@ -52,3 +56,54 @@ class TtyUi:
 
     async def confirm(self, prompt: str) -> bool:
         return await self._run(prompt, lambda: click.confirm(prompt, err=True))
+
+    async def ask_fields(self, title, specs, values):
+        names = ", ".join(sanitize(s.name) for s in specs)
+
+        def fn():
+            click.echo(f"{sanitize(title)} needs more fields:", err=True)
+            out: dict[str, str | list[str]] = {}
+            for s in specs:
+                out[s.field_id] = self._ask_one(s, values.get(s.field_id))
+            return out
+
+        return await self._run(f"{sanitize(title)} needs {names}", fn)
+
+    @staticmethod
+    def _ask_one(s: FieldSpec, prev):
+        name = sanitize(s.name)
+
+        def check(raw):  # click re-asks on BadParameter
+            try:
+                serialize(s, raw)
+            except ValueError as e:
+                raise click.BadParameter(str(e)) from None
+            return raw
+
+        if s.kind in ("option", "multi_option"):
+            ids = [o.id for o in s.options]
+            click.echo(name, err=True)
+            for i, o in enumerate(s.options, 1):
+                click.echo(f"  {i}. {sanitize(o.name)}", err=True)
+            prev_ids = [prev] if isinstance(prev, str) else (prev or [])
+            default = ",".join(str(ids.index(p) + 1) for p in prev_ids if p in ids) or None
+
+            def pick(text):
+                try:
+                    idx = [int(x) for x in text.split(",") if x.strip()]
+                    chosen = [ids[i - 1] for i in idx if i >= 1]
+                    if len(chosen) != len(idx) or not chosen:
+                        raise IndexError
+                except (ValueError, IndexError):
+                    raise click.BadParameter("enter numbers from the list") from None
+                if s.kind == "option":
+                    if len(chosen) != 1:
+                        raise click.BadParameter("choose exactly one")
+                    return chosen[0]
+                return list(dict.fromkeys(chosen))
+
+            label = "Choice" if s.kind == "option" else "Choices (comma-separated)"
+            return click.prompt(label, default=default, value_proc=pick, err=True)
+        default = prev if isinstance(prev, str) else (", ".join(prev) if prev else None)
+        hint = {"date": " (YYYY-MM-DD)", "labels": " (comma-separated)"}.get(s.kind, "")
+        return click.prompt(name + hint, default=default, value_proc=check, err=True)

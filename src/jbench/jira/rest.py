@@ -2,6 +2,7 @@
 import asyncio
 import functools
 import math
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
@@ -11,8 +12,16 @@ import httpx
 
 from ..config import ACCOUNT_RE
 from ..errors import ExitCode, JbenchError
-from ..links import sanitize
-from ..models import Issue, IssueRef, Project, SearchPage
+from ..links import ISSUE_RE, sanitize
+from ..models import (
+    AllowedValue,
+    FieldMeta,
+    Issue,
+    IssueRef,
+    IssueTypeMeta,
+    Project,
+    SearchPage,
+)
 from ..trust import validate_account_id
 
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -95,6 +104,14 @@ def _time(s: str) -> datetime:
         return datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z")
 
 
+def _optional_time(v: Any) -> datetime | None:
+    """`created` is optional: an unparseable value is unknown, not a bad page."""
+    try:
+        return _time(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
 def _account(d: Any) -> str | None:
     """A missing or invalid user id is unknown (None), never an auth failure."""
     v = d.get("accountId") if isinstance(d, dict) else None
@@ -119,11 +136,50 @@ def issue_from_json(d: dict) -> Issue:
         parent=_ref(f["parent"], "parent") if f.get("parent") else None,
         assignee_account_id=_account(f.get("assignee")), creator_account_id=_account(f.get("creator")),
         updated=_time(f["updated"]),
+        created=_optional_time(f.get("created")),
         priority=(_s(f["priority"].get("name")) or None) if isinstance(f.get("priority"), dict) else None,
         subtasks=[_ref(x, "subtask") for x in f.get("subtasks") or []], links=links)
 
 
-_LIST_FIELDS = ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated", "priority"]
+_LIST_FIELDS = ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated", "priority", "created"]
+
+_FIELD_ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def _field_errors(r: httpx.Response) -> dict[str, str]:
+    """Untrusted: keep only plain-identifier keys, sanitize values."""
+    try:
+        errs = r.json().get("errors")
+    except (ValueError, AttributeError):
+        return {}
+    if not isinstance(errs, dict):
+        return {}
+    return {k: _s(v) for k, v in errs.items() if isinstance(k, str) and _FIELD_ID_RE.fullmatch(k)}
+
+
+def _page_items(d: dict, *keys: str) -> list:
+    for k in (*keys, "values"):
+        if isinstance(d.get(k), list):
+            return d[k]
+    raise _bad_response()
+
+
+@_mapping
+def issue_type_from_json(d: dict) -> IssueTypeMeta:
+    return IssueTypeMeta(id=_s(str(d["id"])), name=_s(d["name"]), subtask=bool(d.get("subtask", False)),
+                         hierarchy_level=d.get("hierarchyLevel"))
+
+
+@_mapping
+def field_from_json(d: dict) -> FieldMeta:
+    sc = d.get("schema") or {}
+    return FieldMeta(
+        field_id=_s(d["fieldId"]), name=_s(d.get("name")), required=bool(d.get("required", False)),
+        has_default=bool(d.get("hasDefaultValue", False)), schema_type=_s(sc.get("type")),
+        items=_s(sc.get("items")) or None, system=_s(sc.get("system")) or None,
+        custom=_s(sc.get("custom")) or None,
+        allowed_values=[AllowedValue(id=_s(str(a["id"])), name=_s(a.get("name") or a.get("value")))
+                        for a in d.get("allowedValues") or [] if isinstance(a, dict) and "id" in a])
 
 
 class RestJira:
@@ -171,13 +227,58 @@ class RestJira:
         return SearchPage(issues=[issue_from_json(i) for i in issues],
                           next_page_token=token, is_last=bool(d.get("isLast", True)) or not token)
 
-    async def list_projects(self, start_at: int = 0) -> tuple[list[Project], bool]:
-        d = _obj(await self._request("GET", f"/rest/api/3/project/search?startAt={start_at}&maxResults=50",
-                                     idempotent=True))
+    async def list_projects(self, start_at: int = 0, query: str | None = None) -> tuple[list[Project], bool]:
+        params: dict[str, Any] = {"startAt": start_at, "maxResults": 50}
+        if query is not None:
+            params["query"] = query  # untrusted user text: only ever an encoded query value
+        d = _obj(await self._request("GET", "/rest/api/3/project/search", idempotent=True, params=params))
         values = d.get("values", [])
         if not isinstance(values, list):
             raise _bad_response()
         return [project_from_json(p) for p in values], bool(d.get("isLast", True))
+
+    async def create_issue(self, fields: dict, properties: list[dict] | None) -> tuple[str, str]:
+        body: dict[str, Any] = {"fields": fields}
+        if properties is not None:
+            body["properties"] = properties
+        d = await self._request("POST", "/rest/api/3/issue", idempotent=False, json=body)
+        if not (isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("key"), str)
+                and ISSUE_RE.fullmatch(d["key"])):
+            # 2xx: the issue may exist, so this is never a retry-safe bad_response.
+            raise JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "ack_unreadable",
+                              "Jira accepted the request but the response was unreadable; check Jira")
+        return _s(d["id"]), _s(d["key"])
+
+    async def _paged(self, path: str, *keys: str) -> list:
+        out: list = []
+        while True:
+            d = _obj(await self._request("GET", f"{path}?startAt={len(out)}&maxResults=50", idempotent=True))
+            items = _page_items(d, *keys)
+            out += items
+            total = d.get("total")
+            if not items or not isinstance(total, int) or len(out) >= total:
+                return out
+
+    async def issue_types(self, project_key: str) -> list[IssueTypeMeta]:
+        path = f"/rest/api/3/issue/createmeta/{quote(project_key, safe='')}/issuetypes"
+        return [issue_type_from_json(t) for t in await self._paged(path, "issueTypes")]
+
+    async def create_fields(self, project_key: str, issuetype_id: str) -> list[FieldMeta]:
+        path = f"/rest/api/3/issue/createmeta/{quote(project_key, safe='')}/issuetypes/{quote(issuetype_id, safe='')}"
+        return [field_from_json(f) for f in await self._paged(path, "fields")]
+
+    async def get_issue_property(self, key: str, prop: str) -> dict | None:
+        try:
+            d = await self._request(
+                "GET", f"/rest/api/3/issue/{quote(key, safe='')}/properties/{quote(prop, safe='')}", idempotent=True)
+        except JbenchError as e:
+            if e.code == ExitCode.NOT_FOUND:
+                return None
+            raise
+        v = _obj(d).get("value")
+        if not isinstance(v, dict):
+            raise _bad_response()
+        return v
 
     async def _request(self, method: str, path: str, *, idempotent: bool, **kw) -> Any:
         _check_request(path, kw)
@@ -211,7 +312,7 @@ class RestJira:
                 if idempotent:
                     raise JbenchError(ExitCode.NETWORK, "bad_response",
                                       "Jira returned an unreadable response") from None
-                raise JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "bad_response",
+                raise JbenchError(ExitCode.ACKED_DETAILS_UNAVAILABLE, "ack_unreadable",
                                   "Jira accepted the request but the response was unreadable; check Jira") from None
         d = _detail(r)
         msg = lambda base: f"{base}: {d}" if d else base
@@ -228,7 +329,8 @@ class RestJira:
         if s == 409:
             raise JbenchError(ExitCode.CONFLICT, "conflict", msg("conflict"))
         if 400 <= s < 500:
-            raise JbenchError(ExitCode.REJECTED, "rejected", msg("Jira rejected the request"))
+            extra = {"field_errors": _field_errors(r)} if s == 400 else {}
+            raise JbenchError(ExitCode.REJECTED, "rejected", msg("Jira rejected the request"), **extra)
         if idempotent:
             raise JbenchError(ExitCode.NETWORK, "server_error", f"Jira server error (HTTP {s})")
         raise JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",

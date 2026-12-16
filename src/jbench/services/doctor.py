@@ -1,7 +1,7 @@
 import asyncio
 import sys
 
-from ..config import config_path, identity_dir
+from ..config import config_path, identity_dir, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..links import links_enabled, resolve_link_mode
@@ -61,9 +61,20 @@ class DoctorService:
         return Check(name="connectivity", ok=True, detail=f"authenticated as {cfg.display_name}")
 
     async def _capabilities(self) -> Check:
-        caps = self.ctx.require_config().capabilities
+        cfg = self.ctx.require_config()
+        caps = cfg.capabilities
+        note = ""
+        if "create_properties" in caps:  # forget a learned "unsupported" so the next create re-probes
+            caps = {k: v for k, v in caps.items() if k != "create_properties"}
+
+            def drop(c):
+                return c.model_copy(update={"capabilities": {k: v for k, v in c.capabilities.items()
+                                                             if k != "create_properties"}})
+            self.ctx.set_config(drop(cfg))
+            await asyncio.to_thread(update_config, cfg, drop)
+            note = "; create_properties will be re-probed on the next create"
         return Check(name="capabilities", ok=True,
-                     detail=", ".join(f"{k}={v}" for k, v in sorted(caps.items())) or "none recorded")
+                     detail=(", ".join(f"{k}={v}" for k, v in sorted(caps.items())) or "none recorded") + note)
 
     async def _links(self) -> Check:
         cfg = self.ctx.require_config()

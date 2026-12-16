@@ -23,6 +23,9 @@ def load(n):
 def adapter(request):
     issues = [issue_from_json(load("issue_full.json")), issue_from_json(load("issue_sparse.json"))]
     projects = [project_from_json(p) for p in load("projects_page1.json")["values"]]
+    created_issue = load("issue_sparse.json")
+    created_issue.update(id="10100", key="DEMO-146")
+    created_issue["fields"]["creator"] = {"accountId": ME}
     if request.param == "fake":
         yield FakeJira(issues, projects, account_id=ME, display_name="Example User", page_size=1)
         return
@@ -33,6 +36,10 @@ def adapter(request):
         r.get(f"{BASE}/rest/api/3/project/DEMO").respond(200, json=load("project.json"))
         r.get(f"{BASE}/rest/api/3/project/NOPE").respond(404, json={"errorMessages": ["No project"]})
         r.get(f"{BASE}/rest/api/3/project/search").respond(200, json=load("projects_page1.json"))
+        r.post(f"{BASE}/rest/api/3/issue").respond(201, json=load("create_response.json"))
+        r.get(f"{BASE}/rest/api/3/issue/DEMO-146").respond(200, json=created_issue)
+        r.get(f"{BASE}/rest/api/3/issue/DEMO-146/properties/jbench.op").respond(200, json={
+            "key": "jbench.op", "value": {"op": "op-1"}})
         r.post(f"{BASE}/rest/api/3/search/jql").mock(side_effect=[
             httpx.Response(200, json=load("search_page1.json")),
             httpx.Response(200, json=load("search_page2.json"))])
@@ -94,7 +101,7 @@ async def test_first_search_request_omits_next_page_token():
         await c.search("project = DEMO", page_token="tok-page-2", max_results=25)
         first, second = (json.loads(call.request.content) for call in route.calls)
     assert "nextPageToken" not in first and first["maxResults"] == 25 and first["jql"] == "project = DEMO"
-    assert first["fields"] == ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated", "priority"]
+    assert first["fields"] == ["summary", "status", "issuetype", "project", "parent", "assignee", "creator", "updated", "priority", "created"]
     assert second["nextPageToken"] == "tok-page-2"
 
 
@@ -135,3 +142,12 @@ async def test_fake_search_omits_subtasks_and_links():
     got = (await fake.search("anything")).issues[0]
     assert got.subtasks == [] and got.links == [] and got.key == "DEMO-1"
     assert (await fake.get_issue("DEMO-1")).subtasks == [IssueRef(key="DEMO-2")]
+
+
+async def test_create_then_get_and_property(adapter):
+    iid, key = await adapter.create_issue(
+        {"project": {"key": "DEMO"}, "summary": "New", "issuetype": {"id": "10001"}},
+        [{"key": "jbench.op", "value": {"op": "op-1"}}])
+    got = await adapter.get_issue(key)
+    assert got.id == iid and got.creator_account_id == ME
+    assert await adapter.get_issue_property(key, "jbench.op") == {"op": "op-1"}

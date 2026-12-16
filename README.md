@@ -34,10 +34,10 @@ jbench starts from the person instead of the project:
   the same result; the CLI works on its own for scripts.
 - **Links everywhere.** Issue keys, titles and project names open the real
   Jira page, in the terminal (OSC 8 links) and in the workspace.
-- **Capture like a post-it** *(next release)*: jot down a task or subtask
-  from wherever you are, in the project or under the issue you are looking
-  at, without losing your train of thought.
-- **Writes you can trust** *(with capture)*: every Jira change is logged in a
+- **Capture like a post-it:** jot down a task or subtask from wherever you
+  are, in the project or under the issue you are looking at, without losing
+  your train of thought.
+- **Writes you can trust:** every Jira change is logged in a
   readable local action log, and an uncertain write is checked before it is
   retried, so you never get duplicate issues.
 
@@ -48,12 +48,14 @@ to your Jira site.
 
 Early, and honest about it:
 
-- **Works today:** the read-only side. The workspace (board, console, issue
-  preview, filters, layouts, background refresh, cached fast start) and the
-  CLI (`list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`).
-- **Next:** task and subtask capture, then status changes from the board.
-  See the [roadmap](#roadmap).
-- **Tested:** over 600 automated tests against a mock Jira, on macOS, Linux
+- **Works today:** the read side (workspace with board, console, issue
+  preview, filters, layouts, background refresh, cached fast start; CLI
+  `list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`)
+  and task and subtask capture (`add`, `sub`, `context`, `reconcile`, and
+  `n`/`N` on the board). Capture has been used by hand against a live
+  Jira Cloud site, including recovery after an interrupted create.
+- **Next:** status changes from the board. See the [roadmap](#roadmap).
+- **Tested:** over 900 automated tests against a mock Jira, on macOS, Linux
   and Windows in CI; used by hand against a live Jira Cloud site. Details in
   the [verification register](docs/verification-register.md) and
   [support matrix](docs/support-matrix.md).
@@ -124,16 +126,31 @@ jira-cli config; never its token.
 |---|---|
 | `jbench init` | Guided setup (verifies before saving) |
 | `jbench doctor` | Check config, token, connectivity, identity; shows file locations (never secrets) |
-| `jbench list [--created] [-p KEY]` | Your assigned work across projects; `--created` for issues you created |
+| `jbench list [--created] [-p PROJECT]` | Your assigned work across projects; `--created` for issues you created |
 | `jbench search TEXT` | Search issue text across projects |
 | `jbench show KEY` | One issue, e.g. `jbench show DEMO-123` |
 | `jbench projects [--all]` | Relevant projects, or all accessible ones |
-| `jbench open KEY` | Open an issue or project in the browser |
+| `jbench open KEY\|PROJECT` | Open an issue or project in the browser |
+| `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else you pick) |
+| `jbench sub PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
+| `jbench context [PROJECT \| --clear]` | Show or set where new issues go |
 | `jbench log [--limit N]` | Recent action-log lines |
+| `jbench log pending` | Operations whose outcome is unknown |
+| `jbench reconcile OP` | Find out what happened to an operation with an unknown outcome |
 | `jbench log clear [--force]` | Clear the action log |
 | `jbench --version` | Version |
 
-`list`, `search`, `show`, `projects`, `log` and `doctor` accept `--json`;
+PROJECT is a project key (`DEMO`, any case) or the project's whole name
+(`"Billing System Dev"`, quoted when it has spaces). A name must match
+exactly, ignoring case and surrounding spaces; a partial name is refused with
+up to five similar projects listed, and nothing is created. A key always wins:
+if another project happens to be named like that key, jbench uses the key's
+project and prints a note naming the other one. If two projects share a name
+(also when they differ only in case, `ß`/`ss` or accent encoding), jbench
+refuses and lists them so you can pass the key. Output, the action log and the
+working context always use the key.
+
+`list`, `search`, `show`, `projects`, `log`, `add`, `sub`, `context` and `doctor` accept `--json`;
 `list`, `search`, `show` and `projects` also accept `--csv`. Every command
 accepts `--links` and `--no-input`.
 
@@ -142,6 +159,34 @@ jbench list -p DEMO
 jbench list --created --json
 jbench show OPS-42
 ```
+
+### Capture
+
+`add` and `sub` create the issue, print its key and link, and log the write.
+Where a new issue goes is always explicit: `-p PROJECT`, then the working context,
+then (in a terminal) a picker; with no terminal it exits 3 and sends nothing.
+Browsing another project never changes the destination. By default the issue is
+assigned to you (`--assignee me`); `default` leaves the project's default
+assignee, `none` leaves it unassigned. If the project requires fields jbench
+can ask for, it asks once and keeps your summary; for fields it cannot fill it
+says so and points at `jbench open KEY`.
+
+The working context is per shell. `jbench context DEMO` prints a line to
+evaluate (POSIX shells), `--clear` unsets it:
+
+```sh
+eval "$(jbench context DEMO)"     # new issues go to DEMO
+eval "$(jbench context "Billing System Dev")"   # by name: prints export JBENCH_CONTEXT=<its key>
+jbench add "Review proposed change"
+jbench sub DEMO-123 "Verify return path"
+eval "$(jbench context --clear)"
+```
+
+If Jira does not answer a create, jbench does not guess: the operation is
+logged as unknown (exit 10), the board shows a `?` card, and
+`jbench log pending` lists it. `jbench reconcile OP` looks for the issue it
+created (by a marker jbench attaches, never by summary alone) and asks you
+when it cannot tell. See [troubleshooting](docs/troubleshooting.md#a-create-says-outcome-unknown).
 
 ### Links
 
@@ -196,6 +241,8 @@ outside the workspace. The console is not a shell.
 | board: `enter` / `o` | preview the issue / open it in Jira |
 | board: `m` | card menu (same as right-click) |
 | board: `z` / `v` / `R` | collapse lane / toggle compact cards / refresh now |
+| board: `n` / `N` | new task in the selected lane's project (also click `[+]` in the lane header) / new sub-task of the selected card (a child task under an epic) |
+| board: `r` / `x` | on a `?` or acknowledged card: reconcile it / dismiss it from the board (it stays in the log) |
 | board: `:` / `/` / `?` | focus console / filter / help |
 | console: `Tab`, up/down, `ctrl+r` | complete (on an empty console, list commands), history, history search |
 
@@ -256,9 +303,8 @@ nothing is sent anywhere except your Jira site.
 Not implemented yet; do not rely on any of these. Design:
 [docs/superpowers/specs/2026-12-13-jbench-design.md](docs/superpowers/specs/2026-12-13-jbench-design.md).
 
-- Task and subtask capture, destination resolution, context
 - Workflow transitions
-- Reconciliation of uncertain writes (`jbench reconcile`)
+- Optional fields at capture time, pins/aliases/recents ranking
 - The optional `jb` shorthand and shell integration
 - Homebrew formula, Data Center support
 

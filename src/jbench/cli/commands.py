@@ -8,22 +8,27 @@ import click
 
 from ..errors import ExitCode, JbenchError
 from ..requests import (
+    AddRequest,
     CacheClearRequest,
     CommandRequest,
+    ContextRequest,
     DoctorRequest,
     HistoryClearRequest,
     InitRequest,
     ListRequest,
     LogClearRequest,
     LogoutRequest,
+    LogPendingRequest,
     LogRequest,
     ModeRequest,
     OpenRequest,
     ProjectsRequest,
     QuitRequest,
+    ReconcileRequest,
     RefreshRequest,
     SearchRequest,
     ShowRequest,
+    SubRequest,
     VersionRequest,
 )
 from ..results import HelpText
@@ -112,7 +117,7 @@ def show(key):
 
 @cli.command(name="list", context_settings={"help_option_names": []})
 @click.option("--created", is_flag=True, help="Issues you created, not assigned to you.")
-@click.option("-p", "--project", "projects", multiple=True, help="Limit to a project key.")
+@click.option("-p", "--project", "projects", multiple=True, help="Limit to a project (key or exact name).")
 @common_options(read=True)
 def list_(created, projects):
     """List your cross-project workload."""
@@ -135,11 +140,56 @@ def projects_(all_):
     return ProjectsRequest(all=all_)
 
 
+def _create_options(f):
+    f = click.option("--new-despite-unknown", metavar="OP",
+                     help="Create even though operation OP (same task) has an unknown outcome.")(f)
+    f = click.option("--assignee", type=click.Choice(["me", "default", "none"]), default="me",
+                     help="me (default), the project's default assignee, or unassigned.")(f)
+    return click.option("--type", "type_", metavar="TYPE", help="Issue type name.")(f)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.option("-p", "--project", help="Project key or exact name (overrides the working context).")
+@_create_options
+@click.argument("summary")
+@common_options(read=True, csv=False)
+def add(project, type_, assignee, new_despite_unknown, summary):
+    """Create a task."""
+    return AddRequest(summary=summary, project=project, type=type_, assignee=assignee,
+                      new_despite_unknown=new_despite_unknown)
+
+
+@cli.command(name="sub", context_settings={"help_option_names": []})
+@_create_options
+@click.argument("parent")
+@click.argument("summary")
+@common_options(read=True, csv=False)
+def sub_(type_, assignee, new_despite_unknown, parent, summary):
+    """Create a sub-task of PARENT (or a child of an epic)."""
+    return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
+                      new_despite_unknown=new_despite_unknown)
+
+
+@cli.command(name="context", context_settings={"help_option_names": []})
+@click.argument("key", required=False)
+@click.option("--clear", is_flag=True, help="Forget the working context.")
+@common_options(read=True, csv=False)
+def context_(key, clear):
+    """Show or set where new issues go (the working context): a project key or exact name.
+
+    \b
+    Outside the workspace this prints a shell line (POSIX shells):
+      eval "$(jbench context KEY)"
+    --clear prints `unset JBENCH_CONTEXT`. Inside the workspace it changes
+    the session only."""
+    return ContextRequest(key=key, clear=clear)
+
+
 @cli.command(name="open", context_settings={"help_option_names": []})
 @click.argument("ref")
 @common_options()
 def open_(ref):
-    """Open an issue or project in the browser."""
+    """Open an issue, or a project by key or exact name, in the browser."""
     return OpenRequest(ref=ref)
 
 
@@ -157,6 +207,21 @@ def log_(limit):
 def log_clear(force):
     """Clear the action log."""
     return LogClearRequest(force=force)
+
+
+@log_.command(name="pending", context_settings={"help_option_names": []})
+@common_options(read=True, csv=False)
+def log_pending():
+    """List operations whose outcome is unknown."""
+    return LogPendingRequest()
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("op")
+@common_options(read=True, csv=False)
+def reconcile(op):
+    """Find out what happened to an operation with an unknown outcome."""
+    return ReconcileRequest(op=op)
 
 
 @cli.group(name="cache", context_settings={"help_option_names": []})

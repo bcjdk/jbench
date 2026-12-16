@@ -1,27 +1,42 @@
 import asyncio
+import shlex
 from collections.abc import Awaitable, Callable
 
 from . import __version__
 from . import config as config_mod
 from .context import AppContext
 from .errors import ExitCode, JbenchError
+from .links import PROJECT_RE, sanitize
 from .requests import (
+    AddRequest,
     CacheClearRequest,
     CommandRequest,
+    ContextRequest,
     DoctorRequest,
     HistoryClearRequest,
     InitRequest,
     ListRequest,
     LogClearRequest,
     LogoutRequest,
+    LogPendingRequest,
     LogRequest,
     OpenRequest,
     ProjectsRequest,
+    ReconcileRequest,
     SearchRequest,
     ShowRequest,
+    SubRequest,
     VersionRequest,
 )
-from .results import IssueList, LogLines, Message, ProjectList, Result
+from .results import (
+    ContextInfo,
+    IssueList,
+    LogLines,
+    Message,
+    PendingList,
+    ProjectList,
+    Result,
+)
 from .services.workload import WorkloadService
 from .ui import Ui
 
@@ -39,10 +54,12 @@ class Executor:
     async def run(self, request: CommandRequest, ui: Ui) -> Result:
         if request.needs == "config":
             self.ctx.require_config()
-        elif request.needs == "adapter":
+        elif request.needs in ("adapter", "write"):
             if self.ctx.identity_blocked:  # the token belongs to another account
                 raise JbenchError(ExitCode.AUTH, "identity_mismatch", self.ctx.identity_blocked)
             await self.ctx.adapter()  # raises not_configured unless injected/configured
+            if request.needs == "write":
+                await self.ctx.ensure_verified()  # one GET /myself per context (D5)
         handler = self._handlers.get(type(request))
         if handler is None:
             raise JbenchError(ExitCode.INTERNAL, "internal",
@@ -102,6 +119,16 @@ async def _log(req: LogRequest, ctx: AppContext, ui: Ui) -> Result:
     return LogLines(lines=await asyncio.to_thread(log.lines, req.limit))
 
 
+async def _log_pending(req: LogPendingRequest, ctx: AppContext, ui: Ui) -> Result:
+    log = await asyncio.to_thread(ctx.actionlog)
+    return PendingList(ops=await asyncio.to_thread(log.unresolved))
+
+
+async def _reconcile(req: ReconcileRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services import reconcile
+    return await reconcile.run(req.op, ctx, ui)
+
+
 async def _log_clear(req: LogClearRequest, ctx: AppContext, ui: Ui) -> Result:
     log = await asyncio.to_thread(ctx.actionlog)
     await asyncio.to_thread(log.clear, req.force)
@@ -134,9 +161,53 @@ async def _init(req: InitRequest, ctx: AppContext, ui: Ui) -> Result:
         await ctx.reset()  # never keep using the previous identity's config, adapter or log
 
 
+async def _capture(req: AddRequest | SubRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.capture import CaptureService
+    return await CaptureService(ctx).create(req, ui)
+
+
 async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.logout import logout
     return await logout(req, ctx, ui)
+
+
+async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
+    """Set, clear or show the session's working context (never written to config).
+    Clearing needs no token; the adapter is taken only to validate or to name the project."""
+    if req.clear:
+        ctx.working_context = ctx.context_source = None
+        ctx.context_error = None
+        return ContextInfo(key=None)
+    if req.key:
+        if ctx.identity_blocked:
+            raise JbenchError(ExitCode.AUTH, "identity_mismatch", ctx.identity_blocked)
+        from .services.destination import resolve_project
+        proj, by_key, notes = await resolve_project(await ctx.adapter(), req.key, "context")
+        if (by_key and proj.key != req.key) or not PROJECT_RE.fullmatch(proj.key):
+            # Jira may canonicalise; the key ends up in a shell line, so refuse rather than guess
+            raise JbenchError(ExitCode.NOT_FOUND, "not_found",
+                              f"project {sanitize(req.key)} is not available as a context")
+        ctx.working_context, ctx.context_source, ctx.context_error = proj.key, "command", None
+        return ContextInfo(key=proj.key, project_name=proj.name, warnings=notes)
+    if ctx.context_error:
+        raise JbenchError(ExitCode.USAGE, "usage", ctx.context_error)
+    if not ctx.working_context:
+        return ContextInfo(key=None)
+    try:  # the name is a courtesy: show works without a token
+        name = (await (await ctx.adapter()).get_project(ctx.working_context)).name
+    except JbenchError:
+        name = None
+    return ContextInfo(key=ctx.working_context, project_name=name)
+
+
+async def _context(req: ContextRequest, ctx: AppContext, ui: Ui) -> Result:
+    """Standalone: also the shell line that carries the context into the user's shell."""
+    info = await apply_context(req, ctx)
+    if req.clear:
+        info.export_line = "unset JBENCH_CONTEXT"
+    elif req.key:  # the resolved key (PROJECT_RE-checked above), never the typed name
+        info.export_line = f"export JBENCH_CONTEXT={shlex.quote(info.key)}"
+    return info
 
 
 def default_executor(ctx: AppContext) -> Executor:
@@ -149,9 +220,14 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(VersionRequest, _version)
     ex.register(LogRequest, _log)
     ex.register(LogClearRequest, _log_clear)
+    ex.register(LogPendingRequest, _log_pending)
+    ex.register(ReconcileRequest, _reconcile)
     ex.register(CacheClearRequest, _cache_clear)
     ex.register(HistoryClearRequest, _history_clear)
     ex.register(InitRequest, _init)
     ex.register(DoctorRequest, _doctor)
     ex.register(LogoutRequest, _logout)
+    ex.register(AddRequest, _capture)
+    ex.register(SubRequest, _capture)
+    ex.register(ContextRequest, _context)
     return ex

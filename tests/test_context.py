@@ -1,6 +1,8 @@
 import asyncio
 import time
 
+import pytest
+
 from jbench.cli.main import main
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
@@ -85,3 +87,55 @@ def test_close_error_does_not_replace_result(capsys):
     fake = _CloseFails([mk(1, assignee=ME)], [DEMO])
     assert main(["show", "DEMO-1"], lambda: AppContext.for_tests(fake, config=CFG)) == 0
     assert "DEMO-1" in capsys.readouterr().out
+
+
+async def test_reset_waits_for_write_lock():
+    fake = FakeJira([], [])
+    ctx = AppContext.for_tests(fake, config=CFG)
+    async with ctx.write_lock:
+        t = asyncio.create_task(ctx.reset())
+        await asyncio.sleep(0.01)
+        assert not t.done() and not fake.closed
+    await t
+    assert fake.closed
+
+
+async def test_reset_to_other_account_blocks_until_restart():
+    from jbench.errors import JbenchError
+    from jbench.executor import default_executor
+    from jbench.requests import ListRequest
+    from jbench.store import BoardStore
+    from tests.helpers import OTHER
+    cfgs = iter([CFG, CFG.model_copy(update={"account_id": OTHER})])
+    fake = FakeJira([], [])
+    ctx = AppContext(config_loader=lambda: next(cfgs), token_getter=lambda c: "tok",
+                     adapter_factory=lambda c, t: fake, actionlog_factory=lambda: None)
+    ctx.store = store = BoardStore()
+    ctx.require_config()
+    await ctx.ensure_verified()
+    assert ctx.identity_verified and ctx.generation == 0
+    await ctx.reset()
+    assert ctx.generation == 1 and not ctx.identity_verified
+    assert ctx.identity_blocked == "identity changed — restart jbench"
+    assert store.state == "blocked"
+    with pytest.raises(JbenchError) as ei:
+        await default_executor(ctx).run(ListRequest(), None)
+    assert ei.value.category == "identity_mismatch"
+
+
+async def test_reset_same_account_not_blocked():
+    fake = FakeJira([], [])
+    ctx = AppContext.for_tests(fake, config=CFG)
+    ctx.require_config()
+    await ctx.reset()
+    assert ctx.generation == 1 and ctx.identity_blocked is None
+
+
+async def test_generation_change_during_verify_keeps_unverified_when_check_passes(monkeypatch):
+    ctx = AppContext.for_tests(FakeJira([], []), config=CFG)
+
+    async def ok(adapter, cfg, log):
+        ctx.generation += 1  # a reset() lands while GET /myself is in flight
+    monkeypatch.setattr("jbench.services.verify_identity", ok)
+    await ctx.ensure_verified()
+    assert not ctx.identity_verified and ctx.identity_blocked is None

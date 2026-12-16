@@ -313,3 +313,12 @@ async def test_unchanged_layout_not_saved_and_failed_save_does_not_block(monkeyp
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.press("f8")
     await asyncio.sleep(0)  # reached here: quitting was not blocked
+
+
+def test_focus_event_during_shutdown_does_not_crash():
+    # Windows CI: a DescendantFocus arrived after the screens were popped at teardown.
+    app = JbenchApp(AppContext.for_tests(FakeJira([], []), config=CFG), BoardStore(),
+                    syncer_factory=lambda c, s: None)
+    assert not app._screen_stack
+    assert app._pane() is None
+    app.on_descendant_focus(None)  # must not raise ScreenStackError

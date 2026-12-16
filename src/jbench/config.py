@@ -11,7 +11,7 @@ import tomli_w
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .errors import ExitCode, JbenchError
-from .links import SITE_RE
+from .links import PROJECT_RE, SITE_RE
 from .models import Identity
 
 # ASCII-only validation (fullmatch); ids become path components, so keep them strict.
@@ -42,6 +42,16 @@ class UiSettings(BaseModel):
     compact: bool = False
 
 
+class CaptureSettings(BaseModel):
+    inbox: str | None = None  # project key that receives captures when nothing else names one
+    issue_types: dict[str, str] = {}  # "DEMO" / "DEMO:subtask" -> remembered issuetype id
+
+    @field_validator("inbox")
+    @classmethod
+    def _inbox(cls, v: str | None) -> str | None:
+        return v if v is None else _check(PROJECT_RE, v, "inbox project key")
+
+
 class Config(BaseModel):
     site_host: str
     api_base: str
@@ -56,6 +66,7 @@ class Config(BaseModel):
     cache: CacheSettings = CacheSettings()
     history: HistorySettings = HistorySettings()
     ui: UiSettings = UiSettings()
+    capture: CaptureSettings = CaptureSettings()
     theme: dict[str, str] = {}
     refresh_seconds: int = Field(default=60, ge=15, le=3600)
     echo_commands: bool = True
@@ -120,7 +131,7 @@ def save_config(cfg: Config) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".tmp")  # 0600
     try:
         with os.fdopen(fd, "wb") as f:
-            tomli_w.dump(cfg.model_dump(), f)
+            tomli_w.dump(cfg.model_dump(exclude_none=True), f)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

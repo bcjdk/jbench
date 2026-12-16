@@ -6,13 +6,28 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal
 
+from pydantic import BaseModel
+
 from .cache import Snapshot
 from .models import Issue
 from .results import IssueList
 
 CollectionState = Literal["empty", "stale", "complete", "partial", "failed", "auth_failed", "blocked"]
 ACK_RETENTION = 600.0
+OpState = Literal["sent", "rejected", "unknown", "acked", "confirmed", "acked-inaccessible",
+                  "abandoned"]
 _NEVER = float("-inf")
+
+
+class PendingOp(BaseModel, frozen=True):
+    """A create in flight or unresolved (design §4.5); drawn by the board, never a Jira issue."""
+    op: str
+    project_key: str
+    summary: str
+    parent_key: str | None
+    state: OpState
+    key: str | None = None
+    message: str = ""
 
 
 class BoardStore:
@@ -21,6 +36,9 @@ class BoardStore:
         self._clock, self._now = clock, now
         self._records: dict[str, tuple[Issue, float]] = {}  # id -> (issue, produced_at)
         self._acks: dict[str, float] = {}
+        self._pending: dict[str, PendingOp] = {}  # op id -> op, insertion order
+        self._rereads: dict[str, str] = {}  # issue id -> key, queued for a one-time re-read (D10)
+        self._reread_done: set[str] = set()
         self._subs: list[Callable[[], None]] = []
         self.state: CollectionState = "empty"
         self.synced_at: datetime | None = None
@@ -59,8 +77,33 @@ class BoardStore:
     def begin_collection(self) -> float:
         return self._token()
 
+    def set_pending(self, op: PendingOp) -> None:
+        self._pending[op.op] = op
+        self._notify()
+
+    def drop_pending(self, op_id: str) -> None:
+        if self._pending.pop(op_id, None) is not None:
+            self._notify()
+
+    def pending(self) -> list[PendingOp]:
+        return list(self._pending.values())
+
+    def take_rereads(self) -> list[str]:
+        """Keys of issues kept only by ack retention that a complete collection omitted; each
+        is returned once so the caller can re-read it before it is trusted or removed."""
+        keys, self._rereads = list(self._rereads.values()), {}
+        return keys
+
+    def remove(self, issue_id: str) -> None:
+        # ponytail: no token guard; a late re-read may remove a re-added record, which is newer Jira truth
+        if self._records.pop(issue_id, None) is not None:
+            self._acks.pop(issue_id, None)
+            self._reread_done.discard(issue_id)
+            self._notify()
+
     def note_ack(self, issue_id: str, at: float | None = None) -> None:
         self._acks[issue_id] = self._token() if at is None else at
+        self._reread_done.discard(issue_id)
         self._notify()
 
     def load_snapshot(self, snap: Snapshot) -> None:
@@ -98,11 +141,17 @@ class BoardStore:
         self.error = None
         if result.complete:
             now = self._clock()
-            for iid, (_, produced) in list(self._records.items()):
+            self._reread_done -= received
+            for iid, (issue, produced) in list(self._records.items()):
                 if iid in received or produced >= started:
                     continue
                 if now - self._acks.get(iid, _NEVER) <= ACK_RETENTION:
+                    if iid not in self._reread_done:
+                        self._reread_done.add(iid)
+                        self._rereads[iid] = issue.key
                     continue
+                self._reread_done.discard(iid)
+                self._rereads.pop(iid, None)
                 del self._records[iid]
                 self._acks.pop(iid, None)
             self.state, self.synced_at = "complete", self._now()
@@ -120,6 +169,9 @@ class BoardStore:
     def clear(self, state: Literal["blocked", "empty"], error: str | None) -> None:
         self._records.clear()
         self._acks.clear()
+        self._pending.clear()  # R1: a blocked or reset board keeps no operations
+        self._rereads.clear()
+        self._reread_done.clear()
         self._floor = self.last_applied_collection_start = self._token()
         self.state, self.error = state, error
         self._notify()
