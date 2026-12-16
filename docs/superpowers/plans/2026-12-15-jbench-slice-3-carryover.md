@@ -28,6 +28,11 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - R8/R10: an interrupt after a sent-then-rejected create exits with the code `classify` maps its reason to (auth 4, rate_limited/network 11, others 8), never 130; `not_sent` stays 130.
 - R9: the old op is marked `abandoned` only after the new op's `sent` line is written, so a failed create-again never drops a capture.
 - R11: README PNG screenshots were not regenerated in slice 3 (needs a headless-Chrome render); regenerate if the layout is judged to have changed.
+- R12: the final-review fix wave also took the cheap minors (interrupt exit codes match `classify`; cancelling a follow-up prompt after a rejected create exits 8; `_send` refuses when identity is blocked).
+- Project names (user-approved 2026-12-16): a key always wins over a same-named project, with a note naming the other project (Jira's own precedence; decided by the user after review showed the original "refuse on clash" rule made such a project unreachable). Board and reconcile pass exact keys and skip the name lookup.
+- R13: an issue-key-shaped `-p` value (e.g. `DEMO-1`) with no project of that name stays a usage error (exit 2).
+- R14: `open` treats issue-key-shaped input as an issue; a project named like `Migration-2024` opens by key.
+- R15: an exact ASCII name (`STRASSE`) with a casefold twin (`Straße`) that Jira's search does not return is not detected (see deferred findings).
 
 ## Deferred minor findings
 - An ASCII project name typed exactly (e.g. STRASSE) does not detect a casefold twin (Straße) that Jira's search doesn't return; closing it needs a full project listing per name-based write.
