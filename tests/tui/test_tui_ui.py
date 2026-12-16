@@ -162,7 +162,7 @@ async def test_console_add_prompts_required_field_and_creates():
         await pilot.press(*"core", "enter")
         await wait_for(pilot, lambda: fake.created)
         assert next(c for c in fake.calls if c[0] == "create_issue")[1]["customfield_1"] == "core"
-        assert "DEMO-" in log_text(app)
+        await wait_for(pilot, lambda: "DEMO-" in log_text(app))  # result line follows the create
 
 
 def _app_with_required_field():

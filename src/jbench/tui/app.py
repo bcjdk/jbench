@@ -247,6 +247,8 @@ class JbenchApp(App):
             self._apply_layout()
 
     def _pane(self) -> str | None:
+        if not self._screen_stack:  # shutting down: a late focus event has no screen to ask
+            return None
         f = self.focused
         if f is None:
             return None
