@@ -5,7 +5,7 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from .actionlog import OP_RE
 from .errors import ExitCode, JbenchError
-from .links import ISSUE_RE, PROJECT_RE, sanitize
+from .links import ISSUE_RE, sanitize
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -83,6 +83,12 @@ class ListRequest(CommandRequest):
     created: bool = False
     projects: list[str] = []
 
+    @field_validator("projects")
+    @classmethod
+    def _projects(cls, v: list[str]) -> list[str]:
+        from .services.destination import normalise_project
+        return [normalise_project(p) for p in v]
+
 
 class SearchRequest(CommandRequest):
     needs = "adapter"
@@ -101,10 +107,9 @@ class OpenRequest(CommandRequest):
     @field_validator("ref")
     @classmethod
     def _ref(cls, v: str) -> str:
+        from .services.destination import normalise_project
         ref = v.strip().upper()
-        if not (ISSUE_RE.fullmatch(ref) or PROJECT_RE.fullmatch(ref)):
-            raise JbenchError(ExitCode.USAGE, "usage", f"not an issue or project key: {v!r}")
-        return ref
+        return ref if ISSUE_RE.fullmatch(ref) else normalise_project(v)  # issue key, else project
 
 
 class LogRequest(CommandRequest):

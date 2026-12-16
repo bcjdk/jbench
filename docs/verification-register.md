@@ -43,6 +43,7 @@ No row is `verified-live` yet.
 | V28 | Datetime custom fields accept `yyyy-MM-dd'T'HH:mm:ss.SSSZ` (offset without colon) | assumed | none | required-field serialization (`services/fields.py`) |
 | V29 | Relative JQL `created >= -Nm` is evaluated in Jira's own clock/time zone, so a window computed from elapsed minutes needs no local time zone | assumed | none | reconciliation search (`services/reconcile.py`) |
 | V30 | A 400 on create persists nothing, so a rejected create may be resent as a new operation | assumed | none | `rejected` handling in `services/capture.py` |
+| V31 | `GET /rest/api/3/project/search?query=` filters by key or name substring, case-insensitively; jbench treats the answer only as a pre-filter (exact match is decided locally, with a full listing when the query finds no exact match) | assumed | none | `resolve_project` in `services/destination.py`; `FakeJira.list_projects` |
 
 ## Performance baseline
 

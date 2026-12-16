@@ -34,6 +34,25 @@ A destination SHALL be validated (project accessible, create permitted, issue ty
 - **WHEN** the user runs `sub DEMO-123 -p OPS "X"`
 - **THEN** jbench rejects naming both, keeping the input
 
+### Requirement: Projects named by key or exact name
+Wherever a project is named (`add -p`, `context`, `list -p`, `open`), in the CLI and the console alike, the user SHALL be able to give the project key or the project's whole name. A name SHALL match only exactly, case-insensitively (Unicode casefold and NFC on both sides), ignoring leading and trailing whitespace; a partial or fuzzy match SHALL never select a project. A key of one project that equals the name of another, or a name shared by several projects, SHALL be refused with a usage error listing them as `KEY  Name`. Input that is empty, longer than 255 characters or contains control or format characters SHALL be rejected before any request. The name SHALL be sent to Jira only as an encoded query parameter of the project search, never in JQL or a URL path. Writes, the action log, the working context and its shell line SHALL carry the resolved key.
+
+#### Scenario: Name whose key differs
+- **WHEN** a project named "SANDBOX" has the key KAN and the user runs `add -p SANDBOX "X"`
+- **THEN** the issue is created in KAN, the output reads `Created KAN-<n> in KAN SANDBOX` and the action log records `project=KAN`
+
+#### Scenario: Partial name
+- **WHEN** the user runs `add -p Billing "X"` and the closest project is named "Billing System Dev"
+- **THEN** jbench exits with not found, lists up to five similar projects as `KEY  Name`, and creates nothing
+
+#### Scenario: Context by name
+- **WHEN** the user runs `jbench context "Billing System Dev"` for the project with key BIL
+- **THEN** it prints `export JBENCH_CONTEXT=BIL`
+
+#### Scenario: Key and name clash
+- **WHEN** project KAN exists and another project ZED is named "kan", and the user runs `context KAN`
+- **THEN** jbench refuses with a usage error listing `KAN  SANDBOX` and `ZED  kan`
+
 ### Requirement: Children by parent kind
 A child action on a standard issue SHALL create a subtask; on an epic it SHALL create a standard issue under the epic, labelled as such before submission; on a subtask it SHALL be rejected. Projects without an eligible type SHALL be rejected with an explanation.
 

@@ -8,6 +8,7 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - `add`, `sub`, `context` (CLI and console, one request/service path), destination resolution, assignee modes, required-field dialog, unsupported-field refusal with `jbench open KEY`, loop guard.
 - Reconciliation (`jbench reconcile OP`): entity-property marker, relative-window JQL, candidates, explicit "create again".
 - Board capture: `n`/`N`, inline editor, pending/unknown/acked cards, `r`/`x`, `[+]` lane header.
+- Task 13 (approved 2026-12-16): a project NAME is accepted wherever a project is named (`add -p`, `context`, `list -p`, `open`), via `resolve_project` in `services/destination.py`. Exact whole-name match (casefold + NFC, outer spaces ignored); no match → exit 6 with up to 5 similar `KEY  Name`; key/name clash and duplicate names → exit 2 listing them. Key-shaped input: key first (`get_project`; 404 falls through to the name), plus one clash query for write destinations only. The name travels only as the `project/search` `query` parameter (register V31), never JQL or a path; malformed input (empty, >255, Cc/Cf/Zl/Zp) is rejected before any request. Writes, the log, the context and its export line carry the key. An issue-key-shaped input that no project is named stays a usage error (exit 2), keeping the slice-3 contract.
 
 ## Decisions
 - D2 (accepted by the user 2026-12-15): `tab` optional fields at capture time are deferred to slice 4 (needs a CLI `--field` for parity). Required fields are fully supported.

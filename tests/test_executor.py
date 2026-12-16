@@ -100,6 +100,7 @@ def test_show_and_open_keys_validated_and_uppercased():
         assert ei.value.code == ExitCode.USAGE and "invalid issue key" in ei.value.message
     from jbench.requests import OpenRequest
     assert OpenRequest(ref="demo").ref == "DEMO" and OpenRequest(ref="demo-2").ref == "DEMO-2"
+    assert OpenRequest(ref="DEMO-1x").ref == "DEMO-1x"  # not an issue key: a project name
     with pytest.raises(JbenchError) as ei:
-        OpenRequest(ref="DEMO-1x")
-    assert ei.value.message == "not an issue or project key: 'DEMO-1x'"
+        OpenRequest(ref="DEMO\x1b")
+    assert ei.value.message == "invalid project key or name: 'DEMO'"

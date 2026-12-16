@@ -110,7 +110,7 @@ def test_request_validation_normalises_keys():
     assert (r.summary, r.project) == ("x", "DEMO")
     assert AddRequest(summary="y" * 255).summary == "y" * 255
     assert SubRequest(parent="demo-5", summary="x").parent == "DEMO-5"
-    for kw in ({"project": "DEMO-1"}, {"new_despite_unknown": "nope"}):
+    for kw in ({"project": "DEMO\x1b"}, {"new_despite_unknown": "nope"}):  # DEMO-1: see destination
         with pytest.raises(JbenchError) as e:
             AddRequest(summary="x", **kw)
         assert e.value.code == ExitCode.USAGE

@@ -126,19 +126,27 @@ jira-cli config; never its token.
 |---|---|
 | `jbench init` | Guided setup (verifies before saving) |
 | `jbench doctor` | Check config, token, connectivity, identity; shows file locations (never secrets) |
-| `jbench list [--created] [-p KEY]` | Your assigned work across projects; `--created` for issues you created |
+| `jbench list [--created] [-p PROJECT]` | Your assigned work across projects; `--created` for issues you created |
 | `jbench search TEXT` | Search issue text across projects |
 | `jbench show KEY` | One issue, e.g. `jbench show DEMO-123` |
 | `jbench projects [--all]` | Relevant projects, or all accessible ones |
-| `jbench open KEY` | Open an issue or project in the browser |
-| `jbench add [-p KEY] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else you pick) |
+| `jbench open KEY\|PROJECT` | Open an issue or project in the browser |
+| `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else you pick) |
 | `jbench sub PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
-| `jbench context [KEY \| --clear]` | Show or set where new issues go |
+| `jbench context [PROJECT \| --clear]` | Show or set where new issues go |
 | `jbench log [--limit N]` | Recent action-log lines |
 | `jbench log pending` | Operations whose outcome is unknown |
 | `jbench reconcile OP` | Find out what happened to an operation with an unknown outcome |
 | `jbench log clear [--force]` | Clear the action log |
 | `jbench --version` | Version |
+
+PROJECT is a project key (`DEMO`, any case) or the project's whole name
+(`"Billing System Dev"`, quoted when it has spaces). A name must match
+exactly, ignoring case and surrounding spaces; a partial name is refused with
+up to five similar projects listed, and nothing is created. If a key of one
+project is also the name of another, or two projects share a name, jbench
+refuses and lists them so you can pass the key. Output, the action log and the
+working context always use the key.
 
 `list`, `search`, `show`, `projects`, `log`, `add`, `sub`, `context` and `doctor` accept `--json`;
 `list`, `search`, `show` and `projects` also accept `--csv`. Every command
@@ -153,7 +161,7 @@ jbench show OPS-42
 ### Capture
 
 `add` and `sub` create the issue, print its key and link, and log the write.
-Where a new issue goes is always explicit: `-p KEY`, then the working context,
+Where a new issue goes is always explicit: `-p PROJECT`, then the working context,
 then (in a terminal) a picker; with no terminal it exits 3 and sends nothing.
 Browsing another project never changes the destination. By default the issue is
 assigned to you (`--assignee me`); `default` leaves the project's default
@@ -166,6 +174,7 @@ evaluate (POSIX shells), `--clear` unsets it:
 
 ```sh
 eval "$(jbench context DEMO)"     # new issues go to DEMO
+eval "$(jbench context "Billing System Dev")"   # by name: prints export JBENCH_CONTEXT=<its key>
 jbench add "Review proposed change"
 jbench sub DEMO-123 "Verify return path"
 eval "$(jbench context --clear)"

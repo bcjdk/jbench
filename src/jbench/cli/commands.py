@@ -117,7 +117,7 @@ def show(key):
 
 @cli.command(name="list", context_settings={"help_option_names": []})
 @click.option("--created", is_flag=True, help="Issues you created, not assigned to you.")
-@click.option("-p", "--project", "projects", multiple=True, help="Limit to a project key.")
+@click.option("-p", "--project", "projects", multiple=True, help="Limit to a project (key or exact name).")
 @common_options(read=True)
 def list_(created, projects):
     """List your cross-project workload."""
@@ -149,7 +149,7 @@ def _create_options(f):
 
 
 @cli.command(context_settings={"help_option_names": []})
-@click.option("-p", "--project", help="Project key (overrides the working context).")
+@click.option("-p", "--project", help="Project key or exact name (overrides the working context).")
 @_create_options
 @click.argument("summary")
 @common_options(read=True, csv=False)
@@ -175,7 +175,7 @@ def sub_(type_, assignee, new_despite_unknown, parent, summary):
 @click.option("--clear", is_flag=True, help="Forget the working context.")
 @common_options(read=True, csv=False)
 def context_(key, clear):
-    """Show or set where new issues go (the working context).
+    """Show or set where new issues go (the working context): a project key or exact name.
 
     \b
     Outside the workspace this prints a shell line (POSIX shells):
@@ -189,7 +189,7 @@ def context_(key, clear):
 @click.argument("ref")
 @common_options()
 def open_(ref):
-    """Open an issue or project in the browser."""
+    """Open an issue, or a project by key or exact name, in the browser."""
     return OpenRequest(ref=ref)
 
 

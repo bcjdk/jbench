@@ -3,6 +3,8 @@ inbox, then an interactive picker. A candidate that fails validation is an error
 next step is never tried."""
 import asyncio
 import contextlib
+import difflib
+import unicodedata
 from collections.abc import Sequence
 from typing import Literal
 
@@ -36,11 +38,89 @@ class Destination(BaseModel, frozen=True):
         return f"NEW · {kind} in {self.project.key} {sanitize(self.project.name)}"
 
 
+_BAD_CATEGORIES = {"Cc", "Cf", "Zl", "Zp"}  # control, format (ZWSP, bidi), line/paragraph separators
+_MAX_PAGES = 100
+
+
 def normalise_project(s: str) -> str:
-    key = s.strip().upper()
-    if not PROJECT_RE.fullmatch(key):
-        raise JbenchError(ExitCode.USAGE, "usage", f"invalid project key: {sanitize(s)!r}")
-    return key
+    """Syntactic check of a project key or name, before any request. Key-shaped ASCII input is
+    upper-cased (keys are case-insensitive); anything else is kept as typed, outer spaces stripped."""
+    t = s.strip()
+    if not t or len(t) > 255 or any(unicodedata.category(c) in _BAD_CATEGORIES for c in t):
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid project key or name: {sanitize(s)!r}")
+    key = t.upper()
+    return key if t.isascii() and PROJECT_RE.fullmatch(key) else t
+
+
+def _fold(s: str) -> str:
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", s.strip()).casefold())
+
+
+async def _all_projects(adapter: JiraAdapter, query: str | None) -> list[Project]:
+    out: list[Project] = []
+    start = 0
+    for _ in range(_MAX_PAGES):
+        page, last = await adapter.list_projects(start, query)
+        out += page
+        if last or not page:
+            break
+        start += len(page)
+    return out
+
+
+def _named(projects: list[Project], name: str) -> list[Project]:
+    want = _fold(name)  # a hit's key goes to the log, JQL and a shell line: it must be well-formed
+    return [p for p in projects if _fold(p.name) == want and PROJECT_RE.fullmatch(p.key)]
+
+
+def _listing(projects: list[Project]) -> str:
+    return "; ".join(_option(p) for p in projects)
+
+
+async def resolve_project(adapter: JiraAdapter, ref: str,
+                          source: Literal["-p", "context"] | None = None) -> tuple[Project, bool]:
+    """A project key or its exact whole name (casefold + NFC, outer spaces ignored) -> (project,
+    found_by_key). The name only ever travels as the project/search `query` parameter; Jira's
+    answer is a pre-filter and equality is decided here. `source` marks a write destination: a
+    key-shaped input is then also checked against other projects' names (key/name clash)."""
+    text = normalise_project(ref)
+    if PROJECT_RE.fullmatch(text):
+        try:
+            proj = await (_validated(adapter, text, source) if source else adapter.get_project(text))
+        except JbenchError as e:
+            if e.code != ExitCode.NOT_FOUND:
+                raise  # 403 keeps today's permission error
+        else:
+            if source:
+                others = [p for p in _named(await _all_projects(adapter, text), text)
+                          if p.key != proj.key]
+                if others:
+                    raise JbenchError(ExitCode.USAGE, "ambiguous_project",
+                                      f"{text!r} is the key of {_option(proj)} and the name of "
+                                      f"{_listing(others)} — pass the key you mean")
+            return proj, True
+    query = unicodedata.normalize("NFC", text)
+    seen = await _all_projects(adapter, query)
+    hits = _named(seen, text)
+    if not hits:  # Jira's own matching may differ from casefold/NFC: check the full list once
+        seen = await _all_projects(adapter, None)
+        hits = _named(seen, text)
+    if len(hits) > 1:
+        raise JbenchError(ExitCode.USAGE, "ambiguous_project",
+                          f"several projects are named {sanitize(text)!r}: {_listing(hits)} "
+                          "— pass the key you mean")
+    if hits:
+        return hits[0], False
+    if ISSUE_RE.fullmatch(text.upper()):  # an issue key passed as a project stays a usage error
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid project key: {sanitize(text)!r} "
+                          "(an issue key, and no project has that name)")
+    want = _fold(text)
+    close = set(difflib.get_close_matches(want, [_fold(p.name) for p in seen], n=5))
+    similar = sorted((p for p in seen if want in _fold(p.name) or _fold(p.name) in close),
+                     key=lambda p: want not in _fold(p.name))[:5]
+    hint = f"; similar: {_listing(similar)}" if similar else ""
+    raise JbenchError(ExitCode.NOT_FOUND, "not_found",
+                      f"no project has the key or name {sanitize(text)!r}{hint}")
 
 
 def _normalise_issue(s: str) -> str:
@@ -172,7 +252,8 @@ async def _choose_type(adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: U
 async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
                   project: str | None, parent: str | None, type_name: str | None,
                   relevant: list[Project], recent: Sequence[str] = ()) -> Destination:
-    explicit = normalise_project(project) if project is not None else None
+    explicit_proj = (await resolve_project(adapter, project, "-p"))[0] if project is not None else None
+    explicit = explicit_proj.key if explicit_proj else None
     parent_key, kind, subtask = None, "none", False
     if parent is not None:
         parent_key = _normalise_issue(parent)
@@ -193,8 +274,8 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
                               f"{parent_key} cannot be a parent here (hierarchy level "
                               f"{issue.hierarchy_level if issue.hierarchy_level is not None else 'unknown'})")
         proj = issue.project
-    elif explicit is not None:
-        proj = await _validated(adapter, explicit, "-p")
+    elif explicit_proj is not None:
+        proj = explicit_proj
     elif ctx.context_error:
         raise JbenchError(ExitCode.USAGE, "usage", ctx.context_error)
     elif ctx.working_context:

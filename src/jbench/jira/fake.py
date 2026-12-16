@@ -174,7 +174,11 @@ class FakeJira:
     async def aclose(self) -> None:
         self.closed = True
 
-    async def list_projects(self, start_at: int = 0) -> tuple[list[Project], bool]:
-        await self._enter("list_projects", start_at)
+    async def list_projects(self, start_at: int = 0, query: str | None = None) -> tuple[list[Project], bool]:
+        await self._enter("list_projects", start_at, *([query] if query is not None else []))
+        found = self.projects
+        if query is not None:  # assumed Jira Cloud semantics (register V31): key/name substring, lower()
+            q = query.lower()
+            found = [p for p in found if q in p.key.lower() or q in p.name.lower()]
         end = start_at + self.page_size
-        return self.projects[start_at:end], end >= len(self.projects)
+        return found[start_at:end], end >= len(found)

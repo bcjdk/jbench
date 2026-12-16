@@ -227,9 +227,11 @@ class RestJira:
         return SearchPage(issues=[issue_from_json(i) for i in issues],
                           next_page_token=token, is_last=bool(d.get("isLast", True)) or not token)
 
-    async def list_projects(self, start_at: int = 0) -> tuple[list[Project], bool]:
-        d = _obj(await self._request("GET", f"/rest/api/3/project/search?startAt={start_at}&maxResults=50",
-                                     idempotent=True))
+    async def list_projects(self, start_at: int = 0, query: str | None = None) -> tuple[list[Project], bool]:
+        params: dict[str, Any] = {"startAt": start_at, "maxResults": 50}
+        if query is not None:
+            params["query"] = query  # untrusted user text: only ever an encoded query value
+        d = _obj(await self._request("GET", "/rest/api/3/project/search", idempotent=True, params=params))
         values = d.get("values", [])
         if not isinstance(values, list):
             raise _bad_response()

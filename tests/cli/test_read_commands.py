@@ -83,7 +83,8 @@ def test_search_projects_show_open(monkeypatch, capsys):
     assert main(["projects", "--all"], mkctx(f)) == 0
     assert main(["open", "DEMO-1"], mkctx(f)) == 0
     assert urls == ["https://example.atlassian.net/browse/DEMO-1"]
-    assert main(["open", "bad ref"], mkctx(f)) == 2
+    assert main(["open", "bad ref"], mkctx(f)) == 6  # a name no project has
+    assert main(["open", "bad\nref"], mkctx(f)) == 2
 
 
 def test_projects_csv_no_escape(capsys):

@@ -47,7 +47,7 @@ def test_show_none(capsys):
     assert capsys.readouterr().out.strip() == "No working context"
 
 
-@pytest.mark.parametrize("args", [["context", "DEMO-1"], ["context", "d e"],
+@pytest.mark.parametrize("args", [["context", "DEMO-1"], ["context", "d\te"],
                                   ["context", "DEMO", "--clear"]])
 def test_malformed_or_conflicting_exit_2(args, capsys):
     make, _ = ctxf()
@@ -58,6 +58,7 @@ def test_malformed_or_conflicting_exit_2(args, capsys):
 def test_unknown_project_exit_6(capsys):
     make, _ = ctxf()
     assert main(["context", "NOPE"], make) == 6
+    assert main(["context", "d e"], make) == 6  # a well-formed name that no project has
     assert capsys.readouterr().out == ""
 
 

@@ -135,7 +135,7 @@ async def test_open_issue_and_project(monkeypatch):
 
 async def test_open_rejects_invalid_ref():
     with pytest.raises(JbenchError) as e:
-        await WorkloadService(FakeJira([], [])).open("bad ref", "example.atlassian.net", {})
+        await WorkloadService(FakeJira([], [])).open("bad\nref", "example.atlassian.net", {})
     assert e.value.code == ExitCode.USAGE
 
 
