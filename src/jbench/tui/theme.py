@@ -5,11 +5,13 @@ never the only carrier of meaning (text markers stay); `NO_COLOR` is handled by 
 from rich.style import Style
 from textual.color import Color, ColorParseError
 
-ROLES = ("selected", "context", "link", "pending", "failed", "uncertain", "stale", "muted", "lane-header")
+ROLES = ("selected", "context", "link", "pending", "failed", "uncertain", "stale", "muted", "lane-header",
+         "status")
 DEFAULTS = {
     "selected": "ansi_bright_cyan", "context": "ansi_bright_green", "link": "ansi_blue",
     "pending": "ansi_yellow", "failed": "ansi_red", "uncertain": "ansi_magenta",
     "stale": "ansi_yellow", "muted": "ansi_white", "lane-header": "ansi_bright_white",
+    "status": "ansi_cyan",
 }
 
 

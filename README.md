@@ -227,7 +227,10 @@ would prompt exits 3. Results go to stdout, diagnostics to stderr.
 Run `jbench` with no arguments in a terminal to open the workspace: a
 cross-project Kanban board (project swimlanes as rows, workflow stage columns)
 above a jbench command console. Every command in the table above also runs in
-the console without the `jbench` prefix and gives the same result. Workspace-only
+the console without the `jbench` prefix and gives the same result. Columns follow
+Jira's status categories (To Do, In Progress, Done), so every project lines up;
+a card whose real status is something else (say `Review/QA` in IN PROGRESS)
+shows that status in its top right corner. Workspace-only
 commands: `refresh`, `mode board|split|console`, `quit`. `init` runs only
 outside the workspace. The console is not a shell.
 
@@ -275,7 +278,7 @@ Settings live in `config.toml` (non-secret):
 | `[cache] enabled` | keep a per-account board snapshot for a fast, stale-marked start; `jbench cache clear` deletes it |
 | `[history] enabled`, `max_entries` | console command history per account (task text may be sensitive); `jbench history clear` deletes it |
 | `echo_commands` | show the console command equivalent of board actions |
-| `[theme]` | colour overrides by role: `selected`, `context`, `link`, `pending`, `failed`, `uncertain`, `stale`, `muted`, `lane-header`, for example `failed = "#ff5555"`; invalid entries are ignored with a warning in the console |
+| `[theme]` | colour overrides by role: `selected`, `context`, `link`, `pending`, `failed`, `uncertain`, `stale`, `muted`, `lane-header`, `status`, for example `failed = "#ff5555"`; invalid entries are ignored with a warning in the console |
 
 Defaults use your terminal's own palette. `NO_COLOR` is honoured; markers
 (`»` selection, `⚠`, `stale`, `partial`) carry the meaning without colour.

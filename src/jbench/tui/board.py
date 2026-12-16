@@ -84,6 +84,18 @@ def _row(content: str, width: int, issue_id: str | None, style: Style | str = ""
     return t
 
 
+_COLUMN_STATUS = ("to do", "in progress", "done")  # a status named like its column needs no badge
+
+
+def status_badge(card: CardModel) -> str | None:
+    """The card's real Jira status when it is not simply its column's name (e.g. `Review/QA`
+    in IN PROGRESS). Flagged cards already show `⚠ status` on their bottom edge."""
+    if card.flagged:
+        return None
+    s = sanitize(card.issue.status).strip()
+    return s if s and s.casefold() != _COLUMN_STATUS[card.column] else None
+
+
 def _bottom(card: CardModel) -> str:
     i = card.issue
     if card.flagged:
@@ -134,7 +146,14 @@ def _postit(card: CardModel, width: int, selected: bool, sel: Style,
     if len(chunks) > 2:
         chunks = [chunks[0], fit(" ".join(chunks[1:]), inner)]
     chunks += [""] * (2 - len(chunks))
-    top = _edge("┌", ("» " if selected else "") + key, "┐", width)
+    head = ("» " if selected else "") + key
+    top, badge_at = _edge("┌", head, "┐", width), None
+    if badge := status_badge(card):
+        prefix, room = f"┌─ {head} ", width - cell_len(head) - 9  # "┌─ " head " " ─ " " badge " ─┐"
+        if room >= 3:
+            b = fit(badge, min(cell_len(badge), room)).rstrip()
+            fill = width - cell_len(prefix) - cell_len(b) - 4
+            top, badge_at = prefix + "─" * fill + " " + b + " ─┐", (len(prefix) + fill + 1, len(b))
     style = sel if selected else Style()
     link = _issue_link(card.issue.key)
     k0 = 3 + 2 * selected
@@ -148,8 +167,11 @@ def _postit(card: CardModel, width: int, selected: bool, sel: Style,
     if not selected and not card.flagged and not card.parent_label and prio in _PRIORITY_ROLE:
         at = 3 + len(sanitize(card.issue.issue_type)) + 3
         last.stylize(roles.get(_PRIORITY_ROLE[prio], Style()), at, at + len(sanitize(prio)))
+    top_spans: tuple[Span, ...] = ((k0, k0 + len(key), _keyed(link, roles, selected)),)
+    if badge_at and not selected:
+        top_spans += ((badge_at[0], badge_at[0] + badge_at[1], roles.get("status")),)
     return [
-        _row(top, width, iid, style, ((k0, k0 + len(key), _keyed(link, roles, selected)),)),
+        _row(top, width, iid, style, top_spans),
         *[_row(f"│ {fit(c, inner)} │", width, iid, style,
                ((2, 2 + len(c.rstrip()), link),)) for c in chunks],
         last,
@@ -169,12 +191,21 @@ def _compact(card: CardModel, width: int, selected: bool, sel: Style,
         parts += [(" ", None), (f"↑{sanitize(i.parent.key)}", _keyed(_issue_link(i.parent.key), roles, selected))]
     if card.flagged:
         parts.append((" ⚠", None))
+    head = cell_len("".join(t for t, _ in parts))
     parts += [(" ", None), (sanitize(i.summary), link)]
+    left = "".join(t for t, _ in parts)
+    badge, b = status_badge(card), ""
+    if badge and (room := min(cell_len(badge), width // 3)) >= 3 and width - room - 2 > head + 1:
+        b = fit(badge, room).rstrip()
+        left = fit(left, width - cell_len(b) - 2)  # the summary gives way, never the key
     spans, pos = [], 0
     for text, style in parts:
-        spans.append((pos, pos + len(text), style))
+        spans.append((pos, min(pos + len(text), len(left)), style))
         pos += len(text)
-    return [_row("".join(t for t, _ in parts), width, i.id, sel if selected else Style(), tuple(spans))]
+    if b:
+        spans.append((len(left) + 2, len(left) + 2 + len(b), None if selected else roles.get("status")))
+        left += "  " + b
+    return [_row(left, width, i.id, sel if selected else Style(), tuple(spans))]
 
 
 # state -> (role, label, recovery hint); the text markers carry the meaning without colour
