@@ -43,6 +43,10 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - TUI: `FieldsScreen.on_mount` crashes on empty specs (guarded by the caller); successful-create field values pre-fill the next add for the same project/type (by design); the subtitle warning is not refreshed until a keystroke; `on_input_changed` has no `event.stop()`; 80×24 truncates the pending-card hint.
 - Tests: the acceptance suite reuses helpers from the capture test modules (cross-test imports).
 
+## After the merge (2026-12-16)
+- Board columns: the user saw a project's Jira board with a REVIEW/QA column that jbench folds into IN PROGRESS. Decision (user): keep the three status-category columns so every project row lines up; a card whose real status is not its column's name shows it top right, opposite the key, in the `status` theme colour (design §6.8 "card shows the real status name"). Per-project column mapping and copying Jira board columns were both offered and declined for now.
+- Operation ids are unique within a process (Windows clock tick exposed repeats in CI); TUI shutdown ignores late focus events.
+
 ## Slice 4 entry conditions
 - `ActionLog.keys_of_other_ops` must filter `action=create` once transitions log `key=` too (today every line with a key counts as another operation's key).
 - Show the assignee's display name in the "not on your board" note (today it only says the issue was assigned elsewhere).
