@@ -5,6 +5,7 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,10 +27,25 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+_ids_lock = threading.Lock()
+_last_id = [-1, 0]  # (ms, 20-bit counter) of the previous id in this process
+
+
 def new_op_id(clock: Callable[[], datetime] = _utcnow) -> str:
+    """13 chars: 45 bits of ms + a 20-bit tail. The tail starts random and counts up while
+    the clock stands still (Windows ticks every ~15 ms), so ids from one process never
+    repeat and stay sorted. ponytail: the random start leaves >=2^19 ids of headroom per ms."""
     ms = int(clock().timestamp() * 1000)
-    head = "".join(_B32[(ms >> s) & 31] for s in range(40, -1, -5))  # 9 chars, 45 bits of ms
-    return head + "".join(secrets.choice(_B32) for _ in range(4))
+    with _ids_lock:
+        if ms == _last_id[0]:
+            tail = _last_id[1] + 1
+            if tail >= 1 << 20:
+                ms, tail = ms + 1, secrets.randbelow(1 << 19)
+        else:
+            tail = secrets.randbelow(1 << 19)
+        _last_id[:] = [ms, tail]
+    head = "".join(_B32[(ms >> s) & 31] for s in range(40, -1, -5))  # 9 chars
+    return head + "".join(_B32[(tail >> s) & 31] for s in (15, 10, 5, 0))
 
 
 OP_RE = re.compile(f"[{_B32}]{{13}}")

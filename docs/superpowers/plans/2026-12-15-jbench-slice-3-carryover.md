@@ -51,6 +51,7 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - 80×24: the pending-card hint is truncated; check readability when slice 4 adds more card states.
 - README screenshots (`docs/screenshots/`) may need regenerating now that lanes show `[+]` and pending cards.
 - `reconcile`: an OSError writing the `acked` line after a marker match or user pick still exits 1 without naming the key (op stays unresolved, so the duplicate guard fires and a rerun finds it again); route those appends through `_logged` like `confirm`. If both the replacement create and the `abandoned` append fail, the abandon warning is dropped (old op stays unresolved — safe).
+- Operation ids are unique per process (counter within a millisecond); two separate jbench processes creating in the same millisecond still rely on 19+ random bits.
 - Optional fields at capture time (D2), with a CLI `--field` for parity.
 - Before any claim in release notes: a human-approved live check of capture (create, unknown-outcome reconcile, required fields) must move V09, V10, V13, V26–V30 from `assumed` to `verified-live`.
   - In that check, verify how Jira Cloud rejects an unsupported `properties` payload on create (`errors["properties"]` vs `errorMessages`); FakeJira assumes `errors["properties"]` (register V09).

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import respx
 
-from jbench.actionlog import ActionLog, new_op_id
+from jbench.actionlog import OP_RE, ActionLog, new_op_id
 from jbench.cli.main import main
 from jbench.config import Config
 from jbench.context import AppContext
@@ -250,3 +250,11 @@ def test_op_re_matches_new_op_id():
     from jbench.actionlog import OP_RE
     assert OP_RE.fullmatch(new_op_id())
     assert not OP_RE.fullmatch("short") and not OP_RE.fullmatch("I" * 13)
+
+
+def test_op_ids_unique_when_the_clock_does_not_move():
+    # Windows' clock ticks every ~15 ms: many ids share one millisecond.
+    t = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    ids = [new_op_id(lambda: t) for _ in range(5000)]
+    assert len(set(ids)) == 5000 and ids == sorted(ids)
+    assert all(OP_RE.fullmatch(i) for i in ids)
