@@ -264,7 +264,7 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
 def render_warnings(result: Result) -> list[str]:
     """Warning lines for results that carry them outside their main output (stderr / console)."""
     ws = (result.warnings
-          if isinstance(result, (IssueList, ProjectList, WriteResult)) else [])
+          if isinstance(result, (IssueList, ProjectList, WriteResult, ContextInfo)) else [])
     return [f"warning: {sanitize(w)}" for w in ws]
 
 

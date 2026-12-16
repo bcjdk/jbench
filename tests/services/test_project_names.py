@@ -99,16 +99,120 @@ async def test_suggestions_capped_at_five():
     assert e.value.message.count("  Billing ") == 5
 
 
-async def test_key_of_one_project_equal_to_name_of_another_is_refused():
+async def test_key_wins_over_a_same_named_project_with_a_note():
+    """Revised rule 3: a key always selects its project; a different project named like the key
+    is only mentioned, through result warnings (stderr), never on --json stdout."""
     other = Project(id="30", key="ZED", name="kan")
     fake, ctx = world([*ALL, other])
+    d = await dest(fake, ctx, "KAN")
+    assert d.project.key == "KAN"
+    assert d.notes == ["note: a different project ZED (kan) is named 'KAN' — use -p ZED for that one"]
+    info = await apply_context(ContextRequest(key="kan"), ctx)
+    assert ctx.working_context == "KAN" and info.key == "KAN"
+    assert info.warnings == [
+        "note: a different project ZED (kan) is named 'KAN' — use context ZED for that one"]
+
+
+def test_cli_key_wins_note_on_stderr_only(capsys):
+    fake, _ = world([*ALL, Project(id="30", key="ZED", name="kan")])
+
+    def make():
+        c = AppContext.for_tests(fake, config=CFG)
+        c.working_context = None
+        return c
+    assert main(["add", "-p", "KAN", "x", "--json"], make) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["project"] == "KAN"
+    assert "use -p ZED for that one" in cap.err
+    assert main(["context", "KAN", "--json"], make) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out) == {"key": "KAN", "project_name": "SANDBOX",
+                                   "export_line": "export JBENCH_CONTEXT=KAN"}
+    assert "use context ZED for that one" in cap.err
+
+
+async def test_exact_key_callers_skip_the_name_lookup():
+    fake, ctx = world()
+    d = await resolve(adapter=fake, cfg=CFG, ctx=ctx, ui=ScriptedUi(interactive=False),
+                      project="KAN", parent=None, type_name=None, relevant=[], project_is_key=True)
+    assert d.project.key == "KAN" and not [c for c in fake.calls if c[0] == "list_projects"]
+    with pytest.raises(JbenchError) as e:  # an exact key that is gone never falls back to a name
+        await resolve(adapter=fake, cfg=CFG, ctx=ctx, ui=ScriptedUi(interactive=False),
+                      project="SANDBOX", parent=None, type_name=None, relevant=[],
+                      project_is_key=True)
+    assert e.value.code == ExitCode.NOT_FOUND
+
+
+def test_cli_cannot_set_the_exact_key_flag():
+    from jbench.cli.commands import parse_line
+    assert parse_line(["add", "-p", "KAN", "x"]).request.project_is_key is False
+
+
+async def test_board_lane_capture_does_not_search_projects():
+    from tests.tui.test_capture import creates, editor, make, select
+    app, _, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await select(pilot, app, "OPS-9")
+        await pilot.press("n")
+        await wait_for(pilot, lambda: editor(app) is not None)
+        await pilot.press(*"Rotate", "enter")
+        await wait_for(pilot, lambda: creates(fake))
+        assert not [c for c in fake.calls if c[0] == "list_projects"]
+
+
+async def test_reconcile_create_again_does_not_search_projects(tmp_path):
+    from tests.services.test_reconcile import OP_X, R
+    r = R(tmp_path)
+    r.sent(summary="Draft rollback steps")
+    res = await r.reconcile(OP_X, ScriptedUi(choices=[0]))  # create it again
+    assert res.state == "confirmed" and len(r.creates()) == 1
+    assert not [c for c in r.fake.calls if c[0] == "list_projects"]
+
+
+@pytest.mark.parametrize("names,typed", [
+    (("Straße", "STRASSE"), "straße"),
+    ((unicodedata.normalize("NFC", "Café Ops"), unicodedata.normalize("NFD", "Café Ops")),
+     unicodedata.normalize("NFC", "café ops")),
+    ((unicodedata.normalize("NFC", "Café Ops"), unicodedata.normalize("NFD", "Café Ops")),
+     unicodedata.normalize("NFD", "Café Ops")),
+])
+async def test_unicode_name_twins_are_refused_for_writes(names, typed):
+    twins = [Project(id=str(50 + n), key=k, name=nm) for n, (k, nm) in enumerate(zip(("TWA", "TWB"), names, strict=True))]
+    fake, ctx = world([DEMO, *twins])
     with pytest.raises(JbenchError) as e:
-        await dest(fake, ctx, "KAN")
-    assert e.value.code == ExitCode.USAGE
-    assert "KAN  SANDBOX" in e.value.message and "ZED  kan" in e.value.message
-    with pytest.raises(JbenchError):  # the same refusal for `context`
-        await apply_context(ContextRequest(key="kan"), ctx)
-    assert ctx.working_context is None
+        await dest(fake, ctx, typed)
+    assert e.value.code == ExitCode.USAGE and "TWA" in e.value.message and "TWB" in e.value.message
+
+
+async def test_project_listing_cap_is_an_error_not_a_partial_list(monkeypatch):
+    import jbench.services.destination as d
+    monkeypatch.setattr(d, "_MAX_PAGES", 2)
+    many = [Project(id=str(100 + n), key=f"P{n}", name=f"Billing {n}") for n in range(5)]
+    fake, ctx = world(many)
+    fake.page_size = 1
+    with pytest.raises(JbenchError) as e:
+        await dest(fake, ctx, "Billing")
+    assert e.value.code == ExitCode.USAGE and "key" in e.value.message
+    assert not [c for c in fake.calls if c[0] == "create_issue"]
+
+
+def test_non_ascii_input_is_never_upper_cased_into_an_issue_key():
+    from jbench.requests import ShowRequest, SubRequest
+    assert OpenRequest(ref="d\u0131mo-1").ref == "d\u0131mo-1"  # dotless i: a name, not DIMO-1
+    for build in (lambda: ShowRequest(key="d\u0131mo-1"),
+                  lambda: SubRequest(parent="d\u0131mo-1", summary="x")):
+        with pytest.raises(JbenchError) as e:
+            build()
+        assert e.value.code == ExitCode.USAGE
+
+
+async def test_workload_open_does_not_upper_case_non_ascii_into_an_issue_key(monkeypatch):
+    fake_browser(monkeypatch)
+    fake, _ = world([*ALL, Project(id="60", key="DIM", name="d\u0131mo-1")])
+    r = await WorkloadService(fake).open("d\u0131mo-1", "example.atlassian.net", {"DISPLAY": ":0"})
+    assert r.url == "https://example.atlassian.net/browse/DIM"
+    assert not [c for c in fake.calls if c[0] == "get_issue"]
 
 
 async def test_duplicate_names_refused_listing_keys():

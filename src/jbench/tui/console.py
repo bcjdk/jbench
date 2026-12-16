@@ -25,7 +25,7 @@ from ..executor import Executor
 from ..history import History
 from ..links import sanitize
 from ..models import Issue
-from ..requests import HistoryClearRequest
+from ..requests import AddRequest, HistoryClearRequest
 from ..results import IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete
@@ -246,19 +246,20 @@ class Console(Widget):
         self._record(line)
         self.start(line, typed=True)
 
-    def start(self, line: str, typed: bool = False) -> bool:
-        """Run `line` as a command (typed, or issued by a board action); False when busy."""
+    def start(self, line: str, typed: bool = False, exact_project: bool = False) -> bool:
+        """Run `line` as a command (typed, or issued by a board action); False when busy.
+        `exact_project`: the caller built `-p` from a Jira key (board lane), so no name lookup."""
         if self.busy:
             self.log_line(BUSY)
             return False
         self._line, self._typed = line, typed
         # A callable, not a coroutine object: a worker cancelled before its first step
         # would otherwise leave an un-awaited coroutine behind.
-        self._worker = self.run_worker(partial(self._run, line, typed), group="command",
+        self._worker = self.run_worker(partial(self._run, line, typed, exact_project), group="command",
                                        exit_on_error=False)
         return True
 
-    async def _run(self, line: str, typed: bool = False) -> None:
+    async def _run(self, line: str, typed: bool = False, exact_project: bool = False) -> None:
         self._started = worker = self._worker  # busy-gating: only the latest worker can start
         try:
             parsed = parse_line(split_line("help" if line == "?" else line))
@@ -266,6 +267,8 @@ class Console(Widget):
                 self.log_line(parsed.help.text)
                 return
             check_scope(parsed.request, "workspace")  # before the executor: init must never run here
+            if exact_project and isinstance(parsed.request, AddRequest):
+                parsed.request = parsed.request.model_copy(update={"project_is_key": True})
             started = self.token() if self.token else 0.0
             result = await self.executor.run(parsed.request, TuiUi(self.app))
             if isinstance(result, IssueDetail) and self.on_issue:

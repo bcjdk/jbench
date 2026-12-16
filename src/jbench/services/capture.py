@@ -174,7 +174,8 @@ class CaptureService:
         dest = await resolve(adapter=adapter, cfg=cfg, ctx=ctx, ui=ui,
                              project=getattr(req, "project", None),
                              parent=getattr(req, "parent", None), type_name=req.type,
-                             relevant=relevant, recent=recent)
+                             relevant=relevant, recent=recent,
+                             project_is_key=getattr(req, "project_is_key", False))
         await self._duplicate_guard(log, req, dest, ui)
 
         proj, type_id = dest.project.key, dest.issuetype.id
@@ -241,7 +242,7 @@ class CaptureService:
                 res = await confirm(ctx, op, issue_id, key, mode)
             except asyncio.CancelledError:
                 raise _acked_error(op, key) from None
-            res.warnings[:0] = warnings
+            res.warnings[:0] = [*dest.notes, *warnings]
             return res
 
     async def _duplicate_guard(self, log: ActionLog, req, dest: Destination, ui: Ui) -> None:

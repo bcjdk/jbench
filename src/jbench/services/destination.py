@@ -6,7 +6,7 @@ import contextlib
 import difflib
 import unicodedata
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
 
@@ -28,6 +28,7 @@ class Destination(BaseModel, frozen=True):
     issuetype: IssueTypeMeta
     parent_key: str | None
     parent_kind: Literal["none", "subtask", "epic_child"]
+    notes: list[str] = []  # shown as result warnings (e.g. another project is named like the key)
 
     def label(self) -> str:
         kind = sanitize(self.issuetype.name)
@@ -63,9 +64,11 @@ async def _all_projects(adapter: JiraAdapter, query: str | None) -> list[Project
         page, last = await adapter.list_projects(start, query)
         out += page
         if last or not page:
-            break
+            return out
         start += len(page)
-    return out
+    # never a silent partial list: a missed name or duplicate could pick the wrong destination
+    raise JbenchError(ExitCode.USAGE, "too_many_projects",
+                      f"more than {_MAX_PAGES} pages of projects to search by name — pass the project key")
 
 
 def _named(projects: list[Project], name: str) -> list[Project]:
@@ -77,32 +80,44 @@ def _listing(projects: list[Project]) -> str:
     return "; ".join(_option(p) for p in projects)
 
 
+class Resolved(NamedTuple):
+    project: Project
+    by_key: bool
+    notes: list[str]
+
+
 async def resolve_project(adapter: JiraAdapter, ref: str,
-                          source: Literal["-p", "context"] | None = None) -> tuple[Project, bool]:
-    """A project key or its exact whole name (casefold + NFC, outer spaces ignored) -> (project,
-    found_by_key). The name only ever travels as the project/search `query` parameter; Jira's
-    answer is a pre-filter and equality is decided here. `source` marks a write destination: a
-    key-shaped input is then also checked against other projects' names (key/name clash)."""
+                          source: Literal["-p", "context"] | None = None,
+                          exact_key: bool = False) -> Resolved:
+    """A project key or its exact whole name (casefold + NFC, outer spaces ignored). A key always
+    wins (Jira's own precedence); a name is looked up only when no project has that key. The name
+    only ever travels as the project/search `query` parameter; equality is decided here.
+    `source` marks a write destination: a different project named like the key is then noted, and
+    name lookups list every project when Unicode folding could hide a twin from Jira's query.
+    `exact_key`: the caller already holds a Jira key (board lane, create again): no name lookup."""
     text = normalise_project(ref)
+    if exact_key and not PROJECT_RE.fullmatch(text):
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid project key: {sanitize(text)!r}")
     if PROJECT_RE.fullmatch(text):
         try:
             proj = await (_validated(adapter, text, source) if source else adapter.get_project(text))
         except JbenchError as e:
-            if e.code != ExitCode.NOT_FOUND:
+            if exact_key or e.code != ExitCode.NOT_FOUND:
                 raise  # 403 keeps today's permission error
         else:
-            if source:
-                others = [p for p in _named(await _all_projects(adapter, text), text)
-                          if p.key != proj.key]
-                if others:
-                    raise JbenchError(ExitCode.USAGE, "ambiguous_project",
-                                      f"{text!r} is the key of {_option(proj)} and the name of "
-                                      f"{_listing(others)} — pass the key you mean")
-            return proj, True
+            notes: list[str] = []
+            if source and not exact_key:
+                hint = "-p" if source == "-p" else "context"
+                notes = [f"note: a different project {p.key} ({sanitize(p.name)}) is named "
+                         f"{sanitize(text)!r} — use {hint} {p.key} for that one"
+                         for p in _named(await _all_projects(adapter, text), text)
+                         if p.key != proj.key]
+            return Resolved(proj, True, notes)
     query = unicodedata.normalize("NFC", text)
     seen = await _all_projects(adapter, query)
     hits = _named(seen, text)
-    if not hits:  # Jira's own matching may differ from casefold/NFC: check the full list once
+    folding = not text.isascii() or _fold(text) != text.strip().lower()
+    if not hits or (source and folding):  # Jira's matching may differ from casefold/NFC
         seen = await _all_projects(adapter, None)
         hits = _named(seen, text)
     if len(hits) > 1:
@@ -110,7 +125,7 @@ async def resolve_project(adapter: JiraAdapter, ref: str,
                           f"several projects are named {sanitize(text)!r}: {_listing(hits)} "
                           "— pass the key you mean")
     if hits:
-        return hits[0], False
+        return Resolved(hits[0], False, [])
     if ISSUE_RE.fullmatch(text.upper()):  # an issue key passed as a project stays a usage error
         raise JbenchError(ExitCode.USAGE, "usage", f"invalid project key: {sanitize(text)!r} "
                           "(an issue key, and no project has that name)")
@@ -125,7 +140,7 @@ async def resolve_project(adapter: JiraAdapter, ref: str,
 
 def _normalise_issue(s: str) -> str:
     key = s.strip().upper()
-    if not ISSUE_RE.fullmatch(key):
+    if not (s.strip().isascii() and ISSUE_RE.fullmatch(key)):
         raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(s)!r}")
     return key
 
@@ -251,8 +266,11 @@ async def _choose_type(adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: U
 
 async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
                   project: str | None, parent: str | None, type_name: str | None,
-                  relevant: list[Project], recent: Sequence[str] = ()) -> Destination:
-    explicit_proj = (await resolve_project(adapter, project, "-p"))[0] if project is not None else None
+                  relevant: list[Project], recent: Sequence[str] = (),
+                  project_is_key: bool = False) -> Destination:
+    found = (await resolve_project(adapter, project, "-p", exact_key=project_is_key)
+             if project is not None else None)
+    explicit_proj = found.project if found else None
     explicit = explicit_proj.key if explicit_proj else None
     parent_key, kind, subtask = None, "none", False
     if parent is not None:
@@ -287,4 +305,5 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
         picked = await _pick_project(adapter, ui, relevant, recent)
         proj = await adapter.get_project(picked)
     itype = await _choose_type(adapter, cfg, ctx, ui, proj.key, subtask, type_name)
-    return Destination(project=proj, issuetype=itype, parent_key=parent_key, parent_kind=kind)
+    return Destination(project=proj, issuetype=itype, parent_key=parent_key, parent_kind=kind,
+                       notes=found.notes if found else [])

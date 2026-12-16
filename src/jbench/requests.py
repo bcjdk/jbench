@@ -23,7 +23,7 @@ class ShowRequest(CommandRequest):
     @classmethod
     def _key(cls, v: str) -> str:  # before any token lookup (Executor.run needs the adapter)
         key = v.strip().upper()
-        if not ISSUE_RE.fullmatch(key):
+        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):  # "ı".upper() == "I"
             raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {v!r}")
         return key
 
@@ -58,6 +58,7 @@ class _CreateRequest(CommandRequest):
 
 class AddRequest(_CreateRequest):
     project: str | None = None
+    project_is_key: bool = False  # set only by callers holding a Jira key (board lane, create again)
 
     @field_validator("project")
     @classmethod
@@ -73,7 +74,7 @@ class SubRequest(_CreateRequest):
     @classmethod
     def _parent(cls, v: str) -> str:
         key = v.strip().upper()
-        if not ISSUE_RE.fullmatch(key):
+        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):
             raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
         return key
 
@@ -109,7 +110,8 @@ class OpenRequest(CommandRequest):
     def _ref(cls, v: str) -> str:
         from .services.destination import normalise_project
         ref = v.strip().upper()
-        return ref if ISSUE_RE.fullmatch(ref) else normalise_project(v)  # issue key, else project
+        is_issue = v.strip().isascii() and ISSUE_RE.fullmatch(ref)  # "ı".upper() == "I"
+        return ref if is_issue else normalise_project(v)  # issue key, else project
 
 
 class LogRequest(CommandRequest):

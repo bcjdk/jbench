@@ -93,6 +93,7 @@ class ContextInfo(BaseModel):
     key: str | None
     project_name: str | None = None
     export_line: str | None = None
+    warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
 
 
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines

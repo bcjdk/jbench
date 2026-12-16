@@ -392,8 +392,9 @@ class JbenchApp(App):
             self.query_one(Board).set_filter(event.value)
 
     def _run_from_board(self, line: str) -> bool:
-        """Board capture runs the console command a user would type (D1); echoed if started."""
-        if not self.query_one(Console).start(line):
+        """Board capture runs the console command a user would type (D1); echoed if started.
+        Board lines carry Jira keys (lane project, card, op), so `-p` skips the name lookup."""
+        if not self.query_one(Console).start(line, exact_project=True):
             return False
         self._echo(line)
         return True

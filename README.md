@@ -143,8 +143,10 @@ jira-cli config; never its token.
 PROJECT is a project key (`DEMO`, any case) or the project's whole name
 (`"Billing System Dev"`, quoted when it has spaces). A name must match
 exactly, ignoring case and surrounding spaces; a partial name is refused with
-up to five similar projects listed, and nothing is created. If a key of one
-project is also the name of another, or two projects share a name, jbench
+up to five similar projects listed, and nothing is created. A key always wins:
+if another project happens to be named like that key, jbench uses the key's
+project and prints a note naming the other one. If two projects share a name
+(also when they differ only in case, `ß`/`ss` or accent encoding), jbench
 refuses and lists them so you can pass the key. Output, the action log and the
 working context always use the key.
 

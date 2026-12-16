@@ -113,7 +113,7 @@ class WorkloadService:
 
     async def open(self, ref: str, site: str, env: Mapping[str, str]) -> Opened:
         key = ref.strip().upper()
-        if ISSUE_RE.fullmatch(key):
+        if ref.strip().isascii() and ISSUE_RE.fullmatch(key):
             await self.adapter.get_issue(key)
             url = issue_url(site, key)
         else:

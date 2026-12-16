@@ -151,7 +151,7 @@ async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) ->
               "assignee": assignee, "new_despite_unknown": op.op}
     parent = f.get("parent", "-")
     req = (SubRequest(parent=parent, **common) if parent != "-"
-           else AddRequest(project=f["project"], **common))
+           else AddRequest(project=f["project"], project_is_key=True, **common))
     sent_before = len(ctx.sent_ops)
     warning = None
     try:
