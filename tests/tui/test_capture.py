@@ -75,7 +75,9 @@ async def test_n_in_ops_lane_creates_in_ops_with_echo():
         assert creates(fake)[0][1]["project"] == {"key": "OPS"}
         assert "› add -p OPS -- 'Rotate prod certs'   (from board)" in log_text(app)
         await wait_for(pilot, lambda: "OPS-10" in lane_text(app, "OPS"))
-        assert editor(app) is None and board(app).drafts == {}
+        # the card can appear a tick before the board drops the draft (on_write_done)
+        await wait_for(pilot, lambda: board(app).drafts == {})
+        assert editor(app) is None
 
 
 async def test_N_on_epic_shows_task_under_epic_label():
@@ -170,7 +172,7 @@ async def test_pending_card_removed_when_assigned_elsewhere():
         await wait_for(pilot, lambda: "not on your board" in log_text(app))
         await settle(pilot)
         assert store.pending() == [] and "OPS-10" not in lane_text(app, "OPS")
-        assert board(app).drafts == {}
+        await wait_for(pilot, lambda: board(app).drafts == {})
 
 
 async def test_quit_during_create_surfaces_on_restart():
