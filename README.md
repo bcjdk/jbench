@@ -52,10 +52,10 @@ Early, and honest about it:
   preview, filters, layouts, background refresh, cached fast start; CLI
   `list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`)
   and task and subtask capture (`add`, `sub`, `context`, `reconcile`, and
-  `n`/`N` on the board). Capture works against a mock Jira; it has not yet
-  been used against a live site.
+  `n`/`N` on the board). Capture has been used by hand against a live
+  Jira Cloud site, including recovery after an interrupted create.
 - **Next:** status changes from the board. See the [roadmap](#roadmap).
-- **Tested:** over 600 automated tests against a mock Jira, on macOS, Linux
+- **Tested:** over 900 automated tests against a mock Jira, on macOS, Linux
   and Windows in CI; used by hand against a live Jira Cloud site. Details in
   the [verification register](docs/verification-register.md) and
   [support matrix](docs/support-matrix.md).

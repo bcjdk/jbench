@@ -9,7 +9,7 @@ Statuses: **documented** (official docs), **community** (community or bug
 reports), **assumed**, **verified-synthetic** (jbench behaviour against fixtures
 only), **verified-live** (against an approved live site), **unsupported-deferred**.
 
-No row is `verified-live` yet.
+Rows marked `verified-live` were checked by hand against one Jira Cloud site on 2026-12-16 (maintainer session); the note says what was and wasn't exercised.
 
 | ID | Fact | Status | Source | Used by |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@ No row is `verified-live` yet.
 | V06 | `serverInfo` readable unauthenticated; `baseUrl` equals the site | assumed | none | destination preflight |
 | V07 | OAuth 3LO needs a client secret; no Cloud PKCE | documented | [docs](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/), [ECO-283](https://jira.atlassian.com/browse/ECO-283) | auth choice (API tokens only) |
 | V08 | Createmeta `/issue/createmeta/{project}/issuetypes[/{id}]` exposes `schema`/`allowedValues`; may be incomplete | documented + community | [report](https://community.developer.atlassian.com/t/jira-rest-api-no-reliable-way-to-discover-all-fields-available-for-issue-creation/104296) | required fields (later slices) |
-| V09 | Create payload accepts `properties` (entity properties) | assumed | none | reconciliation marker (`create_issue`, slice 3) |
+| V09 | Create payload accepts `properties` (entity properties) | verified-live | live 2026-12-16: creates with `properties` succeeded, no marker warning | reconciliation marker (`create_issue`, slice 3) |
 | V10 | Issue entity property readable via `/issue/{key}/properties/{key}` | assumed | none | reconciliation (`get_issue_property`, slice 3) |
 | V11 | JQL fields `creator` and `statusCategoryChangedDate` | assumed | none | `list --created` |
 | V12 | Issue type `hierarchyLevel` (-1 subtask, 0 standard, 1 epic); epic child via `parent` | assumed | none | subtasks (later slices) |
@@ -38,12 +38,12 @@ No row is `verified-live` yet.
 | V23 | Custom-domain Jira Cloud sites | unsupported-deferred | none | `trust` rejects non-`*.atlassian.net` hosts |
 | V24 | `--allow-host` for other hosts | unsupported-deferred | none | deferred from MVP |
 | V25 | Perf targets (design section 9): echo <= 50 ms, first frame <= 1.5 s, `--help` <= 500 ms, `list` (fake adapter) <= 1.0 s, p95 | verified-synthetic (`--help`, `list` with fake adapter; workspace keystroke, repaint and cold first frame, headless); real terminals and real Jira not measured | design section 9 | `tests/perf/bench_cli.py`, `tests/perf/bench_tui.py`; see [Performance baseline](#performance-baseline) |
-| V26 | Create metadata is paged: `/issue/createmeta/{key}/issuetypes` (`issueTypes`) and `.../issuetypes/{id}` (`fields`, with `hasDefaultValue`, `schema`, `allowedValues`); `values` accepted as fallback list key | assumed | none | `issue_types`, `create_fields` (synthetic fixtures only) |
+| V26 | Create metadata is paged: `/issue/createmeta/{key}/issuetypes` (`issueTypes`) and `.../issuetypes/{id}` (`fields`, with `hasDefaultValue`, `schema`, `allowedValues`); `values` accepted as fallback list key | verified-live | live 2026-12-16: issue types and fields read on every create; required-field prompts not exercised | `issue_types`, `create_fields` (synthetic fixtures only) |
 | V27 | A 400 create response carries `errors` keyed by field id, plus `errorMessages` | assumed | none | `JbenchError.extra["field_errors"]` |
 | V28 | Datetime custom fields accept `yyyy-MM-dd'T'HH:mm:ss.SSSZ` (offset without colon) | assumed | none | required-field serialization (`services/fields.py`) |
 | V29 | Relative JQL `created >= -Nm` is evaluated in Jira's own clock/time zone, so a window computed from elapsed minutes needs no local time zone | assumed | none | reconciliation search (`services/reconcile.py`) |
 | V30 | A 400 on create persists nothing, so a rejected create may be resent as a new operation | assumed | none | `rejected` handling in `services/capture.py` |
-| V31 | `GET /rest/api/3/project/search?query=` filters by key or name substring, case-insensitively; jbench treats the answer only as a pre-filter (exact match is decided locally, with a full listing when the query finds no exact match) | assumed | none | `resolve_project` in `services/destination.py`; `FakeJira.list_projects` |
+| V31 | `GET /rest/api/3/project/search?query=` filters by key or name substring, case-insensitively; jbench treats the answer only as a pre-filter (exact match is decided locally, with a full listing when the query finds no exact match) | verified-live | live 2026-12-16: `-p SANDBOX` / `-p sandbox` resolved to the key-differing project; Unicode twins not exercised | `resolve_project` in `services/destination.py`; `FakeJira.list_projects` |
 
 ## Performance baseline
 

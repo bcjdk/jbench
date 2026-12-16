@@ -4,9 +4,12 @@ Only rows marked verified are claimed to work. Automated tests use synthetic
 fixtures and a fake adapter and run in CI on macOS, Linux and Windows with
 Python 3.12 and 3.13 (see [verification-register.md](verification-register.md)).
 Manual checks so far: one maintainer session on 2026-12-15, macOS with iTerm2,
-against one live Jira Cloud site (read-only commands). Slice 3 (task capture:
-`add`, `sub`, `context`, `reconcile`, board `n`/`N`) is tested against the mock
-Jira only; no write has been run against a live site.
+against one live Jira Cloud site (read-only commands). On 2026-12-16 a second
+maintainer session ran task capture against one live Jira Cloud site (macOS):
+`add`, `sub`, `context`, project names, board `n`/`N`/`[+]`, error messages,
+and recovery after a create was killed mid-flight (`log pending`, the duplicate
+guard, `reconcile` with "create again"). `reconcile` finding a lost issue by
+its marker has only been exercised against the mock.
 
 ## Terminals (OSC 8 links, mouse)
 
