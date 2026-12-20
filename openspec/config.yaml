@@ -3,13 +3,13 @@ schema: spec-driven
 # Project context, shown to AI when creating artifacts.
 context: |
   jbench: terminal-native personal work management over Jira Cloud (CLI + Textual workspace sharing one command engine).
-  Tech stack: Python 3.12+, uv, click, Textual, httpx, pydantic; pytest (+ respx, fake adapter), ruff.
   Product requirements: CLAUDE.md. Current state and working rules: AGENTS.md.
   Approved design: docs/superpowers/specs/2026-12-13-jbench-design.md; per-slice plans and carry-overs in docs/superpowers/plans/.
   External Jira facts live in docs/verification-register.md; only verified-live facts may be claimed.
   Synthetic data only (example.atlassian.net, projects DEMO/OPS/WEB, user@example.com). No live Jira calls without explicit human approval.
   Exit codes (design 4.7), the action-log format and JSON output are public contracts.
   Conventional commit prefixes (feat, fix, docs, test).
+skillsScope: project
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.

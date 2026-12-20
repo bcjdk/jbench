@@ -37,4 +37,4 @@ jobs:
         with:
           node-version: "24"
       # Version pinned to the one used in development; bump deliberately.
-      - run: npx -y @fission-ai/openspec@1.13.1 validate --all
+      - run: npx -y @fission-ai/openspec@2.4.1 validate --all
