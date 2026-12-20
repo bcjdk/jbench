@@ -1,5 +1,7 @@
 # jbench
 
+> Coding agents: read `AGENTS.md` first for the current state, next step, build commands and working rules. This file holds the product requirements.
+
 ## Product vision and problem statement
 
 jbench is a publicly distributable, terminal-native personal work management application backed by Jira. Jira is project-centric, while an individual's workload is person-centric. Users may have access to hundreds of projects, receive assignments across organizational boundaries, and discover new tasks and subtasks while executing existing work.

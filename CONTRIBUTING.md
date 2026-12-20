@@ -9,7 +9,12 @@ uv run ruff check
 ```
 
 CI runs both on Linux, macOS and Windows with Python 3.12 and 3.13, plus
-`openspec validate --all`. Locally: `openspec validate jbench-mvp`.
+`openspec validate --all`. Locally: `openspec validate jbench-mvp`. Run the
+tests for documentation-only changes too: `tests/test_hygiene.py` scans every
+committed file, docs included.
+
+AI coding agents: start with [AGENTS.md](AGENTS.md) (current state, working
+rules) and [CLAUDE.md](CLAUDE.md) (product requirements).
 
 ## Rules
 

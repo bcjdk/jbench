@@ -98,5 +98,7 @@ unchanged; screenshots above regenerated).
 
 ## README images
 
-`readme-*.png` come from `uv run python scripts/demo_workspace.py --readme` (made-up data), rendered from the exported SVGs with headless Chrome at 2x:
+The `*.svg` files above are the slice 2 critique snapshots and are not regenerated per slice; the README images below are.
+
+`readme-*.png` (last regenerated 2026-12-20, after slice 3) come from `uv run python scripts/demo_workspace.py --readme` (made-up data), rendered from the exported SVGs with headless Chrome at 2x. Run the export with colour enabled (`env -u NO_COLOR TERM=xterm-256color COLORTERM=truecolor ...`); Textual honours `NO_COLOR`, and some agent shells set it, which yields grey images. Then:
 `chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=W,H --screenshot=readme-NAME.png file://.../readme-NAME.svg`, where W,H is the SVG's viewBox size.

@@ -47,7 +47,7 @@ its marker has only been exercised against the mock.
 
 | Target | Status |
 |---|---|
-| Jira Cloud (`*.atlassian.net`) | read-only smoke test by the maintainer on one site (2026-12-15); writes not built yet |
+| Jira Cloud (`*.atlassian.net`) | read-only smoke test by the maintainer on one site (2026-12-15); task capture checked by hand on one site (2026-12-16; scope above, open items in the [verification register](verification-register.md)); status transitions not built yet |
 | Custom-domain Cloud sites | unsupported |
 | Data Center | unsupported / deferred |
 
