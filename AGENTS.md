@@ -41,6 +41,8 @@ openspec validate jbench-mvp
 ```
 
 Run all three before saying anything is done, and report their actual output.
+This includes documentation-only changes: `tests/test_hygiene.py` scans every
+committed file for real hosts and emails.
 
 ## Working rules
 

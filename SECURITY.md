@@ -15,10 +15,11 @@ reproduce. Do not include real tokens or private Jira data in the report.
   `api.atlassian.com/ex/jira/<cloudId>` (scoped tokens). Redirects are refused
   on authenticated requests, so credentials are never forwarded.
 - A token that belongs to a different account than the configured one is
-  rejected (exit code 4). In this release only `jbench doctor` checks this;
-  read commands (`list`, `show`, `search`, `projects`, `open`) do not re-verify
-  the token's account on each run. Identity checks before writes and at TUI
-  start arrive with those features (design section 6.3).
+  rejected (exit code 4). `jbench doctor`, every write (`add`, `sub`,
+  `reconcile`) and the workspace at start check this; a write refuses to send
+  if the account changed since it was checked. Read commands (`list`, `show`,
+  `search`, `projects`, `open`) do not re-verify the token's account on each
+  run (design section 6.3).
 - If the token environment variable (`JBENCH_API_TOKEN` or the configured
   name) is set, it takes precedence over the keychain.
 - Prefer scoped tokens with the minimum scopes.
@@ -27,7 +28,10 @@ reproduce. Do not include real tokens or private Jira data in the report.
 
 The action log (`actions.log`, mode 0600, one per Jira identity) contains
 operation records including task summaries. Treat it as sensitive; clear it
-with `jbench log clear`. See the README for locations.
+with `jbench log clear`. The saved board snapshot and the console history
+(both mode 0600) also hold task text; clear them with `jbench cache clear` and
+`jbench history clear`, or everything with `jbench logout --purge`. See the
+README for locations.
 
 ## Untrusted content
 

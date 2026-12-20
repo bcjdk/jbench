@@ -1,6 +1,6 @@
 # jbench slice 3 — carry-over for slice 4+
 
-Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against the mock Jira only. Acceptance: `tests/acceptance/test_slice3.py` (AC7, AC8, AC9 a–f). No write has been run against a live site. This file preserves decisions and what is not yet done.
+Slice 3 (task capture) is complete and merged to `main` (PR #1). Acceptance: `tests/acceptance/test_slice3.py` (AC7, AC8, AC9 a–f), against the mock Jira. After the merge, capture was checked by hand against one live Jira Cloud site (2026-12-16); `docs/verification-register.md` records which rows that moved to `verified-live` and which are still `assumed`. This file preserves decisions and what is not yet done.
 
 ## What was built
 - Write gate and identity: `AppContext.generation`, `ensure_verified()`, `write_lock`; `reset()` waits for in-flight writes.
@@ -51,9 +51,9 @@ Slice 3 (task capture) is complete on branch `jbench-slice-3`, tested against th
 - `ActionLog.keys_of_other_ops` must filter `action=create` once transitions log `key=` too (today every line with a key counts as another operation's key).
 - Show the assignee's display name in the "not on your board" note (today it only says the issue was assigned elsewhere).
 - A live create from another process shows as `?` in a newly started TUI until reconciled (no cross-process pending state); decide whether to reconcile on start or leave it explicit.
-- Watch the flaky `tests/tui/test_tui_ui.py::test_fields_overlay_returns_text_and_option` (Select dropdown timing); stabilise before relying on it.
+- Flaky `tests/tui/test_tui_ui.py::test_fields_overlay_returns_text_and_option`: fixed 2026-12-20 (PR #2). Root cause was not Select timing: tests waited for `app.screen` to be the modal, which happens on push, before it mounts and focuses its field, so a first key could be lost (CI: "core" arrived as "ore"). All modal waits now use `wait_for_screen` (mounted and focused); regression test `test_wait_for_screen_means_ready_for_the_first_key`. Not a user-facing bug: the gap closes before the dialog is drawn.
 - 80×24: the pending-card hint is truncated; check readability when slice 4 adds more card states.
-- README screenshots (`docs/screenshots/`) may need regenerating now that lanes show `[+]` and pending cards.
+- README screenshots (`docs/screenshots/readme-*.png`): regenerated 2026-12-20 (lanes show `[+]`, a card shows its real status `In Review`); regenerate again when slice 4 changes the board.
 - `reconcile`: an OSError writing the `acked` line after a marker match or user pick still exits 1 without naming the key (op stays unresolved, so the duplicate guard fires and a rerun finds it again); route those appends through `_logged` like `confirm`. If both the replacement create and the `abandoned` append fail, the abandon warning is dropped (old op stays unresolved — safe).
 - Operation ids are unique per process (counter within a millisecond); two separate jbench processes creating in the same millisecond still rely on 19+ random bits.
 - Optional fields at capture time (D2), with a CLI `--field` for parity.

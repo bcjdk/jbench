@@ -73,11 +73,22 @@ def lane_text(app, key):
     return lanes(app)[key].text.plain
 
 
-async def wait_for(pilot, cond, timeout=10.0):
+async def wait_for(pilot, cond, timeout=10.0, poll=0.05):
     end = asyncio.get_running_loop().time() + timeout
     while not cond():
         assert asyncio.get_running_loop().time() < end, "condition not met"
-        await pilot.pause(0.05)
+        await pilot.pause(poll)
+
+
+async def wait_for_screen(pilot, app, cls, poll=0.05):
+    """Wait until a pushed screen takes keys: `app.screen` switches on push, before the screen
+    mounts and focuses its widget, and a key pressed in between is lost. A screen with
+    nothing focusable (a preview whose fetch failed) is ready once mounted."""
+    def ready():
+        s, f = app.screen, app.focused
+        return (isinstance(s, cls) and s.is_mounted
+                and (not s.focus_chain or (f is not None and f.screen is s)))
+    await wait_for(pilot, ready, poll=poll)
 
 
 async def test_lanes_columns_and_counts():

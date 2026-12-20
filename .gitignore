@@ -2,3 +2,6 @@
 .DS_Store
 .venv/
 __pycache__/
+
+# Personal agent tooling hooks (installed per machine, not part of the project)
+.github/hooks/

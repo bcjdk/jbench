@@ -138,6 +138,9 @@ jira-cli config; never its token.
 | `jbench log pending` | Operations whose outcome is unknown |
 | `jbench reconcile OP` | Find out what happened to an operation with an unknown outcome |
 | `jbench log clear [--force]` | Clear the action log |
+| `jbench cache clear` / `jbench history clear` | Delete the saved board snapshot / console history for this account |
+| `jbench logout [--purge]` | Remove the stored API token (`--purge`: all local jbench data) |
+| `jbench help [COMMAND]` | Help for a command (also `jbench COMMAND --help`) |
 | `jbench --version` | Version |
 
 PROJECT is a project key (`DEMO`, any case) or the project's whole name
@@ -150,7 +153,8 @@ project and prints a note naming the other one. If two projects share a name
 refuses and lists them so you can pass the key. Output, the action log and the
 working context always use the key.
 
-`list`, `search`, `show`, `projects`, `log`, `add`, `sub`, `context` and `doctor` accept `--json`;
+`list`, `search`, `show`, `projects`, `log`, `log pending`, `add`, `sub`,
+`context`, `reconcile` and `doctor` accept `--json`;
 `list`, `search`, `show` and `projects` also accept `--csv`. Every command
 accepts `--links` and `--no-input`.
 

@@ -97,6 +97,7 @@ def cli(ctx):
 
 @cli.command(context_settings={"help_option_names": []})
 @click.argument("command", required=False)
+@_help_option
 @click.pass_context
 def help(ctx, command):
     """Show help for a command."""
@@ -225,6 +226,7 @@ def reconcile(op):
 
 
 @cli.group(name="cache", context_settings={"help_option_names": []})
+@_help_option
 def cache_():
     """Manage the local snapshot cache."""
 
@@ -237,6 +239,7 @@ def cache_clear():
 
 
 @cli.group(name="history", context_settings={"help_option_names": []})
+@_help_option
 def history_():
     """Manage the console command history."""
 

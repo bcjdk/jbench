@@ -37,7 +37,7 @@ from tests.acceptance.test_slice1 import (
 from tests.cli.test_read_commands import CFG
 from tests.helpers import DEMO, ME, OTHER, fake_browser, mk
 from tests.tui.test_app_layout import log_text, settle
-from tests.tui.test_board_render import iss, wait_for
+from tests.tui.test_board_render import iss, wait_for, wait_for_screen
 
 SITE = "example.atlassian.net"
 BROWSE = f"https://{SITE}/browse/"
@@ -178,7 +178,7 @@ async def test_ac6b_keyboard_reaches_every_reference(site, monkeypatch):
             await settle(pilot)
             await app.run_action("focus_board")
             await pilot.press("enter")
-            await wait_for(pilot, lambda: isinstance(app.screen, PreviewScreen))
+            await wait_for_screen(pilot, app, PreviewScreen)
             await wait_for(pilot, lambda: len(app.screen.query(RefItem)) >= 5)
             refs = [w.ref for w in app.screen.query(RefItem)]
             assert refs == ["DEMO", "DEMO-100", "DEMO-2", "DEMO-3", "DEMO-4"], refs
