@@ -17,7 +17,7 @@ from tests.cli.test_read_commands import CFG
 from tests.helpers import DEMO, ME, fake_browser, mk
 from tests.tui.test_app_layout import focus_pane, log_text, settle
 from tests.tui.test_board_mouse import at
-from tests.tui.test_board_render import OPS, lanes, wait_for
+from tests.tui.test_board_render import OPS, lanes, wait_for, wait_for_screen
 
 SITE = "https://example.atlassian.net/browse/"
 LINK_RE = re.compile(r"open_ref\('[A-Z][A-Z0-9_]+(-[0-9]+)?'\)")
@@ -50,7 +50,7 @@ async def open_preview(pilot, app):
     await settle(pilot)
     await app.run_action("focus_board")
     await pilot.press("enter")
-    await wait_for(pilot, lambda: isinstance(app.screen, PreviewScreen))
+    await wait_for_screen(pilot, app, PreviewScreen)
 
 
 def idle(app, urls, n):
@@ -155,9 +155,9 @@ async def test_preview_escape_returns_focus_to_board():
         await settle(pilot)
         assert focus_pane(app) == "console"
         await pilot.click(lanes(app)["DEMO"], offset=at(app, "DEMO", "│ Parent"), button=3)
-        await wait_for(pilot, lambda: isinstance(app.screen, ContextMenu))
+        await wait_for_screen(pilot, app, ContextMenu)
         await pilot.press("enter")  # "Preview" is highlighted first
-        await wait_for(pilot, lambda: isinstance(app.screen, PreviewScreen))
+        await wait_for_screen(pilot, app, PreviewScreen)
         await pilot.press("escape")
         await wait_for(pilot, lambda: not isinstance(app.screen, PreviewScreen))
         await settle(pilot)
@@ -170,7 +170,7 @@ async def test_context_menu_items_and_disabled(monkeypatch):
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await pilot.click(lanes(app)["DEMO"], offset=at(app, "DEMO", "│ Parent"), button=3)
-        await wait_for(pilot, lambda: isinstance(app.screen, ContextMenu))
+        await wait_for_screen(pilot, app, ContextMenu)
         menu = app.screen.query_one(OptionList)
         opts = [menu.get_option_at_index(i) for i in range(menu.option_count)]
         assert [str(o.prompt) for o in opts] == [
@@ -182,7 +182,7 @@ async def test_context_menu_items_and_disabled(monkeypatch):
         assert urls == [SITE + "DEMO-1"]
         assert "› open DEMO-1   (from board)" in log_text(app)
         await pilot.click(lanes(app)["DEMO"], offset=at(app, "DEMO", "│ Parent"), button=3)
-        await wait_for(pilot, lambda: isinstance(app.screen, ContextMenu))
+        await wait_for_screen(pilot, app, ContextMenu)
         await pilot.press("escape")
         await wait_for(pilot, lambda: not isinstance(app.screen, ContextMenu))
         assert urls == [SITE + "DEMO-1"]
@@ -221,7 +221,7 @@ async def test_m_opens_card_menu_from_keyboard(monkeypatch):
         await settle(pilot)
         await app.run_action("focus_board")
         await pilot.press("m")
-        await wait_for(pilot, lambda: isinstance(app.screen, ContextMenu))
+        await wait_for_screen(pilot, app, ContextMenu)
         menu = app.screen.query_one(OptionList)
         lane = lanes(app)["DEMO"]
         assert menu.region.y > lane.region.y  # next to the selected card, not the screen corner

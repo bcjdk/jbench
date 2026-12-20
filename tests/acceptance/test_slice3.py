@@ -15,7 +15,7 @@ from tests.helpers import ME, OTHER, mk
 from tests.services.test_capture import fm
 from tests.services.test_destination import TASK
 from tests.tui.test_app_layout import log_text, settle
-from tests.tui.test_board_render import lane_text, wait_for
+from tests.tui.test_board_render import lane_text, wait_for, wait_for_screen
 from tests.tui.test_capture import (
     board,
     creates,
@@ -122,7 +122,7 @@ async def test_ac8_missing_required_fields_one_dialog_summary_preserved():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await submit(pilot, app, 'add -p DEMO "Keep this summary"')
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press(*"core", "tab", "enter", "down", "enter", "ctrl+s")
         await wait_for(pilot, lambda: creates(fake_))
         assert len(creates(fake_)) == 1
@@ -156,7 +156,7 @@ async def test_ac8_repeated_rejection_stops_after_loop_guard():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await submit(pilot, app, 'add -p DEMO "Loop"')
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press(*"x", "enter")
         await wait_for(pilot, lambda: not app.query_one(Console).busy and not isinstance(app.screen, FieldsScreen))
         assert len(creates(fake_)) == 2 and "Approver note is invalid" in log_text(app)

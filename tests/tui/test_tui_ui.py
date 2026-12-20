@@ -16,7 +16,7 @@ from tests.cli.test_read_commands import CFG
 from tests.helpers import DEMO, ME, mk
 from tests.services.test_capture import fm
 from tests.tui.test_app_layout import log_text, settle
-from tests.tui.test_board_render import wait_for
+from tests.tui.test_board_render import wait_for, wait_for_screen
 
 OPTS = [AllowedValue(id="1", name="Alpha"), AllowedValue(id="2", name="Beta")]
 TEXT = FieldSpec(field_id="cf_t", name="Team", kind="text", required=True)
@@ -50,7 +50,7 @@ async def test_text_overlay_returns_typed_text():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_text("Name?"))
-        await wait_for(pilot, lambda: isinstance(app.screen, TextPromptScreen))
+        await wait_for_screen(pilot, app, TextPromptScreen)
         await pilot.press(*"hello", "enter")
         await wait_for(pilot, lambda: out)
         assert out == ["hello"]
@@ -61,11 +61,23 @@ async def test_text_overlay_secret_masks_and_esc_cancels():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_text("Token?", secret=True))
-        await wait_for(pilot, lambda: isinstance(app.screen, TextPromptScreen))
+        await wait_for_screen(pilot, app, TextPromptScreen)
         assert app.screen.query_one(Input).password
         await pilot.press("escape")
         await wait_for(pilot, lambda: out)
         assert isinstance(out[0], Cancelled)
+
+
+async def test_wait_for_screen_means_ready_for_the_first_key():
+    # app.screen switches on push, before the modal mounts and focuses its first field; a
+    # key pressed in that gap is lost (CI flake: "core" arrived as "ore").
+    app = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        start(app, TuiUi(app).ask_fields("DEMO", [TEXT, OPT], {}))
+        await wait_for_screen(pilot, app, FieldsScreen, poll=0)
+        await pilot.press("c")
+        await wait_for(pilot, lambda: app.screen.query_one("#f0", Input).value == "c", timeout=2)
 
 
 async def test_fields_overlay_returns_text_and_option():
@@ -73,7 +85,7 @@ async def test_fields_overlay_returns_text_and_option():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_fields("DEMO", [TEXT, OPT], {}))
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         assert "DEMO" in static_text(app)
         await pilot.press(*"core", "tab", "enter", "down", "enter", "ctrl+s")
         await wait_for(pilot, lambda: out)
@@ -85,7 +97,7 @@ async def test_fields_overlay_prefills_and_enter_on_last_submits():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_fields("DEMO", [DATE], {"cf_d": "2026-01-02"}))
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press("enter")
         await wait_for(pilot, lambda: out)
         assert out == [{"cf_d": "2026-01-02"}]
@@ -96,7 +108,7 @@ async def test_fields_overlay_bad_date_shows_error_and_stays():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_fields("DEMO", [DATE], {}))
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press(*"nope", "enter")
         await wait_for(pilot, lambda: "YYYY-MM-DD" in static_text(app))
         assert out == [] and isinstance(app.screen, FieldsScreen)
@@ -112,7 +124,7 @@ async def test_fields_overlay_esc_keeps_typed_values_in_place():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_fields("DEMO", [TEXT, DATE], values))
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press(*"core", "escape")
         await wait_for(pilot, lambda: out)
         assert isinstance(out[0], Cancelled)
@@ -126,7 +138,7 @@ async def test_fields_overlay_multi_and_labels():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         out = start(app, TuiUi(app).ask_fields("DEMO", [multi, labels], {"cf_m": ["2"]}))
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         assert app.screen.query_one(SelectionList).selected == ["2"]
         await pilot.press("tab", *"a b", "ctrl+s")
         await wait_for(pilot, lambda: out)
@@ -140,7 +152,7 @@ async def test_option_labels_render_literally():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         start(app, TuiUi(app).ask_fields("DEMO", [evil], {}))
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         assert "[b]Area[/b]" in static_text(app)
         await pilot.press("enter")  # open the dropdown
         await pilot.pause(0.1)
@@ -158,7 +170,7 @@ async def test_console_add_prompts_required_field_and_creates():
         await settle(pilot)
         app.query_one("#console-input").value = 'add -p DEMO "X"'
         await pilot.press("enter")
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press(*"core", "enter")
         await wait_for(pilot, lambda: fake.created)
         assert next(c for c in fake.calls if c[0] == "create_issue")[1]["customfield_1"] == "core"
@@ -180,7 +192,7 @@ async def test_console_esc_keeps_typed_value_for_next_add():
         for _ in range(2):
             app.query_one("#console-input").value = 'add -p DEMO "X"'
             await pilot.press("enter")
-            await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+            await wait_for_screen(pilot, app, FieldsScreen)
             if _ == 0:
                 await pilot.press(*"core", "escape")
                 await wait_for(pilot, lambda: not isinstance(app.screen, FieldsScreen))
@@ -197,7 +209,7 @@ async def test_ctrl_c_in_fields_overlay_cancels_command_and_closes_modal():
         base = len(app.screen_stack)
         app.query_one("#console-input").value = 'add -p DEMO "X"'
         await pilot.press("enter")
-        await wait_for(pilot, lambda: isinstance(app.screen, FieldsScreen))
+        await wait_for_screen(pilot, app, FieldsScreen)
         await pilot.press("ctrl+c")
         await wait_for(pilot, lambda: len(app.screen_stack) == base)
         assert not app.query_one(Console).busy and fake.created == []
