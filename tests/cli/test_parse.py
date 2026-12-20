@@ -24,6 +24,24 @@ def test_parse_help_no_output(args, capsys):
     assert out.out == "" and out.err == ""
 
 
+def _command_paths(group, prefix=()):
+    for name, cmd in group.commands.items():
+        yield (*prefix, name)
+        if hasattr(cmd, "commands"):
+            yield from _command_paths(cmd, (*prefix, name))
+
+
+def test_every_command_and_group_accepts_help(capsys):
+    from jbench.cli.commands import cli
+    paths = list(_command_paths(cli))
+    assert ("cache",) in paths and ("history", "clear") in paths
+    for path in paths:
+        p = parse_line([*path, "--help"])
+        assert p.request is None and "Usage" in p.help.text, path
+    out = capsys.readouterr()
+    assert out.out == "" and out.err == ""
+
+
 def test_parse_version():
     assert parse_line(["--version"]).request == VersionRequest()
 
