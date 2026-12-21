@@ -4,10 +4,10 @@ import asyncio
 import unicodedata
 from typing import NamedTuple
 
-from ..actionlog import ActionLog, new_op_id
+from ..actionlog import ActionLog, OpRecord, new_op_id
 from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError
-from ..links import issue_url, sanitize
+from ..links import ISSUE_RE, issue_url, sanitize
 from ..models import Issue, TransitionMeta
 from ..requests import StatusRequest
 from ..results import TransitionResult
@@ -442,3 +442,60 @@ async def _logged(log: ActionLog, op: str, state: str, **fields: object) -> bool
         return True
     except OSError:
         return False
+
+
+def _still_at_from(op: str, key: str, now: str) -> JbenchError:
+    return JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                       f'still in "{now}" — run jbench status {key} to choose again', op=op)
+
+
+async def reconcile_transition(op: OpRecord, *, ctx: AppContext, ui: Ui) -> TransitionResult:
+    """§6.5: settle a transition of unknown outcome by READING the issue; never resend. A new
+    status change happens only when the user picks one, through `TransitionService.change`
+    (which supersedes this op itself) and with no lock held here."""
+    f = op.fields
+    key, frm, to = f.get("key", ""), f.get("from", ""), f.get("to", "")
+    if not ISSUE_RE.fullmatch(key):
+        raise JbenchError(ExitCode.INTERNAL, "internal",
+                          f"operation {op.op} has no valid issue key in the action log")
+    if op.state == "acked":  # retrieval only
+        return await confirm_transition(ctx, op.op, key, frm, to, issue_id=None)
+    store, cfg = ctx.store, ctx.require_config()
+    adapter = await ctx.adapter()
+    log = await asyncio.to_thread(ctx.actionlog)
+    token = store.token() if store is not None else 0.0  # before the read
+    try:
+        issue = await adapter.get_issue(key)
+    except JbenchError as e:
+        if e.code in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
+            raise JbenchError(
+                ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
+                f"could not read {key}: {sanitize(e.message)}; the outcome of operation {op.op} "
+                f"stays unknown — run `jbench reconcile {op.op}` when you can view it",
+                op=op.op) from None
+        raise
+    place(ctx, token, issue)
+    now = sanitize(issue.status)
+    if now == frm and now != to:  # still where it was: nothing is known to have happened
+        if store is not None and op.op not in {m.op for m in store.marks().values()}:
+            store.set_mark(StatusMark(op=op.op, key=issue.key, state="unknown", to_status=to))
+        if ui.interactive and await ui.choose(
+                f"{issue.key} is still {now}. Change its status now?",
+                ["Choose from the current transitions", "Decide later"]) == 0:
+            return await TransitionService(ctx).change(StatusRequest(key=issue.key), ui)
+        raise _still_at_from(op.op, issue.key, now)
+    warnings: list[str] = []
+    if not await _logged(log, op.op, "observed", status=now):
+        warnings.append(f"could not mark {op.op} as observed in the action log")
+    if store is not None:
+        store.set_mark(StatusMark(op=op.op, key=issue.key, state="observed",
+                                  to_status=to, status=now))
+    res = TransitionResult(op=op.op, state="observed", key=issue.key,
+                           url=issue_url(cfg.site_host, issue.key), project=issue.project.key,
+                           from_status=sanitize(frm), to_status=sanitize(to), status=now,
+                           warnings=warnings)
+    if now != to and ui.interactive and await ui.choose(
+            f"{issue.key} is now {now}, not {sanitize(to)}. Change its status?",
+            ["Choose a new status", "Leave it"]) == 0:
+        return await TransitionService(ctx).change(StatusRequest(key=issue.key), ui)
+    return res

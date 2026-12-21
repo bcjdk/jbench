@@ -14,6 +14,7 @@ from ..requests import AddRequest, SubRequest
 from ..results import Message, Result, WriteResult
 from ..ui import Ui
 from .capture import MARKER, CaptureService, _append, confirm
+from .transition import reconcile_transition
 
 DELAYS: tuple[float, ...] = (0, 10, 10, 10)  # ~30 s for Jira's search index to catch up
 _PAGES = 2
@@ -35,10 +36,13 @@ async def run(op_id: str, ctx: AppContext, ui: Ui) -> Result:
     r = (await asyncio.to_thread(log.operations)).get(op_id)
     if r is None:
         raise JbenchError(ExitCode.NOT_FOUND, "not_found", f"no operation {op_id} in the action log")
-    if r.action != "create":
+    if r.action not in ("create", "transition"):
         raise JbenchError(ExitCode.USAGE, "usage",
-                          f"operation {op_id} is a {sanitize(r.action)} event, not a create")
+                          f"operation {op_id} is a {sanitize(r.action)} event, not a create "
+                          "or a status change")
     if r.state in ("sent", "unknown", "acked"):
+        if r.action == "transition":
+            return await reconcile_transition(r, ctx=ctx, ui=ui)
         return await reconcile(r, ctx=ctx, ui=ui)
     return Message(text=f"operation {op_id} is already {sanitize(r.state)} "
                         f"({sanitize(r.fields.get('key', '-'))})")
