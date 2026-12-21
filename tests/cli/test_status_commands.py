@@ -292,6 +292,57 @@ def test_sigint_during_close_after_confirmed_prints_result(capsys):
         "confirmed", "DEMO-1", "In Progress", "Done", "Done")
 
 
+def _interrupt_at_close(monkeypatch):
+    import jbench.cli.main as main_mod
+
+    async def boom(ctx):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(main_mod, "_close", boom)
+
+
+def _acked_fake():
+    f = fake()
+    orig = f.get_issue
+
+    async def get_issue(key):
+        if f.transitioned:
+            raise JbenchError(ExitCode.NETWORK, "network", "timed out")
+        return await orig(key)
+
+    f.get_issue = get_issue
+    return f
+
+
+def test_escaping_interrupt_after_confirmed_renders_human_and_json(capsys, monkeypatch):
+    _interrupt_at_close(monkeypatch)
+    assert main(["status", "DEMO-1", "Done"], mkctx(fake()), False, False) == 0
+    out = capsys.readouterr()
+    assert out.out.strip() == "DEMO-1  In Progress → Done" and out.err == ""
+    assert [ActionLog.parse(ln)["state"] for ln in log().lines(10)] == [
+        "sent", "acked", "confirmed"]
+    assert main(["status", "DEMO-1", "Done", "--json"], mkctx(fake())) == 0
+    out = capsys.readouterr()
+    assert out.err == "" and "\x1b" not in out.out
+    d = json.loads(out.out)
+    assert set(d) == {"op", "state", "key", "url", "project", "from", "to", "status"}
+    assert (d["state"], d["key"], d["from"], d["to"], d["status"]) == (
+        "confirmed", "DEMO-1", "In Progress", "Done", "Done")
+
+
+def test_escaping_interrupt_after_acked_renders_human_and_json_exit_12(capsys, monkeypatch):
+    _interrupt_at_close(monkeypatch)
+    assert main(["status", "DEMO-1", "Done"], mkctx(_acked_fake()), False, False) == 12
+    out = capsys.readouterr()
+    assert out.out.strip() == "DEMO-1  In Progress → Done (acked)" and out.err == ""
+    assert [ActionLog.parse(ln)["state"] for ln in log().lines(10)] == ["sent", "acked"]
+    assert main(["status", "DEMO-1", "Done", "--json"], mkctx(_acked_fake())) == 12
+    out = capsys.readouterr()
+    assert out.err == "" and "\x1b" not in out.out
+    d = json.loads(out.out)
+    assert (d["state"], d["key"], d["status"]) == ("acked", "DEMO-1", None)
+
+
 def test_status_acked_result_human_and_exit_12(capsys):
     f = fake()
     orig = f.get_issue
