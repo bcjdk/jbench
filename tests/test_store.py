@@ -4,7 +4,7 @@ import pytest
 
 from jbench.cache import Snapshot
 from jbench.results import IssueList
-from jbench.store import BoardStore
+from jbench.store import BoardStore, StatusMark
 from tests.helpers import mk
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -307,3 +307,92 @@ def test_remove_drops_record(store):
     store.apply_collection(1.0, run(mk(1)))
     store.remove("1")
     assert keys(store) == []
+
+
+def _mark(key="DEMO-1", state="sent", op="A", to_status="Done", status=None):
+    return StatusMark(op=op, key=key, state=state, to_status=to_status, status=status)
+
+
+def test_mark_set_drop_and_notify(store):
+    calls = []
+    store.subscribe(lambda: calls.append(1))
+    m = _mark("DEMO-1", "sent", op="A")
+    store.set_mark(m)
+    assert store.marks() == {"DEMO-1": m}
+    unknown = _mark("DEMO-1", "unknown", op="A")
+    store.set_mark(unknown)  # replaces by issue key
+    assert store.marks() == {"DEMO-1": unknown}
+    other = _mark("DEMO-2", "observed", op="B", status="Done")
+    store.set_mark(other)
+    assert store.marks() == {"DEMO-1": unknown, "DEMO-2": other}
+    store.drop_mark("DEMO-1")
+    store.drop_mark("missing")  # no mark: no notification
+    assert store.marks() == {"DEMO-2": other}
+    assert len(calls) == 4
+    view = store.marks()
+    view.clear()
+    assert store.marks() == {"DEMO-2": other}
+
+
+def test_complete_collection_drops_observed_marks_only(store):
+    store.set_mark(_mark("DEMO-1", "observed", op="A", status="Done"))
+    store.set_mark(_mark("DEMO-2", "unknown", op="B"))
+    store.set_mark(_mark("DEMO-3", "sent", op="C"))
+    store.set_mark(_mark("DEMO-4", "acked", op="D"))
+    store.apply_collection(1.0, run(mk(1), complete=False))
+    assert set(store.marks()) == {"DEMO-1", "DEMO-2", "DEMO-3", "DEMO-4"}
+    store.apply_collection(2.0, run(mk(1)))
+    assert set(store.marks()) == {"DEMO-2", "DEMO-3", "DEMO-4"}
+
+
+def test_observed_drop_by_collection_is_not_a_mark_change(store):
+    store.set_mark(_mark("DEMO-1", "observed", op="A", status="Done"))
+    token = store.token()
+    store.apply_collection(store.token(), run(mk(1)))
+    assert store.marks() == {}
+    assert store.recover_mark(token, _mark("DEMO-1", "unknown", op="B")) is True
+    assert store.marks()["DEMO-1"].op == "B"
+
+
+def test_recover_mark_installs_when_key_unchanged(store):
+    token = store.token()
+    m = _mark("DEMO-1", "unknown", op="A")
+    calls = []
+    store.subscribe(lambda: calls.append(1))
+    assert store.recover_mark(token, m) is True
+    assert store.marks() == {"DEMO-1": m} and calls == [1]
+    assert store.recover_mark(token, _mark("DEMO-1", "unknown", op="B")) is False
+    assert store.marks()["DEMO-1"].op == "A"
+
+
+def test_recover_mark_skips_newer_set(store):
+    token = store.token()
+    newer = _mark("DEMO-1", "acked", op="B")
+    store.set_mark(newer)
+    calls = []
+    store.subscribe(lambda: calls.append(1))
+    assert store.recover_mark(token, _mark("DEMO-1", "unknown", op="A")) is False
+    assert store.marks() == {"DEMO-1": newer} and calls == []
+
+
+def test_recover_mark_skips_newer_drop(store):
+    token = store.token()
+    store.drop_mark("DEMO-1")  # dismissing no mark still counts as a newer decision
+    assert store.recover_mark(token, _mark("DEMO-1", "unknown", op="A")) is False
+    assert store.marks() == {}
+    store.set_mark(_mark("DEMO-2", "sent", op="B"))
+    token = store.token()
+    store.drop_mark("DEMO-2")
+    assert store.recover_mark(token, _mark("DEMO-2", "unknown", op="C")) is False
+    assert store.marks() == {}
+
+
+def test_clear_drops_marks_and_pre_clear_recovery(store):
+    store.set_mark(_mark("DEMO-1", "unknown", op="A"))
+    token = store.token()
+    store.clear("blocked", "x")
+    assert store.marks() == {}
+    assert store.recover_mark(token, _mark("DEMO-1", "unknown", op="B")) is False
+    assert store.marks() == {}
+    store.clear("empty", None)
+    assert store.recover_mark(store.token(), _mark("DEMO-1", "unknown", op="C")) is True
