@@ -4,17 +4,18 @@ import threading
 from dataclasses import replace
 
 import pytest
+from rich.text import Text
 from textual.widgets import OptionList
 
 from jbench.actionlog import ActionLog, new_op_id
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
-from jbench.models import TransitionMeta
+from jbench.models import IssueRef, TransitionMeta
 from jbench.store import BoardStore, PendingOp, StatusMark
 from jbench.tui.app import JbenchApp
-from jbench.tui.board import Board
-from jbench.tui.board_model import reselect
+from jbench.tui.board import Board, render_lane
+from jbench.tui.board_model import ViewState, build_lanes, reselect
 from jbench.tui.capture import CaptureEditor
 from jbench.tui.console import Console, ConsoleInput
 from jbench.tui.help import HelpScreen
@@ -62,8 +63,11 @@ def column(app, key, c):
 
 
 def picker_labels(app) -> list[str]:
+    """Plain labels; every prompt must be a Text with no spans (never parsed as markup)."""
     ol = app.screen.query_one(OptionList)
-    return [str(ol.get_option_at_index(n).prompt) for n in range(ol.option_count)]
+    prompts = [ol.get_option_at_index(n).prompt for n in range(ol.option_count)]
+    assert all(isinstance(p, Text) and not p.spans for p in prompts)
+    return [p.plain for p in prompts]
 
 
 def posts(fake):
@@ -387,3 +391,22 @@ async def test_console_cancelled_acked_create_not_refilled():
         await settle(pilot)
         assert "details" in log_text(app).lower() or "accepted" in log_text(app).lower()
         assert app.query_one(ConsoleInput).value == ""
+
+
+@pytest.mark.parametrize("width", [120, 80])
+def test_recovery_hint_on_child_card_is_not_a_parent_link(width):
+    child = mk(5, "Child", assignee=ME).model_copy(update={
+        "issue_type": "Sub-task", "hierarchy_level": -1, "parent": IssueRef(key="DEMO-9", summary="Up")})
+
+    def clicks(marks):
+        lane = build_lanes([child], ViewState(), marks=marks)[0]
+        text = render_lane(lane, None, width, False)
+        return text.plain, [sp.style.meta["@click"] for sp in text.spans
+                            if not isinstance(sp.style, str) and "@click" in sp.style.meta]
+    plain, links = clicks({})
+    assert "Sub-task of DEMO-9" in plain
+    assert any("DEMO-9" in str(c) for c in links)  # control: an unmarked child links its parent
+    mark = StatusMark(op=new_op_id(), key="DEMO-5", state="unknown", to_status="Done")
+    plain, links = clicks({"DEMO-5": mark})
+    assert "r reconcile" in plain and "Sub-task of" not in plain
+    assert not any("DEMO-9" in str(c) for c in links)

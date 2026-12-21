@@ -187,7 +187,9 @@ def _postit(card: CardModel, width: int, selected: bool, sel: Style,
     link = _issue_link(card.issue.key)
     k0 = 3 + 2 * selected
     bottom = _bottom(card, width)
-    parent = card.issue.parent.key if card.parent_label and not card.flagged and card.issue.parent else None
+    hint = card.mark is not None and card.mark.state == "unknown"  # `_bottom` shows the recovery hint
+    parent = (card.issue.parent.key
+              if card.parent_label and not card.flagged and not hint and card.issue.parent else None)
     plink = _issue_link(parent)
     last = _row(_edge("└", bottom, "┘", width), width, iid, style, ((3, 3 + len(bottom), plink),))
     if plink is not None and parent and not selected and (at := bottom.rfind(sanitize(parent))) >= 0:
