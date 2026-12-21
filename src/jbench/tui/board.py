@@ -20,7 +20,7 @@ from jbench.errors import ExitCode, JbenchError
 from jbench.links import ISSUE_RE, PROJECT_RE, click_style, fit, is_ref, sanitize
 from jbench.models import Issue
 from jbench.results import WriteResult
-from jbench.store import BoardStore, PendingOp
+from jbench.store import BoardStore, PendingOp, StatusMark
 from jbench.tui.board_model import (
     COLUMNS,
     VISIBLE_ROWS,
@@ -87,17 +87,46 @@ def _row(content: str, width: int, issue_id: str | None, style: Style | str = ""
 _COLUMN_STATUS = ("to do", "in progress", "done")  # a status named like its column needs no badge
 
 
+def mark_badge(card: CardModel) -> tuple[str, str] | None:
+    """(label, role) of the card's status mark (T8). The label never relies on colour."""
+    m = card.mark
+    if m is None:
+        return None
+    to = sanitize(m.to_status)
+    if m.state == "sent":
+        return f"◌ → {to}", "pending"
+    if m.state == "unknown":
+        return f"? → {to}", "uncertain"
+    if m.state == "acked":
+        return f"→ {to} unconfirmed", "uncertain"
+    return f"≈ {sanitize(m.status or m.to_status)}", "muted"
+
+
 def status_badge(card: CardModel) -> str | None:
-    """The card's real Jira status when it is not simply its column's name (e.g. `Review/QA`
-    in IN PROGRESS). Flagged cards already show `⚠ status` on their bottom edge."""
+    """The card's mark when it has one, else its real Jira status when that is not simply its
+    column's name (e.g. `Review/QA` in IN PROGRESS). Flagged cards already show `⚠ status` on
+    their bottom edge."""
+    if (m := mark_badge(card)) is not None:
+        return m[0]
     if card.flagged:
         return None
     s = sanitize(card.issue.status).strip()
     return s if s and s.casefold() != _COLUMN_STATUS[card.column] else None
 
 
-def _bottom(card: CardModel) -> str:
+def _badge_style(card: CardModel, roles: dict[str, Style]) -> Style | None:
+    m = mark_badge(card)
+    return roles.get(m[1]) if m else roles.get("status")
+
+
+_MARK_HINTS = ("r reconcile · x dismiss", "r reconcile · x", "r · x")
+
+
+def _bottom(card: CardModel, width: int = 0) -> str:
     i = card.issue
+    if card.mark is not None and card.mark.state == "unknown":
+        # the longest hint that fits, so the key and `r` stay readable on a narrow column
+        return next((h for h in _MARK_HINTS if cell_len(h) <= width - 4), _MARK_HINTS[-1])
     if card.flagged:
         return f"⚠ {sanitize(i.status)}"
     if card.parent_label:
@@ -157,7 +186,7 @@ def _postit(card: CardModel, width: int, selected: bool, sel: Style,
     style = sel if selected else Style()
     link = _issue_link(card.issue.key)
     k0 = 3 + 2 * selected
-    bottom = _bottom(card)
+    bottom = _bottom(card, width)
     parent = card.issue.parent.key if card.parent_label and not card.flagged and card.issue.parent else None
     plink = _issue_link(parent)
     last = _row(_edge("└", bottom, "┘", width), width, iid, style, ((3, 3 + len(bottom), plink),))
@@ -169,7 +198,7 @@ def _postit(card: CardModel, width: int, selected: bool, sel: Style,
         last.stylize(roles.get(_PRIORITY_ROLE[prio], Style()), at, at + len(sanitize(prio)))
     top_spans: tuple[Span, ...] = ((k0, k0 + len(key), _keyed(link, roles, selected)),)
     if badge_at and not selected:
-        top_spans += ((badge_at[0], badge_at[0] + badge_at[1], roles.get("status")),)
+        top_spans += ((badge_at[0], badge_at[0] + badge_at[1], _badge_style(card, roles)),)
     return [
         _row(top, width, iid, style, top_spans),
         *[_row(f"│ {fit(c, inner)} │", width, iid, style,
@@ -203,7 +232,7 @@ def _compact(card: CardModel, width: int, selected: bool, sel: Style,
         spans.append((pos, min(pos + len(text), len(left)), style))
         pos += len(text)
     if b:
-        spans.append((len(left) + 2, len(left) + 2 + len(b), None if selected else roles.get("status")))
+        spans.append((len(left) + 2, len(left) + 2 + len(b), None if selected else _badge_style(card, roles)))
         left += "  " + b
     return [_row(left, width, i.id, sel if selected else Style(), tuple(spans))]
 
@@ -385,8 +414,9 @@ class Board(VerticalScroll, can_focus=True):
         Binding("R", "refresh_board", "Refresh", show=False),
         Binding("n", "new_task", "New task in lane", show=False),
         Binding("N", "new_child", "New child of card", show=False),
-        Binding("r", "recover", "Recover pending card", show=False),
-        Binding("x", "dismiss", "Dismiss pending card", show=False),
+        Binding("s", "status", "Change status", show=False),
+        Binding("r", "recover", "Reconcile pending/marked card", show=False),
+        Binding("x", "dismiss", "Dismiss pending/marked card", show=False),
     ]
     DEFAULT_CSS = """
     Board { height: 1fr; layers: default capture; }
@@ -483,7 +513,7 @@ class Board(VerticalScroll, can_focus=True):
         fallback = self.selection
         view = self.view
         for _ in range(2):
-            lanes = build_lanes(self.store.issues(), view, self.store.pending())
+            lanes = build_lanes(self.store.issues(), view, self.store.pending(), marks=self.store.marks())
             sel = next((Selection(li, 0, 0, pending=pi) for li, la in enumerate(lanes)
                         if old_op and not la.collapsed
                         for pi, p in enumerate(la.pending) if p.op == old_op.op), None)
@@ -753,7 +783,9 @@ class Board(VerticalScroll, can_focus=True):
             self._open_lane(self._lanes[self.selection.lane].project.key)
 
     def action_new_child(self) -> None:
-        issue = self.selected_issue()
+        self._new_child(self.selected_issue())
+
+    def _new_child(self, issue: Issue | None) -> None:
         if issue is None or not ISSUE_RE.fullmatch(issue.key):
             return
         if issue.hierarchy_level == -1:
@@ -761,11 +793,43 @@ class Board(VerticalScroll, can_focus=True):
             return
         self._open(f"card:{issue.key}")
 
+    def action_status(self) -> None:
+        if self.selected_pending() is not None:
+            self.notify("not created yet", severity="warning")
+            return
+        self._status(self.selected_issue())
+
+    def _status(self, issue: Issue | None) -> None:
+        """Run the console's `status KEY` (the picker comes from Jira's transitions)."""
+        if issue is None or not ISSUE_RE.fullmatch(issue.key):
+            return
+        if not self.run_line(shlex.join(["status", issue.key])):
+            self.notify(BUSY_NOTE, severity="warning")
+
+    def request_status(self, issue_id: str) -> None:
+        """Card menu: `Change status…` on the clicked card."""
+        self._status(self.store.get(issue_id))
+
+    def request_child(self, issue_id: str) -> None:
+        """Card menu: `New subtask…` on the clicked card (same as `N`)."""
+        self._new_child(self.store.get(issue_id))
+
     @staticmethod
     def _draft_key(p: PendingOp) -> str:
         return f"card:{p.parent_key}" if p.parent_key else f"lane:{p.project_key}"
 
+    def _selected_mark(self) -> StatusMark | None:
+        i = self.selected_issue() if self.selected_pending() is None else None
+        return self.store.marks().get(i.key) if i is not None else None
+
     def action_recover(self) -> None:
+        if (m := self._selected_mark()) is not None:
+            if m.state in ("unknown", "acked"):
+                if not self.run_line(shlex.join(["reconcile", m.op])):
+                    self.notify(BUSY_NOTE, severity="warning")
+            elif m.state == "sent":
+                self.notify("still changing — wait for the outcome", severity="information")
+            return
         p = self.selected_pending()
         if p is None:
             return
@@ -780,7 +844,12 @@ class Board(VerticalScroll, can_focus=True):
             self.notify("still creating — wait for the outcome", severity="information")
 
     def action_dismiss(self) -> None:
-        """Hide the card; the operation stays in the action log and `log pending`."""
+        """Hide the card's pending state or mark; the operation stays in the action log and
+        `log pending`."""
+        if (m := self._selected_mark()) is not None:
+            if m.state != "sent":
+                self.store.drop_mark(m.key)
+            return
         p = self.selected_pending()
         if p is not None and p.state != "sent":
             self.store.drop_pending(p.op)

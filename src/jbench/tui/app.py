@@ -22,7 +22,7 @@ from ..executor import apply_context, default_executor
 from ..links import ISSUE_RE, PROJECT_RE, sanitize
 from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
 from ..results import ContextInfo, Message
-from ..store import BoardStore, PendingOp
+from ..store import BoardStore, PendingOp, StatusMark
 from .board import Board
 from .board_model import ViewState
 from .console import BUSY, Console, ConsoleInput
@@ -402,10 +402,11 @@ class JbenchApp(App):
         return True
 
     async def _recover(self) -> None:
-        """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create) become `?`
-        cards and one console notice; nothing is ever resent."""
+        """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create or mid-status
+        change) become `?` cards/marks and one console notice; nothing is ever resent."""
         if self.ctx.config_or_none() is None:
             return  # not initialised: there is no action log
+        token = self.store.token()  # before the read: a newer status change always wins
         try:
             log = await asyncio.to_thread(self.ctx.actionlog)
             ops = await asyncio.to_thread(log.unresolved)
@@ -414,7 +415,7 @@ class JbenchApp(App):
             return
         if not ops:
             return
-        n = len(ops)
+        n = len(ops)  # skipped ops count too: `log pending` lists them
         self.query_one(Console).log_line(
             f"{n} operation{' has' if n == 1 else 's have'} an unknown outcome — "
             "log pending · reconcile OP")
@@ -426,6 +427,11 @@ class JbenchApp(App):
                 self.store.set_pending(PendingOp(
                     op=r.op, project_key=proj, summary=f.get("summary", ""),
                     parent_key=parent if ISSUE_RE.fullmatch(parent) else None, state="unknown"))
+        for r in reversed(ops):  # newest first: it takes the key, older ops of the key are blocked
+            f = r.fields
+            if r.action == "transition" and ISSUE_RE.fullmatch(f.get("key", "")):
+                self.store.recover_mark(token, StatusMark(
+                    op=r.op, key=f["key"], state="unknown", to_status=sanitize(f.get("to", ""))))
 
     def _open(self, ref: str) -> None:
         """Board, preview, menu and console-output opens all run `open REF` through the console
@@ -456,6 +462,10 @@ class JbenchApp(App):
                 self._preview(iid)
             elif choice == "open" and (issue := self.store.get(iid)) is not None:
                 self._open(issue.key)
+            elif choice == "status":
+                self.query_one(Board).request_status(iid)
+            elif choice == "child":
+                self.query_one(Board).request_child(iid)
         self.push_screen(ContextMenu(iid, (message.screen_x, message.screen_y)), callback=chosen)
 
     def on_board_refresh_requested(self, message: Board.RefreshRequested) -> None:

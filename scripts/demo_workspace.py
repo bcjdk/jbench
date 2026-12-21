@@ -14,7 +14,7 @@ from jbench.cache import Snapshot
 from jbench.config import Config
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
-from jbench.models import Issue, IssueRef, Project
+from jbench.models import Issue, IssueRef, Project, TransitionMeta
 from jbench.results import IssueList
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
@@ -24,6 +24,14 @@ ACCOUNT = "557058:00000000-0000-0000-0000-0000000000aa"
 OUT = Path(__file__).resolve().parent.parent / "docs" / "screenshots"
 CJK = "模拟服务路由验证任务"
 CATS = [("To Do", "new"), ("In Progress", "indeterminate"), ("Done", "done"), ("Blocked-ish", "unknown")]
+# What `s` offers in the demo (a copy of the test workflow; the demo never imports test code).
+WORKFLOW = {
+    "To Do": [TransitionMeta(id="11", name="Start", to_status="In Progress", to_category="indeterminate")],
+    "In Progress": [
+        TransitionMeta(id="41", name="Close", to_status="Done", to_category="done"),
+        TransitionMeta(id="21", name="Back to To Do", to_status="To Do", to_category="new"),
+    ],
+}
 PRIOS = ["Highest", "High", "Medium", "Low", None]
 
 
@@ -49,7 +57,8 @@ def dataset(n_issues: int = 200, n_projects: int = 30) -> FakeJira:
     issues[60] = issues[60].model_copy(update={"issue_type": "Sub-task", "hierarchy_level": -1,
                                                "parent": IssueRef(key=issues[30].key)})
     assert issues[30].project == p0
-    return FakeJira(issues, projects, account_id=ACCOUNT, page_size=100)
+    return FakeJira(issues, projects, account_id=ACCOUNT, page_size=100,
+                    workflow=WORKFLOW)
 
 
 README_ISSUES = [  # (key, summary, status, category, priority, type, parent)
@@ -84,7 +93,8 @@ def readme_dataset() -> FakeJira:
             creator_account_id=ACCOUNT, priority=prio,
             parent=IssueRef(key=parent, summary=PARENTS[parent]) if parent else None,
             updated=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=100 - n)))
-    return FakeJira(issues, list(projects.values()), account_id=ACCOUNT, page_size=100)
+    return FakeJira(issues, list(projects.values()), account_id=ACCOUNT, page_size=100,
+                    workflow=WORKFLOW)
 
 
 def build() -> JbenchApp:
