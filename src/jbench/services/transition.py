@@ -309,21 +309,17 @@ class TransitionService:
     async def _settle(self, st: _Run, log: ActionLog, issue: Issue, keys: set[str]) -> list[str]:
         """T5: resolve earlier unresolved transitions of this issue from the fresh read; return the
         ones still at their from-status (superseded once the new op is sent)."""
-        store, now = self.ctx.store, sanitize(issue.status)
+        ctx, now = self.ctx, sanitize(issue.status)
         superseded: list[str] = []
         for r in await asyncio.to_thread(log.unresolved):
             f = r.fields
             if r.action != "transition" or f.get("key") not in keys:
                 continue
             if now != f.get("from") or now == f.get("to"):
-                if not await _logged(log, r.op, "observed", status=now):
+                if not await _observe(ctx, log, r.op, issue.key, f.get("to", ""), now):
                     st.warnings.append(f"could not mark {r.op} as observed in the action log")
                     continue
                 st.notes.append(f"earlier change {r.op}: now {now}")
-                mark = store.marks().get(issue.key) if store is not None else None
-                if mark is not None and mark.op == r.op:
-                    store.set_mark(StatusMark(op=r.op, key=issue.key, state="observed",
-                                              to_status=f.get("to", ""), status=now))
             else:
                 superseded.append(r.op)
         return superseded
@@ -444,6 +440,31 @@ async def _logged(log: ActionLog, op: str, state: str, **fields: object) -> bool
         return False
 
 
+def _mark_observed(ctx: AppContext, op: str, key: str, to: str, now: str, *,
+                   force: bool = False) -> None:
+    """T8 `≈ now`. Also a decision for the key, so a delayed startup recovery cannot install an
+    older `?` mark after this. Another op's newer mark is left alone unless `force`."""
+    store = ctx.store
+    if store is None:
+        return
+    cur = store.marks().get(key)
+    if force or cur is None or cur.op == op:
+        store.set_mark(StatusMark(op=op, key=key, state="observed", to_status=to, status=now))
+
+
+async def _observe(ctx: AppContext, log: ActionLog, op: str, key: str, to: str, now: str) -> bool:
+    """Log `observed`, then settle the board mark; a cancel after the line is durable still
+    settles the board before propagating. False: the line could not be written."""
+    try:
+        ok = await _logged(log, op, "observed", status=now)
+    except asyncio.CancelledError:
+        _mark_observed(ctx, op, key, to, now)
+        raise
+    if ok:
+        _mark_observed(ctx, op, key, to, now)
+    return ok
+
+
 def _still_at_from(op: str, key: str, now: str) -> JbenchError:
     return JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
                        f'still in "{now}" — run jbench status {key} to choose again', op=op)
@@ -485,11 +506,14 @@ async def reconcile_transition(op: OpRecord, *, ctx: AppContext, ui: Ui) -> Tran
             return await TransitionService(ctx).change(StatusRequest(key=issue.key), ui)
         raise _still_at_from(op.op, issue.key, now)
     warnings: list[str] = []
-    if not await _logged(log, op.op, "observed", status=now):
+    try:
+        logged = await _logged(log, op.op, "observed", status=now)
+    except asyncio.CancelledError:  # the line is durable: settle the board, then let go
+        _mark_observed(ctx, op.op, issue.key, to, now, force=True)
+        raise
+    if not logged:
         warnings.append(f"could not mark {op.op} as observed in the action log")
-    if store is not None:
-        store.set_mark(StatusMark(op=op.op, key=issue.key, state="observed",
-                                  to_status=to, status=now))
+    _mark_observed(ctx, op.op, issue.key, to, now, force=True)
     res = TransitionResult(op=op.op, state="observed", key=issue.key,
                            url=issue_url(cfg.site_host, issue.key), project=issue.project.key,
                            from_status=sanitize(frm), to_status=sanitize(to), status=now,

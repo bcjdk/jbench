@@ -24,7 +24,7 @@ When stdin or stdout is not a terminal, or `--no-input` is given, jbench SHALL n
 - **THEN** it exits 3 without prompting and nothing is created
 
 ### Requirement: Output streams
-Result data SHALL go to stdout and diagnostics to stderr. With `--json`, errors SHALL be a JSON object on stderr containing `code`, `category` and `message`, and write commands SHALL return `op`, `state`, `key`, `url`, `project` and `assignee`; status changes (`status`, `done`) SHALL return `op`, `state`, `key`, `url`, `project`, `from`, `to` and `status`.
+Result data SHALL go to stdout and diagnostics to stderr. With `--json`, errors SHALL be a JSON object on stderr containing `code`, `category` and `message`, and create commands SHALL return `op`, `state`, `key`, `url`, `project` and `assignee`; status changes (`status`, `done`) SHALL return `op`, `state`, `key`, `url`, `project`, `from`, `to` and `status`.
 
 #### Scenario: JSON error
 - **WHEN** `jbench show NOPE-1 --json` fails with not found

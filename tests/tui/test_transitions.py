@@ -172,6 +172,34 @@ async def test_recovery_does_not_overwrite_newer_mark(monkeypatch, outcome):
         await wait_for(pilot, lambda: f"› reconcile {b.op}   (from board)" in log_text(app))
 
 
+async def test_recovery_does_not_resurrect_observed_op(monkeypatch):
+    app, ctx, fake, store = make()
+    a = log_transition(ctx)  # earlier run's op A on DEMO-1
+    fake.move("DEMO-1", "Done", "done")  # Jira did apply it; no transitions remain
+    entered, release, first = threading.Event(), threading.Event(), [True]
+    real = ActionLog.unresolved
+
+    def held(self):
+        got = real(self)
+        if first[0]:
+            first[0] = False
+            entered.set()
+            release.wait(10)
+        return got
+    monkeypatch.setattr(ActionLog, "unresolved", held)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        assert await asyncio.to_thread(entered.wait, 10)
+        console = app.query_one(Console)
+        await type_in_console(pilot, app, "status DEMO-1 Close")  # observes A, exits 6, no send
+        await wait_for(pilot, lambda: not console.busy and ActionLog.operations(ctx.actionlog())[a].state == "observed")
+        assert posts(fake) == []
+        release.set()
+        await wait_for(pilot, lambda: "unknown outcome" in log_text(app))
+        await settle(pilot)
+        assert store.marks()["DEMO-1"].state == "observed"
+
+
 async def test_in_flight_mark_then_confirmed():
     app, _, fake, store = make()
     async with app.run_test(size=(120, 40)) as pilot:

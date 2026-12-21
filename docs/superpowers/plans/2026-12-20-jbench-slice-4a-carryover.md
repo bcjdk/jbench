@@ -173,7 +173,10 @@ cancelled re-offered picker; unknown → exit 10.
 - **Live verification before any release-note claim:** a human-approved live check
   must move V14, V32–V34 (transitions) from `assumed` to `verified-live` for an
   explicitly approved site, project, issue and transition. The slice-3 capture rows
-  V09, V10, V13, V26–V30 still await the same kind of approved live check.
+  V10, V13, V27–V30 still await the same kind of approved live check. V09 and V26
+  are `verified-live` only for what the register records (V09: creates with
+  `properties` succeeded; V26: issue types and fields were read, required-field
+  prompts were not exercised).
 - **README screenshots:** regenerate when the default board look or a shown screen
   changes (see above); the demo workflow in `scripts/demo_workspace.py` already has
   Start/Close/Back to To Do for `s`.

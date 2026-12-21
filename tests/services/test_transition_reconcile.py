@@ -1,5 +1,4 @@
-import tempfile
-from pathlib import Path
+import asyncio
 
 import pytest
 
@@ -128,19 +127,19 @@ async def test_read_failure_leaves_card_untouched_exit_10(w):
     assert w.store.get("123").status == "In Progress"
 
 
-async def test_never_auto_retried(w):
-    for status, cat, ui in [("Done", "done", None), ("In Progress", "indeterminate", None),
+async def test_never_auto_retried(w, tmp_path):
+    for n, (status, cat, ui) in enumerate([("Done", "done", None), ("In Progress", "indeterminate", None),
                             ("To Do", "new", None),
                             ("In Progress", "indeterminate", ScriptedUi(interactive=True, choices=[1])),
-                            ("To Do", "new", ScriptedUi(interactive=True, choices=[1]))]:
-        w = W(Path(tempfile.mkdtemp()), status=status, cat=cat)
+                            ("To Do", "new", ScriptedUi(interactive=True, choices=[1]))]):
+        w = W(tmp_path / str(n), status=status, cat=cat)
         sent(w, state="unknown", reason="timeout")
         try:
             await go(w, ui)
         except JbenchError:
             pass
         assert w.fake.transitioned == [], status
-    w = W(Path(tempfile.mkdtemp()), status="Done", cat="done")
+    w = W(tmp_path / "acked", status="Done", cat="done")
     sent(w, state="acked")
     await go(w)
     assert w.fake.transitioned == []
@@ -189,3 +188,22 @@ async def test_still_at_from_refreshes_card(w):
     await fails(w)
     assert w.store.get("123").summary == "fresh"
     assert w.store.marks() == {} or w.store.marks()[KEY].state == "unknown"
+
+
+async def test_cancel_after_durable_observed_settles_mark(w, monkeypatch):
+    from jbench.services import transition as tmod
+    w = w(store=True)
+    sent(w, state="unknown", reason="timeout")
+    w.fake.move(KEY, "Done", "done")
+    w.store.set_mark(tmod.StatusMark(op=OP_X, key=KEY, state="unknown", to_status="Done"))
+    real = tmod._append
+
+    async def append(log, op, state, **kw):
+        await real(log, op, state, **kw)
+        if state == "observed":
+            raise asyncio.CancelledError()
+    monkeypatch.setattr(tmod, "_append", append)
+    with pytest.raises(asyncio.CancelledError):
+        await go(w)
+    assert w.log.operations()[OP_X].state == "observed"
+    assert w.store.marks()[KEY].state == "observed"

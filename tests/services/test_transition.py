@@ -691,3 +691,33 @@ async def test_cancel_during_acked_inaccessible_append_drops_mark(w, monkeypatch
     r = await w.change("Close")
     assert r.state == "acked-inaccessible"
     assert w.states() == ["sent", "acked", "acked-inaccessible"] and w.store.marks() == {}
+
+
+# ---- final fix wave
+
+async def test_settle_cancel_after_durable_observed_settles_mark(w, monkeypatch):
+    w = w(store=True)
+    old_op(w, frm="To Do", to="In Progress", tid="11")
+    w.store.set_mark(tmod.StatusMark(op=OP_X, key=KEY, state="unknown", to_status="In Progress"))
+    real = tmod._append
+
+    async def append(log, op, state, **kw):
+        await real(log, op, state, **kw)
+        if state == "observed":
+            raise asyncio.CancelledError()
+    monkeypatch.setattr(tmod, "_append", append)
+    with pytest.raises(asyncio.CancelledError):
+        await w.change("Close")
+    assert w.log.operations()[OP_X].state == "observed"
+    assert w.store.marks()[KEY].state == "observed" and w.posts() == []
+
+
+async def test_settle_observed_without_mark_blocks_older_recovery(w):
+    w = w(status="Done", cat="done", store=True)
+    old_op(w, frm="In Progress", to="Done")
+    token = w.store.token()  # a delayed startup recovery took its token before this
+    e = await w.fail("Close")  # no transitions left: exit 6, nothing sent
+    assert e.code == ExitCode.NOT_FOUND and w.log.operations()[OP_X].state == "observed"
+    assert w.store.recover_mark(token, tmod.StatusMark(
+        op=OP_X, key=KEY, state="unknown", to_status="Done")) is False
+    assert w.store.marks()[KEY].state == "observed"
