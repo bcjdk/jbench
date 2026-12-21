@@ -25,6 +25,7 @@ from .requests import (
     ReconcileRequest,
     SearchRequest,
     ShowRequest,
+    StatusRequest,
     SubRequest,
     VersionRequest,
 )
@@ -166,6 +167,11 @@ async def _capture(req: AddRequest | SubRequest, ctx: AppContext, ui: Ui) -> Res
     return await CaptureService(ctx).create(req, ui)
 
 
+async def _status(req: StatusRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.transition import TransitionService
+    return await TransitionService(ctx).change(req, ui)
+
+
 async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.logout import logout
     return await logout(req, ctx, ui)
@@ -229,5 +235,6 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(LogoutRequest, _logout)
     ex.register(AddRequest, _capture)
     ex.register(SubRequest, _capture)
+    ex.register(StatusRequest, _status)
     ex.register(ContextRequest, _context)
     return ex
