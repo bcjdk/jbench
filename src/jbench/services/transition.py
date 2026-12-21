@@ -94,16 +94,20 @@ def _card_id(store, key: str) -> str | None:
 async def confirm_transition(ctx: AppContext, op: str, key: str, from_status: str, to_status: str,
                              issue_id: str | None = None) -> TransitionResult:
     """Move an acknowledged transition to confirmed / acked-inaccessible. Never takes write_lock;
-    a cancellation propagates (the caller knows the op was acknowledged)."""
+    a cancellation before the confirmed line is durable propagates (the caller knows the op was
+    acknowledged); one during it still returns the confirmed result."""
     store = ctx.store
     cfg = ctx.require_config()
     adapter = await ctx.adapter()
     log = await asyncio.to_thread(ctx.actionlog)
-    token = 0.0
+    token = ack_at = 0.0
+    on_board = False
     if store is not None:
         issue_id = issue_id or _card_id(store, key)
+        on_board = issue_id is not None and store.get(issue_id) is not None
+        ack_at = store.token()  # older than the read token, so place() accepts the read
         if issue_id:
-            store.note_ack(issue_id)  # before the token, so the re-read is accepted
+            store.note_ack(issue_id, at=ack_at)
         token = store.token()
     res = TransitionResult(op=op, state="acked", key=key, url=issue_url(cfg.site_host, key),
                            project=key.rsplit("-", 1)[0], from_status=sanitize(from_status),
@@ -115,6 +119,8 @@ async def confirm_transition(ctx: AppContext, op: str, key: str, from_status: st
             res.notes.append(f"{key} was changed, but you cannot view it in Jira")
             if await _logged(log, op, "acked-inaccessible"):
                 res.state = "acked-inaccessible"
+                if store is not None:
+                    store.drop_mark(key)  # final: nothing to recover
             else:
                 res.warnings.append(f"{key} was changed; the action log could not be updated")
         else:
@@ -122,13 +128,14 @@ async def confirm_transition(ctx: AppContext, op: str, key: str, from_status: st
                                 f"{sanitize(e.message)} — do not change it again")
         return res
     if store is not None and issue.id != issue_id:
-        store.note_ack(issue.id, at=None)
+        store.note_ack(issue.id, at=ack_at)
     logged = False
     try:
         logged = await _logged(log, op, "confirmed", status=issue.status)
-    except asyncio.CancelledError:  # the line landed: finish the board before letting go
-        _settle_board(ctx, token, issue, key, confirmed=True)
-        raise
+    except asyncio.CancelledError:
+        # The shielded append finished, so the confirmation is durable and nothing awaits below:
+        # finish the result instead of reporting missing details.
+        logged = True
     res.project, res.status = issue.project.key, sanitize(issue.status)
     if not logged:
         res.warnings.append(f"{key} was changed; the action log could not be updated")
@@ -137,7 +144,7 @@ async def confirm_transition(ctx: AppContext, op: str, key: str, from_status: st
     res.state = "confirmed"
     if issue.status != to_status:
         res.notes.append(f"Jira moved it on to {res.status}")
-    if issue.assignee_account_id != cfg.account_id:
+    if on_board and issue.assignee_account_id != cfg.account_id:
         res.notes.append(f"{key} is now unassigned" if issue.assignee_account_id is None else
                          f"{key} is now assigned to someone else, so it left your board")
     _settle_board(ctx, token, issue, key, confirmed=True)
@@ -167,6 +174,14 @@ def _cancel_error(st: _Run) -> JbenchError | None:
     return _unknown(last.op)
 
 
+def _warned(e: JbenchError, st: _Run) -> JbenchError:
+    """Error rendering shows only the message, so warnings that cannot ride a result go there."""
+    if st.warnings:
+        e.message = f"{e.message} ({'; '.join(st.warnings)})"
+        e.args = (e.message,)
+    return e
+
+
 def _no_such(key: str, req: StatusRequest, ts: list[TransitionMeta]) -> JbenchError:
     if not ts:
         msg = (f"no transitions are available to you for {key} (it may be at the end of its "
@@ -191,7 +206,9 @@ class TransitionService:
             err = _cancel_error(st)
             if err is None:
                 raise
-            raise err from None
+            raise _warned(err, st) from None
+        except JbenchError as e:
+            raise _warned(e, st) from None
 
     async def _change(self, req: StatusRequest, ui: Ui, st: _Run) -> TransitionResult:
         ctx = self.ctx

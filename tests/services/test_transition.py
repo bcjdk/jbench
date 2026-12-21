@@ -601,3 +601,73 @@ async def test_old_op_kept_when_new_outcome_line_cannot_be_written(w, monkeypatc
     e = await w.fail("Close")
     assert e.code == ExitCode.UNKNOWN_OUTCOME
     assert "abandoned" not in w.states() and w.store.marks()[KEY].state == "unknown"
+
+
+# ---- fix round 1
+
+async def test_confirm_helper_without_card_places_issue_assigned_to_me(w):
+    w = w(store=True)
+    w.store.remove("123")
+    w.fake.move(KEY, "Done", "done")
+    r = await tmod.confirm_transition(w.ctx, OP_X, KEY, "In Progress", "Done")
+    assert r.state == "confirmed" and w.store.get("123").status == "Done"
+    assert w.store.marks() == {}
+
+
+async def test_acked_inaccessible_drops_the_mark(w):
+    w = w(store=True)
+
+    async def fail():
+        raise JbenchError(ExitCode.PERMISSION, "permission_denied", "no")
+    w.after_post(fail)
+    r = await w.change("Close")
+    assert r.state == "acked-inaccessible" and w.store.marks() == {}
+
+
+@pytest.mark.parametrize("who", [None, OTHER])
+async def test_never_on_board_gets_no_ownership_note(w, who):
+    w = w(store=True)
+    w.store.remove("123")
+    w.fake.post_functions["41"] = {"assignee_account_id": who}
+    r = await w.change("Close")
+    assert r.state == "confirmed" and w.store.get("123") is None
+    assert not any("board" in n or "unassigned" in n for n in r.notes)
+
+
+async def test_unassigned_card_leaving_board_is_noted(w):
+    w = w(store=True)
+    w.fake.post_functions["41"] = {"assignee_account_id": None}
+    r = await w.change("Close")
+    assert "DEMO-123 is now unassigned" in r.notes and w.store.get("123") is None
+
+
+async def test_cancel_during_confirmed_append_returns_confirmed(w, monkeypatch):
+    w = w(store=True)
+    real = tmod._append
+
+    async def append(log, op, state, **kw):
+        await real(log, op, state, **kw)
+        if state == "confirmed":
+            raise asyncio.CancelledError()
+    monkeypatch.setattr(tmod, "_append", append)
+    r = await w.change("Close")
+    assert r.state == "confirmed" and r.status == "Done"
+    assert w.states() == ["sent", "acked", "confirmed"]
+    assert w.store.get("123").status == "Done" and w.store.marks() == {}
+
+
+async def test_superseded_failure_visible_when_replacement_is_unknown(w, monkeypatch):
+    w = w()
+    old_op(w)
+    w.fake.transition_outcome = "lost_after"
+    real = tmod._append
+
+    async def append(log, op, state, **kw):
+        if state == "abandoned":
+            raise OSError("disk full")
+        await real(log, op, state, **kw)
+    monkeypatch.setattr(tmod, "_append", append)
+    e = await w.fail("Close")
+    assert e.code == ExitCode.UNKNOWN_OUTCOME and "jbench reconcile" in e.message
+    assert f"could not mark {OP_X} as superseded in the action log" in e.message
+    assert e.extra["op"] and [o.op for o in w.log.unresolved() if o.op == OP_X] == [OP_X]
