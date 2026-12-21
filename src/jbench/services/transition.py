@@ -1,10 +1,23 @@
-"""Status transitions: target matching, labels and the single auto-run gate."""
+"""Status transitions: target matching, labels and the single auto-run gate, and the service that
+sends them (§4.5): journal before send, never resend, every sent op gets exactly one outcome line."""
+import asyncio
 import unicodedata
 from typing import NamedTuple
 
-from ..links import sanitize
-from ..models import TransitionMeta
-from .fields import FieldSpec
+from ..actionlog import ActionLog, new_op_id
+from ..context import AppContext
+from ..errors import Cancelled, ExitCode, JbenchError
+from ..links import issue_url, sanitize
+from ..models import Issue, TransitionMeta
+from ..requests import StatusRequest
+from ..results import TransitionResult
+from ..store import StatusMark
+from ..ui import Ui
+from .capture import REJECTED_EXIT, _append, _outcome, _unknown, classify
+from .fields import FieldSpec, serialize
+from .fields import classify as classify_fields
+
+_ROUNDS = 3  # conflict rounds before giving up (T7)
 
 
 def normalise_target(v: str) -> str:
@@ -44,3 +57,367 @@ def available_text(transitions: list[TransitionMeta]) -> str:
     if not transitions:
         return "none"
     return ", ".join(f"{sanitize(t.name)} → {sanitize(t.to_status)}" for t in transitions)
+
+
+class _Last(NamedTuple):
+    op: str
+    state: str  # acked | rejected | unknown, as written to the log
+    reason: str | None
+
+
+class _Run:
+    """What one `change` call knows; `last` is the latest outcome line it made durable."""
+
+    def __init__(self, key: str):
+        self.key, self.to = key, ""
+        self.last: _Last | None = None
+        self.notes: list[str] = []
+        self.warnings: list[str] = []
+
+
+def place(ctx: AppContext, token: float, issue: Issue) -> None:
+    """The one way a transition path puts a read issue on the board (the rule of Syncer._reread):
+    mine stays or is added, anyone else's leaves. Callers take `token` before the read."""
+    store = ctx.store
+    if store is None:
+        return
+    if issue.assignee_account_id == ctx.require_config().account_id:
+        store.apply_issue(token, issue)
+    else:
+        store.remove(issue.id)
+
+
+def _card_id(store, key: str) -> str | None:
+    return next((i.id for i in store.issues() if i.key == key), None)
+
+
+async def confirm_transition(ctx: AppContext, op: str, key: str, from_status: str, to_status: str,
+                             issue_id: str | None = None) -> TransitionResult:
+    """Move an acknowledged transition to confirmed / acked-inaccessible. Never takes write_lock;
+    a cancellation propagates (the caller knows the op was acknowledged)."""
+    store = ctx.store
+    cfg = ctx.require_config()
+    adapter = await ctx.adapter()
+    log = await asyncio.to_thread(ctx.actionlog)
+    token = 0.0
+    if store is not None:
+        issue_id = issue_id or _card_id(store, key)
+        if issue_id:
+            store.note_ack(issue_id)  # before the token, so the re-read is accepted
+        token = store.token()
+    res = TransitionResult(op=op, state="acked", key=key, url=issue_url(cfg.site_host, key),
+                           project=key.rsplit("-", 1)[0], from_status=sanitize(from_status),
+                           to_status=sanitize(to_status), status=None)
+    try:
+        issue = await adapter.get_issue(key)
+    except JbenchError as e:
+        if e.code in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
+            res.notes.append(f"{key} was changed, but you cannot view it in Jira")
+            if await _logged(log, op, "acked-inaccessible"):
+                res.state = "acked-inaccessible"
+            else:
+                res.warnings.append(f"{key} was changed; the action log could not be updated")
+        else:
+            res.warnings.append(f"{key} was changed, but its status could not be read: "
+                                f"{sanitize(e.message)} — do not change it again")
+        return res
+    if store is not None and issue.id != issue_id:
+        store.note_ack(issue.id, at=None)
+    logged = False
+    try:
+        logged = await _logged(log, op, "confirmed", status=issue.status)
+    except asyncio.CancelledError:  # the line landed: finish the board before letting go
+        _settle_board(ctx, token, issue, key, confirmed=True)
+        raise
+    res.project, res.status = issue.project.key, sanitize(issue.status)
+    if not logged:
+        res.warnings.append(f"{key} was changed; the action log could not be updated")
+        _settle_board(ctx, token, issue, key, confirmed=False)
+        return res
+    res.state = "confirmed"
+    if issue.status != to_status:
+        res.notes.append(f"Jira moved it on to {res.status}")
+    if issue.assignee_account_id != cfg.account_id:
+        res.notes.append(f"{key} is now unassigned" if issue.assignee_account_id is None else
+                         f"{key} is now assigned to someone else, so it left your board")
+    _settle_board(ctx, token, issue, key, confirmed=True)
+    return res
+
+
+def _settle_board(ctx: AppContext, token: float, issue: Issue, key: str, confirmed: bool) -> None:
+    place(ctx, token, issue)
+    if confirmed and ctx.store is not None:
+        ctx.store.drop_mark(key)
+
+
+def _cancel_error(st: _Run) -> JbenchError | None:
+    """Cancellation rule: what a cancel means depends on the latest outcome this command logged."""
+    last = st.last
+    if last is None:
+        return None
+    if last.state == "acked":
+        return JbenchError(
+            ExitCode.ACKED_DETAILS_UNAVAILABLE, "acked",
+            f"Jira accepted the change of {st.key} to {st.to}; its new status was not read — "
+            f"don't change it again; check it with jbench show {st.key}", op=last.op)
+    if last.state == "rejected":
+        reason = last.reason or "rejected"
+        return JbenchError(ExitCode(REJECTED_EXIT.get(reason, ExitCode.REJECTED)), "rejected",
+                           f"Jira rejected the status change ({reason}); nothing changed")
+    return _unknown(last.op)
+
+
+def _no_such(key: str, req: StatusRequest, ts: list[TransitionMeta]) -> JbenchError:
+    if not ts:
+        msg = (f"no transitions are available to you for {key} (it may be at the end of its "
+               "workflow, or you lack permission)")
+    elif req.done:
+        msg = f"no available transition of {key} leads to a Done status; available: {available_text(ts)}"
+    else:
+        msg = (f"no transition of {key} leads to or is named {sanitize(req.target or '')!r}; "
+               f"available: {available_text(ts)}")
+    return JbenchError(ExitCode.NOT_FOUND, "no_such_transition", msg)
+
+
+class TransitionService:
+    def __init__(self, ctx: AppContext):
+        self.ctx = ctx
+
+    async def change(self, req: StatusRequest, ui: Ui) -> TransitionResult:
+        st = _Run(req.key)
+        try:
+            return await self._change(req, ui, st)
+        except (asyncio.CancelledError, Cancelled):
+            err = _cancel_error(st)
+            if err is None:
+                raise
+            raise err from None
+
+    async def _change(self, req: StatusRequest, ui: Ui, st: _Run) -> TransitionResult:
+        ctx = self.ctx
+        gen = ctx.generation  # refuse to send across a reset
+        ctx.require_config()
+        adapter = await ctx.adapter()
+        log = await asyncio.to_thread(ctx.actionlog)
+        store = ctx.store
+        force = moved_noted = False
+        for rnd in range(1, _ROUNDS + 1):
+            token = store.token() if store is not None else 0.0
+            issue = await adapter.get_issue(req.key)
+            ts = await adapter.transitions(issue.key)
+            key = issue.key
+            if key != req.key and not moved_noted:
+                moved_noted = True
+                st.notes.append(f"{sanitize(req.key)} is now {sanitize(key)}")
+            card = store.get(issue.id) if store is not None else None
+            if card is not None and card.status != issue.status:
+                store.update_issue(token, issue)
+                st.notes.append(f"{key} changed in Jira: now {sanitize(issue.status)}")
+            superseded = await self._settle(st, log, issue, {req.key, key})
+
+            if not ts:
+                raise _no_such(key, req, ts)
+            cands, auto = (ts, False) if force else match(ts, req.target, req.done)
+            if not cands:
+                raise _no_such(key, req, ts)
+            prompted = False
+            if auto:
+                t = cands[0]
+            else:
+                if not ui.interactive:
+                    raise JbenchError(
+                        ExitCode.NEEDS_INPUT, "ambiguous_transition",
+                        f"{key} has several possible transitions: {available_text(cands)} — "
+                        "name the status or transition to use",
+                        transitions=[{"id": c.id, "name": sanitize(c.name),
+                                      "to": sanitize(c.to_status)} for c in cands])
+                opts = [label(c, classify_fields(c.fields, skip=frozenset())[0]) for c in cands]
+                t = cands[await ui.choose(f"{key} · {sanitize(issue.status)} → ?", opts)]
+                prompted = True
+            st.to = sanitize(t.to_status)
+
+            specs, unsupported = classify_fields(t.fields, skip=frozenset())
+            if unsupported:
+                raise JbenchError(
+                    ExitCode.NEEDS_INPUT, "unsupported_fields",
+                    f"the transition '{sanitize(t.name)}' of {key} needs fields jbench can't fill "
+                    f"({', '.join(sanitize(f.name) for f in unsupported)}); "
+                    f"change it in Jira: jbench open {key}")
+            fields: dict[str, object] = {}
+            if specs:
+                values = ctx.field_values.setdefault((key, t.id), {})  # (issue key, transition id)
+                raw = await ui.ask_fields(f"{key} → {sanitize(t.to_status)}", specs, values)
+                values.update(raw)
+                prompted = True
+                try:
+                    fields = {s.field_id: serialize(s, raw.get(s.field_id, "")) for s in specs}
+                except ValueError as e:
+                    raise JbenchError(ExitCode.USAGE, "invalid_field", str(e)) from None
+
+            if prompted:  # T7b: the prompts took time
+                tok = store.token() if store is not None else 0.0
+                cur = await adapter.get_issue(key)
+                if cur.status != issue.status:
+                    if store is not None:
+                        store.update_issue(tok, cur)
+                    await self._changed(st, ui, adapter, key, cur.status, rnd)
+                    force = True
+                    continue
+
+            op = new_op_id()
+            st.op = op
+            try:
+                try:
+                    await self._send(st, op, gen, key, issue.status, t, fields)
+                finally:
+                    await self._supersede(st, log, op, superseded)
+            except JbenchError as e:
+                last = st.last
+                if not (e.code in (ExitCode.CONFLICT, ExitCode.REJECTED) and last is not None
+                        and last.op == op and last.state == "rejected"):
+                    raise
+                await self._after_rejection(st, ui, adapter, log, e, issue, rnd)
+                force = True
+                continue
+            res = await confirm_transition(ctx, op, key, issue.status, t.to_status, issue.id)
+            res.notes[:0] = st.notes
+            res.warnings[:0] = st.warnings
+            return res
+        raise AssertionError("unreachable")  # the last round always returns or raises
+
+    async def _settle(self, st: _Run, log: ActionLog, issue: Issue, keys: set[str]) -> list[str]:
+        """T5: resolve earlier unresolved transitions of this issue from the fresh read; return the
+        ones still at their from-status (superseded once the new op is sent)."""
+        store, now = self.ctx.store, sanitize(issue.status)
+        superseded: list[str] = []
+        for r in await asyncio.to_thread(log.unresolved):
+            f = r.fields
+            if r.action != "transition" or f.get("key") not in keys:
+                continue
+            if now != f.get("from") or now == f.get("to"):
+                if not await _logged(log, r.op, "observed", status=now):
+                    st.warnings.append(f"could not mark {r.op} as observed in the action log")
+                    continue
+                st.notes.append(f"earlier change {r.op}: now {now}")
+                mark = store.marks().get(issue.key) if store is not None else None
+                if mark is not None and mark.op == r.op:
+                    store.set_mark(StatusMark(op=r.op, key=issue.key, state="observed",
+                                              to_status=f.get("to", ""), status=now))
+            else:
+                superseded.append(r.op)
+        return superseded
+
+    async def _supersede(self, st: _Run, log: ActionLog, op: str, old: list[str]) -> None:
+        """7a: after the new op's outcome line, outside write_lock; only if it reached `sent`."""
+        if not old or op not in self.ctx.sent_ops or st.last is None or st.last.op != op:
+            return
+        for o in old:
+            try:
+                await _append(log, o, "abandoned", action="transition", reason="superseded")
+            except OSError:
+                st.warnings.append(f"could not mark {o} as superseded in the action log")
+
+    async def _changed(self, st: _Run, ui: Ui, adapter, key: str, now: str, rnd: int) -> None:
+        """Step 8: return to restart with the picker, or raise exit 7."""
+        now = sanitize(now)
+        if ui.interactive and rnd < _ROUNDS:
+            st.notes.append(f"{key} changed in Jira: now {now}")
+            return
+        avail = ""
+        try:
+            avail = f"; available: {available_text(await adapter.transitions(key))}"
+        except JbenchError:
+            pass
+        raise JbenchError(ExitCode.CONFLICT, "changed_in_jira",
+                          f"{key} changed in Jira (now {now}){avail}")
+
+    async def _after_rejection(self, st: _Run, ui: Ui, adapter, log: ActionLog, e: JbenchError,
+                               issue: Issue, rnd: int) -> None:
+        """A 400/409 was logged. Re-read outside the lock: changed in Jira → conflict handling,
+        otherwise Jira's message stands. Returns only to restart the flow."""
+        store, key = self.ctx.store, issue.key
+        token = store.token() if store is not None else 0.0
+        try:
+            cur = await adapter.get_issue(key)
+        except JbenchError as re:
+            raise JbenchError(
+                e.code, e.category,
+                f"{sanitize(e.message)} (could not re-read {key} to check whether it changed: "
+                f"{sanitize(re.message)})") from None
+        if cur.status == issue.status:
+            raise JbenchError(e.code, e.category, sanitize(e.message)) from None
+        op = st.last.op if st.last else ""
+        try:
+            await _append(log, op, "rejected", action="transition", reason="conflict",
+                          status=cur.status)
+            st.last = _Last(op, "rejected", "conflict")
+        except asyncio.CancelledError:
+            st.last = _Last(op, "rejected", "conflict")  # the line landed
+            raise
+        except OSError:
+            pass  # the rejection is already durable; the last line stays `rejected`
+        place(self.ctx, token, cur)
+        await self._changed(st, ui, adapter, key, cur.status, rnd)
+
+    def _mark(self, op: str, key: str, state: str, to: str) -> None:
+        if self.ctx.store is not None:
+            self.ctx.store.set_mark(StatusMark(op=op, key=key, state=state, to_status=to))
+
+    async def _send(self, st: _Run, op: str, gen: int, key: str, from_status: str,
+                    t: TransitionMeta, fields: dict) -> None:
+        """Lock held only from `sent` to the outcome line; no prompts in here."""
+        ctx, store, to = self.ctx, self.ctx.store, sanitize(t.to_status)
+        async with ctx.write_lock:
+            if ctx.generation != gen:
+                raise JbenchError(ExitCode.AUTH, "identity_changed",
+                                  "the jbench account changed before sending; nothing was sent — "
+                                  "check the account and try again")
+            if ctx.identity_blocked:
+                raise JbenchError(ExitCode.AUTH, "identity_mismatch", ctx.identity_blocked)
+            adapter = await ctx.adapter()
+            log = await asyncio.to_thread(ctx.actionlog)
+            try:
+                await _append(log, op, "sent", action="transition", key=key,
+                              **{"from": from_status}, transition=t.id, to=t.to_status)
+            except asyncio.CancelledError:  # the line landed, the POST never started
+                await _append(log, op, "rejected", action="transition", reason="not_sent")
+                raise
+            ctx.sent_ops.append(op)
+            self._mark(op, key, "sent", to)
+
+            async def outcome(state: str, **f: object) -> None:
+                done = _Last(op, state, str(f["reason"]) if "reason" in f else None)
+                try:
+                    await _outcome(log, op, state, action="transition", **f)
+                except asyncio.CancelledError:  # the line landed
+                    st.last = done
+                    if state == "acked":
+                        self._mark(op, key, "acked", to)
+                    raise
+                except JbenchError:  # the log still says `sent`: so must the card
+                    self._mark(op, key, "unknown", to)
+                    raise
+                st.last = done
+
+            try:
+                await adapter.transition_issue(key, t.id, fields)
+            except BaseException as e:
+                state, reason, _ = classify(e)
+                if state == "unknown":
+                    self._mark(op, key, "unknown", to)
+                elif store is not None:
+                    store.drop_mark(key)
+                await outcome(state, reason=reason)
+                if state == "unknown":
+                    raise _unknown(op) from None
+                raise
+            await outcome("acked")
+            self._mark(op, key, "acked", to)
+
+
+async def _logged(log: ActionLog, op: str, state: str, **fields: object) -> bool:
+    try:
+        await _append(log, op, state, action="transition", **fields)
+        return True
+    except OSError:
+        return False
