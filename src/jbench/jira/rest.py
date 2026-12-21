@@ -21,6 +21,7 @@ from ..models import (
     IssueTypeMeta,
     Project,
     SearchPage,
+    TransitionMeta,
 )
 from ..trust import validate_account_id
 
@@ -182,6 +183,26 @@ def field_from_json(d: dict) -> FieldMeta:
                         for a in d.get("allowedValues") or [] if isinstance(a, dict) and "id" in a])
 
 
+@_mapping
+def transition_from_json(d: dict) -> TransitionMeta:
+    if not isinstance(d, dict):
+        raise _bad_response()
+    to = d.get("to")
+    if (not isinstance(d.get("id"), str) or not isinstance(d.get("name"), str)
+            or not isinstance(to, dict) or not isinstance(to.get("name"), str)):
+        raise _bad_response()
+    fields = d.get("fields", {})
+    if not isinstance(fields, dict):
+        raise _bad_response()
+    sc = to.get("statusCategory")
+    cat = sc.get("key") if isinstance(sc, dict) else None
+    return TransitionMeta(
+        id=_s(d["id"]), name=_s(d["name"]), to_status=_s(to["name"]),
+        to_category=cat if cat in ("new", "indeterminate", "done") else "unknown",
+        fields=[field_from_json({**v, "fieldId": k}) for k, v in fields.items()],
+    )
+
+
 class RestJira:
     def __init__(self, api_base: str, email: str, token: str,
                  transport: httpx.AsyncBaseTransport | None = None,
@@ -279,6 +300,27 @@ class RestJira:
         if not isinstance(v, dict):
             raise _bad_response()
         return v
+
+    async def transitions(self, key: str) -> list[TransitionMeta]:
+        d = _obj(await self._request(
+            "GET", f"/rest/api/3/issue/{quote(key, safe='')}/transitions?expand=transitions.fields",
+            idempotent=True))
+        items = d.get("transitions")
+        if not isinstance(items, list):
+            raise _bad_response()
+        return [transition_from_json(t) for t in items]
+
+    async def transition_issue(self, key: str, transition_id: str, fields: dict) -> None:
+        body: dict[str, Any] = {"transition": {"id": transition_id}}
+        if fields:
+            body["fields"] = fields
+        try:
+            await self._request(
+                "POST", f"/rest/api/3/issue/{quote(key, safe='')}/transitions", idempotent=False, json=body)
+        except JbenchError as e:
+            if e.code == ExitCode.ACKED_DETAILS_UNAVAILABLE:
+                return
+            raise
 
     async def _request(self, method: str, path: str, *, idempotent: bool, **kw) -> Any:
         _check_request(path, kw)

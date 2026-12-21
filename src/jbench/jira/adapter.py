@@ -1,6 +1,13 @@
 from typing import Protocol
 
-from ..models import FieldMeta, Issue, IssueTypeMeta, Project, SearchPage
+from ..models import (
+    FieldMeta,
+    Issue,
+    IssueTypeMeta,
+    Project,
+    SearchPage,
+    TransitionMeta,
+)
 
 
 class JiraAdapter(Protocol):
@@ -15,4 +22,6 @@ class JiraAdapter(Protocol):
     async def issue_types(self, project_key: str) -> list[IssueTypeMeta]: ...
     async def create_fields(self, project_key: str, issuetype_id: str) -> list[FieldMeta]: ...
     async def get_issue_property(self, key: str, prop: str) -> dict | None: ...
+    async def transitions(self, key: str) -> list[TransitionMeta]: ...
+    async def transition_issue(self, key: str, transition_id: str, fields: dict) -> None: ...
     async def aclose(self) -> None: ...

@@ -1,0 +1,78 @@
+{
+  "expand": "transitions",
+  "transitions": [
+    {
+      "id": "31",
+      "name": "Resolve",
+      "to": {
+        "self": "https://example.atlassian.net/rest/api/3/status/5",
+        "description": "Work is complete",
+        "iconUrl": "https://example.atlassian.net/images/icons/statuses/done.png",
+        "name": "Done",
+        "id": "5",
+        "statusCategory": {
+          "self": "https://example.atlassian.net/rest/api/3/statuscategory/3",
+          "id": 3,
+          "key": "done",
+          "colorName": "green",
+          "name": "Done"
+        }
+      },
+      "fields": {
+        "resolution": {
+          "required": true,
+          "schema": {"type": "resolution", "system": "resolution"},
+          "name": "Resolution",
+          "key": "resolution",
+          "hasDefaultValue": false,
+          "operations": ["set"],
+          "allowedValues": [
+            {
+              "self": "https://example.atlassian.net/rest/api/3/resolution/1",
+              "id": "1",
+              "name": "Fixed",
+              "description": "Work has been completed"
+            },
+            {
+              "self": "https://example.atlassian.net/rest/api/3/resolution/2",
+              "id": "2",
+              "name": "Won't Do",
+              "description": "This issue will not be actioned"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "41",
+      "name": "Close",
+      "to": {
+        "self": "https://example.atlassian.net/rest/api/3/status/5",
+        "description": "Work is complete",
+        "name": "Done",
+        "id": "5",
+        "statusCategory": {
+          "id": 3,
+          "key": "done",
+          "name": "Done"
+        }
+      },
+      "fields": {}
+    },
+    {
+      "id": "21",
+      "name": "Back to To Do",
+      "to": {
+        "self": "https://example.atlassian.net/rest/api/3/status/1",
+        "description": "Not yet started",
+        "name": "To Do",
+        "id": "1",
+        "statusCategory": {
+          "id": 2,
+          "key": "new",
+          "name": "To Do"
+        }
+      }
+    }
+  ]
+}

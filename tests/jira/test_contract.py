@@ -9,6 +9,7 @@ import respx
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
 from jbench.jira.rest import RestJira, issue_from_json, project_from_json
+from tests.helpers import DEFAULT_WORKFLOW
 
 FIX = Path(__file__).parent.parent / "fixtures"
 BASE = "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-000000000001"
@@ -27,7 +28,8 @@ def adapter(request):
     created_issue.update(id="10100", key="DEMO-146")
     created_issue["fields"]["creator"] = {"accountId": ME}
     if request.param == "fake":
-        yield FakeJira(issues, projects, account_id=ME, display_name="Example User", page_size=1)
+        yield FakeJira(issues, projects, account_id=ME, display_name="Example User", page_size=1,
+                       workflow=DEFAULT_WORKFLOW)
         return
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as r:
         r.get(f"{BASE}/rest/api/3/myself").respond(200, json=load("myself.json"))
@@ -43,6 +45,21 @@ def adapter(request):
         r.post(f"{BASE}/rest/api/3/search/jql").mock(side_effect=[
             httpx.Response(200, json=load("search_page1.json")),
             httpx.Response(200, json=load("search_page2.json"))])
+        r.get(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").mock(side_effect=[
+            httpx.Response(200, json=load("transitions.json")),
+            httpx.Response(200, json=load("transitions_todo.json"))])
+
+        def transition_post(request):
+            body = json.loads(request.content)
+            tid = body["transition"]["id"]
+            if tid == "31" and "resolution" not in body.get("fields", {}):
+                return httpx.Response(400, json={"errors": {"resolution": "Resolution is required"}})
+            if tid in ("21", "31", "41"):
+                return httpx.Response(204)
+            return httpx.Response(400, json={
+                "errorMessages": [f"Transition id '{tid}' is not valid for this issue."], "errors": {}})
+
+        r.post(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").mock(side_effect=transition_post)
         yield RestJira(BASE, "user@example.com", "tok")
 
 
@@ -151,3 +168,30 @@ async def test_create_then_get_and_property(adapter):
     got = await adapter.get_issue(key)
     assert got.id == iid and got.creator_account_id == ME
     assert await adapter.get_issue_property(key, "jbench.op") == {"op": "op-1"}
+
+
+async def test_transitions_listing_reflects_current_status(adapter):
+    listed = await adapter.transitions("DEMO-1")
+    assert [(t.id, t.name, t.to_status, t.to_category) for t in listed] == [
+        ("31", "Resolve", "Done", "done"),
+        ("41", "Close", "Done", "done"),
+        ("21", "Back to To Do", "To Do", "new"),
+    ]
+    assert await adapter.transition_issue("DEMO-1", "21", {}) is None
+    assert [(t.id, t.name) for t in await adapter.transitions("DEMO-1")] == [("11", "Start")]
+
+
+async def test_transition_id_from_another_status_is_rejected_and_unchanged(adapter):
+    with pytest.raises(JbenchError) as e:
+        await adapter.transition_issue("DEMO-1", "11", {})
+    assert e.value.code == ExitCode.REJECTED
+    assert "Transition id '11' is not valid for this issue." in e.value.message
+    assert (await adapter.get_issue("DEMO-1")).status == "In Progress"
+
+
+async def test_transition_missing_required_field_is_rejected(adapter):
+    with pytest.raises(JbenchError) as e:
+        await adapter.transition_issue("DEMO-1", "31", {})
+    assert e.value.code == ExitCode.REJECTED
+    assert e.value.extra["field_errors"] == {"resolution": "Resolution is required"}
+    assert (await adapter.get_issue("DEMO-1")).status == "In Progress"

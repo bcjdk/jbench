@@ -121,3 +121,59 @@ async def test_property_returns_value_and_404_is_none():
         c = client()
         assert await c.get_issue_property("DEMO-1", "jbench.op") == {"op": "op-20261215-0001"}
         assert await c.get_issue_property("DEMO-2", "jbench.op") is None
+
+
+async def test_transition_issue_sends_only_transition_id_when_fields_empty():
+    with respx.mock(assert_all_mocked=True) as r:
+        route = r.post(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").respond(204)
+        assert await client().transition_issue("DEMO-1", "31", {}) is None
+        body = json.loads(route.calls[0].request.content)
+    assert body == {"transition": {"id": "31"}}
+
+
+async def test_transition_issue_sends_fields_when_nonempty_and_quotes_key():
+    with respx.mock(assert_all_mocked=True) as r:
+        route = r.post(f"{BASE}/rest/api/3/issue/DEMO%2F1/transitions").respond(204)
+        assert await client().transition_issue("DEMO/1", "31", {"resolution": {"id": "1"}}) is None
+        req = route.calls[0].request
+    assert json.loads(req.content) == {"transition": {"id": "31"}, "fields": {"resolution": {"id": "1"}}}
+    assert req.url.raw_path.startswith(b"/ex/jira/00000000-0000-0000-0000-000000000001/rest/api/3/issue/DEMO%2F1/transitions")
+
+
+async def test_transition_issue_400_sets_field_errors():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").respond(
+            400, json={"errorMessages": ["Bad request"], "errors": {"resolution": "Resolution is required"}})
+        with pytest.raises(JbenchError) as e:
+            await client().transition_issue("DEMO-1", "31", {})
+    assert e.value.code == ExitCode.REJECTED
+    assert e.value.extra["field_errors"] == {"resolution": "Resolution is required"}
+
+
+async def test_transition_issue_409_is_conflict():
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").respond(409, json={"errorMessages": ["changed"]})
+        with pytest.raises(JbenchError) as e:
+            await client().transition_issue("DEMO-1", "31", {})
+    assert e.value.code == ExitCode.CONFLICT
+
+
+async def test_transition_issue_connection_drop_is_unknown_and_not_retried():
+    with respx.mock(assert_all_mocked=True) as r:
+        route = r.post(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").mock(
+            side_effect=httpx.RemoteProtocolError("peer closed connection"))
+        with pytest.raises(JbenchError) as e:
+            await client().transition_issue("DEMO-1", "31", {})
+        assert route.call_count == 1 and len(r.calls) == 1
+    assert e.value.code == ExitCode.UNKNOWN_OUTCOME
+
+
+@pytest.mark.parametrize("resp", [
+    httpx.Response(200, content=b"<html>"),
+    httpx.Response(200, json=[1]),
+    httpx.Response(202, content=b""),
+])
+async def test_transition_issue_2xx_body_is_ignored(resp):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.post(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").mock(return_value=resp)
+        assert await client().transition_issue("DEMO-1", "31", {}) is None
