@@ -183,6 +183,36 @@ def field_from_json(d: dict) -> FieldMeta:
                         for a in d.get("allowedValues") or [] if isinstance(a, dict) and "id" in a])
 
 
+def _validate_transition_field(v: Any) -> None:
+    if not isinstance(v, dict):
+        raise _bad_response()
+    if "name" in v and v["name"] is not None and not isinstance(v["name"], str):
+        raise _bad_response()
+    if "required" in v and not isinstance(v["required"], bool):
+        raise _bad_response()
+    if "hasDefaultValue" in v and not isinstance(v["hasDefaultValue"], bool):
+        raise _bad_response()
+    if "schema" in v:
+        sc = v["schema"]
+        if not isinstance(sc, dict):
+            raise _bad_response()
+        for k in ("type", "items", "system", "custom"):
+            if k in sc and sc[k] is not None and not isinstance(sc[k], str):
+                raise _bad_response()
+    if "allowedValues" in v:
+        vals = v["allowedValues"]
+        if not isinstance(vals, list):
+            raise _bad_response()
+        for a in vals:
+            if not isinstance(a, dict) or not isinstance(a.get("id"), str):
+                raise _bad_response()
+            for k in ("name", "value"):
+                if k in a and a[k] is not None and not isinstance(a[k], str):
+                    raise _bad_response()
+            if not (isinstance(a.get("name"), str) or isinstance(a.get("value"), str)):
+                raise _bad_response()
+
+
 @_mapping
 def transition_from_json(d: dict) -> TransitionMeta:
     if not isinstance(d, dict):
@@ -194,6 +224,8 @@ def transition_from_json(d: dict) -> TransitionMeta:
     fields = d.get("fields", {})
     if not isinstance(fields, dict):
         raise _bad_response()
+    for v in fields.values():
+        _validate_transition_field(v)
     sc = to.get("statusCategory")
     cat = sc.get("key") if isinstance(sc, dict) else None
     return TransitionMeta(

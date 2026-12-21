@@ -262,6 +262,10 @@ _VALID_TRANSITION = {
 }
 
 
+def _with_fields(fields):
+    return {**_VALID_TRANSITION, "fields": fields}
+
+
 @pytest.mark.parametrize("bad", [
     "not a dict",
     {"name": "Start", "to": {"name": "In Progress"}},
@@ -270,7 +274,21 @@ _VALID_TRANSITION = {
     {"id": "11", "name": None, "to": {"name": "In Progress"}},
     {"id": "11", "name": "Start", "to": {"name": 5}},
     {"id": "11", "name": "Start", "to": {"name": "In Progress"}, "fields": []},
-    {"id": "11", "name": "Start", "to": {"name": "In Progress"}, "fields": {"resolution": "nope"}},
+    _with_fields({"resolution": "nope"}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": "Fixed"}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": "1", "name": "Fixed"}, {"name": "Won't Do"}]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": "1", "name": "Fixed"}, "Won't Do"]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": "1"}]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": 1, "name": "Fixed"}]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "required": "yes"}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": "resolution"}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": 5}}}),
 ])
 async def test_malformed_transition_entry_makes_list_unreadable(bad):
     with pytest.raises(JbenchError) as e:
