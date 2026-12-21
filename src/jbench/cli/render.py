@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from rich.cells import cell_len
 
+from ..actionlog import OpRecord
 from ..errors import JbenchError
 from ..links import (
     fit,
@@ -184,13 +185,23 @@ def _human_write(r: WriteResult, site, links) -> str:
     return "\n".join([head] + [sanitize(n) for n in r.notes])
 
 
+def describe_op(r: OpRecord) -> str:
+    f = r.fields
+    if r.action == "transition":
+        return (f'transition {sanitize(f.get("key", "-"))} '
+                f'"{sanitize(f.get("from", "-"))}" → {sanitize(f.get("to", "-"))}')
+    return (f'{sanitize(r.action)} "{sanitize(f.get("summary", ""))}" '
+            f'in {sanitize(f.get("project", "-"))}')
+
+
 def _human_pending(r: PendingList) -> str:
     if not r.ops:
         return "No unresolved operations."
     return "\n".join(
         f"{sanitize(o.op)}  {sanitize(o.state)}  {sanitize(o.action)}  "
         f"{sanitize(o.fields.get('project', '-'))}  \"{sanitize(o.fields.get('summary', ''))}\"  "
-        f"{sanitize(o.fields.get('key', '-'))}" for o in r.ops)
+        f"{sanitize(o.fields.get('key', '-'))}" if o.action == "create" else
+        f"{sanitize(o.op)}  {sanitize(o.state)}  {describe_op(o)}" for o in r.ops)
 
 
 def _human_candidates(r: Candidates, site, links) -> str:

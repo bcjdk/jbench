@@ -258,3 +258,34 @@ def test_op_ids_unique_when_the_clock_does_not_move():
     ids = [new_op_id(lambda: t) for _ in range(5000)]
     assert len(set(ids)) == 5000 and ids == sorted(ids)
     assert all(OP_RE.fullmatch(i) for i in ids)
+
+
+def test_keys_of_other_ops_ignores_transition_lines(tmp_path):
+    log = mk(tmp_path)
+    log.append("OPA", "create", "sent", project="DEMO")
+    log.append("OPA", "create", "acked", key="DEMO-1")
+    log.append("OPB", "transition", "sent", key="DEMO-1", **{"from": "In Progress"},
+               transition="31", to="Done")
+    assert log.keys_of_other_ops("OPA") == set()
+    assert log.keys_of_other_ops("OPC") == {"DEMO-1"}
+    only = mk(tmp_path / "b")
+    only.append("OPB", "transition", "sent", key="DEMO-1", **{"from": "In Progress"},
+                transition="31", to="Done")
+    assert only.keys_of_other_ops("OPC") == set()
+
+
+async def test_append_writes_given_action(tmp_path):
+    from jbench.services.capture import _append
+    log = mk(tmp_path)
+    await _append(log, "OP1", "sent", action="transition", key="DEMO-123",
+                  **{"from": "In Progress"}, transition="31", to="Done")
+    d = log.parse(log.lines(1)[0])
+    assert (d["op"], d["action"], d["state"], d["key"]) == (
+        "OP1", "transition", "sent", "DEMO-123")
+
+
+async def test_outcome_writes_given_action(tmp_path):
+    from jbench.services.capture import _outcome
+    log = mk(tmp_path)
+    await _outcome(log, "OP1", "unknown", action="transition", reason="timeout")
+    assert log.parse(log.lines(1)[0])["action"] == "transition"

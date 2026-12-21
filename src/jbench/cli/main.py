@@ -14,7 +14,7 @@ from ..results import DoctorReport, IssueList, WriteResult
 from ..services.capture import REJECTED_EXIT
 from ..ui import TtyUi
 from .commands import check_scope, parse_line, wants_json
-from .render import render, render_error, render_target, render_warnings
+from .render import describe_op, render, render_error, render_target, render_warnings
 
 
 def _exit_code(result) -> int:
@@ -44,8 +44,7 @@ def _unresolved_warnings(ctx: AppContext, exclude: str | None = None) -> list[st
         ops = ctx.actionlog().unresolved()
     except Exception:  # noqa: BLE001
         return []
-    return [f'warning: operation {sanitize(r.op)} ({sanitize(r.action)} '
-            f'"{sanitize(r.fields.get("summary", ""))}" in {sanitize(r.fields.get("project", "-"))}) '
+    return [f"warning: operation {sanitize(r.op)} ({describe_op(r)}) "
             f"has an unknown outcome — run jbench reconcile {sanitize(r.op)}" for r in ops
             if r.op != exclude]
 

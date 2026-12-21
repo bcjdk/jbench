@@ -201,6 +201,17 @@ def test_unknown_outcome_json_error_has_op_and_candidates():
     assert "jbench reconcile 0123456789ABC" in render_error(e, False)
 
 
+def test_describe_op_create_and_transition():
+    from jbench.actionlog import OpRecord
+    from jbench.cli.render import describe_op
+    c = OpRecord(op="OP1", action="create", state="unknown", first_ts="t", last_ts="t",
+                 fields={"project": "DEMO", "summary": "Draft rollback"})
+    assert describe_op(c) == 'create "Draft rollback" in DEMO'
+    t = OpRecord(op="OP2", action="transition", state="unknown", first_ts="t", last_ts="t",
+                 fields={"key": "DEMO-123", "from": "In Progress", "transition": "31", "to": "Done"})
+    assert describe_op(t) == 'transition DEMO-123 "In Progress" → Done'
+
+
 def test_pending_and_candidates_render():
     from jbench.actionlog import OpRecord
     from jbench.results import Candidates, PendingList
