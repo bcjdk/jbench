@@ -40,5 +40,11 @@ Deferred from slice 3 to slice 4 (decision D2, accepted 2026-12-15): capture-tim
 
 ## 5. Slice 4 — Transitions, project selection, `jb`
 
-- [ ] 5.1 Write the slice 4 plan from design §3.7, §6.5, §8.3 — verify plan file exists and is reviewed by the human
-- [ ] 5.2 Execute slice 4 plan — verify AC10, AC11 tests pass and the manual terminal/shell matrix is recorded in `docs/support-matrix.md`
+Split into three plans, each reviewed, approved and merged on its own (decided by the human 2026-12-20).
+
+- [x] 5.1 Write the slice 4a plan (status transitions) from design §3.7, §4.6, §6.5 — `docs/superpowers/plans/2026-12-20-jbench-slice-4a-transitions.md`; verify it is reviewed and approved by the human
+- [ ] 5.2 Execute slice 4a — verify AC10 tests pass
+- [ ] 5.3 Write the slice 4b plan (pins, aliases, recents ranking; optional fields at capture with `--field`, decision D2) — verify it is reviewed and approved by the human
+- [ ] 5.4 Execute slice 4b
+- [ ] 5.5 Write the slice 4c plan (`jb` shorthand) from design §8.3 — verify it is reviewed and approved by the human
+- [ ] 5.6 Execute slice 4c — verify AC11 tests pass and the manual shell matrix is recorded in `docs/support-matrix.md`
