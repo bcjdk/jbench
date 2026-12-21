@@ -50,12 +50,15 @@ Early, and honest about it:
 
 - **Works today:** the read side (workspace with board, console, issue
   preview, filters, layouts, background refresh, cached fast start; CLI
-  `list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`)
-  and task and subtask capture (`add`, `sub`, `context`, `reconcile`, and
-  `n`/`N` on the board). Capture has been used by hand against a live
+  `list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`),
+  task and subtask capture (`add`, `sub`, `context`, `reconcile`, and `n`/`N`
+  on the board) and status changes (`status`, `done`, `s` on the board,
+  `r`/`x` on marked cards). Capture has been used by hand against a live
   Jira Cloud site, including recovery after an interrupted create.
-- **Next:** status changes from the board. See the [roadmap](#roadmap).
-- **Tested:** over 900 automated tests against a mock Jira, on macOS, Linux
+- **Status changes:** status changes work against a mock Jira; not yet used live.
+- **Next:** project selection (pins, aliases, recents) and optional fields at
+  capture. See the [roadmap](#roadmap).
+- **Tested:** over 1,100 automated tests against a mock Jira, on macOS, Linux
   and Windows in CI; used by hand against a live Jira Cloud site. Details in
   the [verification register](docs/verification-register.md) and
   [support matrix](docs/support-matrix.md).
@@ -133,6 +136,8 @@ jira-cli config; never its token.
 | `jbench open KEY\|PROJECT` | Open an issue or project in the browser |
 | `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else you pick) |
 | `jbench sub PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
+| `jbench status KEY [TARGET]` | Change an issue's status using only Jira's available transitions (picker, or TARGET as a status/transition name) |
+| `jbench done KEY` | Move an issue to Done using its available Done transition |
 | `jbench context [PROJECT \| --clear]` | Show or set where new issues go |
 | `jbench log [--limit N]` | Recent action-log lines |
 | `jbench log pending` | Operations whose outcome is unknown |
@@ -154,7 +159,7 @@ refuses and lists them so you can pass the key. Output, the action log and the
 working context always use the key.
 
 `list`, `search`, `show`, `projects`, `log`, `log pending`, `add`, `sub`,
-`context`, `reconcile` and `doctor` accept `--json`;
+`context`, `reconcile`, `status`, `done` and `doctor` accept `--json`;
 `list`, `search`, `show` and `projects` also accept `--csv`. Every command
 accepts `--links` and `--no-input`.
 
@@ -191,6 +196,36 @@ logged as unknown (exit 10), the board shows a `?` card, and
 `jbench log pending` lists it. `jbench reconcile OP` looks for the issue it
 created (by a marker jbench attaches, never by summary alone) and asks you
 when it cannot tell. See [troubleshooting](docs/troubleshooting.md#a-create-says-outcome-unknown).
+
+### Status changes
+
+`status KEY [TARGET]` changes an issue's status using only the transitions
+Jira says are available for it right now; `done KEY` restricts that to
+transitions leading to a Done status. On the board, press `s` on a card (or
+`m` → `Change status…`). `TARGET` is the destination status name (exact,
+ignoring case and outer spaces), else a transition name; unquoted words join
+with one space (`status DEMO-1 In Progress`). One match runs directly, several
+come back as a picker (or exit 3 with `--no-input`), and no match exits 6
+listing what is available. `done` runs without asking only when exactly one
+known-category transition leads to Done; an unrecognised status category
+always means a choice.
+
+A transition's required fields (for example Resolution) are asked once, with
+Jira's allowed values. If the transition screen requires a field jbench can't
+fill (a user picker, or `assignee`/`reporter`), it names the field, sends
+nothing (exit 3) and points at `jbench open KEY`.
+
+If another user moved the issue in the meantime, jbench reports `changed in
+Jira`, updates the card, and re-offers the transitions available now (in a
+terminal; non-interactive exits 7 listing them). A status change whose outcome
+is unknown (exit 10) shows as `? → Done` on the card and is never resent
+automatically: `jbench reconcile OP` (or `r` on the card) reads the issue and
+marks it observed (`≈ Done`), or leaves it unknown if it has not moved. An
+acknowledged change whose follow-up read failed (exit 12) shows as `→ Done
+unconfirmed`; `reconcile` only retries the read. An in-flight change shows as
+`◌ → Done`. `x` dismisses a mark without forgetting the operation. With
+`--json`, `status`/`done` return `{op, state, key, url, project, from, to,
+status}`. See [troubleshooting](docs/troubleshooting.md#a-status-change-says-outcome-unknown).
 
 ### Links
 
@@ -249,9 +284,18 @@ outside the workspace. The console is not a shell.
 | board: `m` | card menu (same as right-click) |
 | board: `z` / `v` / `R` | collapse lane / toggle compact cards / refresh now |
 | board: `n` / `N` | new task in the selected lane's project (also click `[+]` in the lane header) / new sub-task of the selected card (a child task under an epic) |
-| board: `r` / `x` | on a `?` or acknowledged card: reconcile it / dismiss it from the board (it stays in the log) |
+| board: `s` | change the selected card's status (also `m` → `Change status…`) |
+| board: `r` / `x` | on a `?` or acknowledged card, or one with a status mark: reconcile it / dismiss it from the board (the operation stays in the log) |
 | board: `:` / `/` / `?` | focus console / filter / help |
 | console: `Tab`, up/down, `ctrl+r` | complete (on an empty console, list commands), history, history search |
+
+Status marks are an overlay on the card, never a replacement for Jira's status:
+`◌ → Done` (change being sent), `? → Done` (unknown; `r` reconciles, `x`
+dismisses the mark), `→ Done unconfirmed` (acknowledged, details unavailable)
+and `≈ Done` (observed; clears on the next complete refresh or `x`). A
+confirmed change simply updates the card. When a console command ends with an
+uncertain outcome (exit 10 or 12), the console does not put the line back in
+the input, so it isn't re-run by accident.
 
 Board shortcuts are single keys that work only while the board has focus:
 typing in the console never triggers them. Bindings avoid tmux's `ctrl+b` and
@@ -310,7 +354,6 @@ nothing is sent anywhere except your Jira site.
 Not implemented yet; do not rely on any of these. Design:
 [docs/superpowers/specs/2026-12-13-jbench-design.md](docs/superpowers/specs/2026-12-13-jbench-design.md).
 
-- Workflow transitions
 - Optional fields at capture time, pins/aliases/recents ranking
 - The optional `jb` shorthand and shell integration
 - Homebrew formula, Data Center support
