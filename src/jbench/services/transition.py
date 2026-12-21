@@ -117,7 +117,11 @@ async def confirm_transition(ctx: AppContext, op: str, key: str, from_status: st
     except JbenchError as e:
         if e.code in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
             res.notes.append(f"{key} was changed, but you cannot view it in Jira")
-            if await _logged(log, op, "acked-inaccessible"):
+            try:
+                durable = await _logged(log, op, "acked-inaccessible")
+            except asyncio.CancelledError:  # the shielded append finished: the line is durable
+                durable = True
+            if durable:
                 res.state = "acked-inaccessible"
                 if store is not None:
                     store.drop_mark(key)  # final: nothing to recover

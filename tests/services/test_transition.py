@@ -671,3 +671,23 @@ async def test_superseded_failure_visible_when_replacement_is_unknown(w, monkeyp
     assert e.code == ExitCode.UNKNOWN_OUTCOME and "jbench reconcile" in e.message
     assert f"could not mark {OP_X} as superseded in the action log" in e.message
     assert e.extra["op"] and [o.op for o in w.log.unresolved() if o.op == OP_X] == [OP_X]
+
+
+# ---- fix round 2
+
+async def test_cancel_during_acked_inaccessible_append_drops_mark(w, monkeypatch):
+    w = w(store=True)
+
+    async def fail():
+        raise JbenchError(ExitCode.PERMISSION, "permission_denied", "no")
+    w.after_post(fail)
+    real = tmod._append
+
+    async def append(log, op, state, **kw):
+        await real(log, op, state, **kw)
+        if state == "acked-inaccessible":
+            raise asyncio.CancelledError()
+    monkeypatch.setattr(tmod, "_append", append)
+    r = await w.change("Close")
+    assert r.state == "acked-inaccessible"
+    assert w.states() == ["sent", "acked", "acked-inaccessible"] and w.store.marks() == {}
