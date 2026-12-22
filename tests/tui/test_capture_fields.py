@@ -6,12 +6,12 @@ from jbench.config import ProjectPrefs
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
-from jbench.models import AllowedValue, Project
+from jbench.models import Project
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
 from jbench.tui.board import Board
 from jbench.tui.board_model import reselect
-from jbench.tui.capture import CaptureEditor
+from jbench.tui.capture import HINT, CaptureEditor
 from jbench.tui.tui_ui import FieldsScreen, PromptScreen
 from tests.cli.test_fields_command import (
     OPS_FIELDS,
@@ -115,7 +115,7 @@ async def test_tab_runs_fields_through_console_and_opens_picker():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await open_card(pilot, app, "DEMO-1", "n")
-        assert editor(app).border_subtitle == "enter create · tab fields · esc keep · ctrl+u clear"
+        assert editor(app).border_subtitle == HINT
         await pilot.press("tab")
         await wait_for_screen(pilot, app, PromptScreen)
         assert "› fields -p DEMO   (from board)" in log_text(app)
@@ -342,7 +342,7 @@ async def test_fields_from_board_never_go_through_alias_or_name():
         await open_card(pilot, app, "DEMO-1", "n")
         await pilot.press("tab")
         await wait_for(pilot, lambda: "› fields -p DEMO" in log_text(app)
-                       and editor(app).border_subtitle != "enter create · tab fields · esc keep · ctrl+u clear")
+                       and editor(app).border_subtitle != HINT)
         assert not isinstance(app.screen, PromptScreen)
         assert not [c for c in fake.calls if c[0] == "create_fields"]
         assert board(app).draft_meta == {}
@@ -367,5 +367,84 @@ async def test_jira_names_are_sanitized_and_literal():
         assert board(app).card_line("lane:DEMO") == "Task · + Evil[31m [b]name[/b]"
 
 
-def test_av_helper_importable():
-    assert AllowedValue and pytest
+HINT_TEXT = "enter create · tab fields · esc keep · ^u clear"
+
+
+async def test_hint_is_exact_and_untruncated_at_80x24():
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await settle(pilot)
+        assert HINT == HINT_TEXT and editor(app).border_subtitle == HINT_TEXT
+        rows = [strip.text for strip in app.screen._compositor.render_strips()]
+        assert any(HINT_TEXT in r and "…" not in r for r in rows)
+
+
+# -- a late completion never gives the old draft's fields to a newer draft ---------------
+async def submit_first(pilot, app):
+    """Submit `First` with Region picked, without running anything; return the sent line."""
+    await open_card(pilot, app, "DEMO-1", "n")
+    await pilot.press(*"First")
+    await add_field(pilot, app, "Region", set_region)
+    sent = []
+    board(app).run_line = lambda line: sent.append(line) or True
+    await pilot.press("enter")
+    await wait_for(pilot, lambda: sent and editor(app) is None)
+    return sent[0]
+
+
+def unknown():
+    return JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome", "unknown")
+
+
+def rejected():
+    return JbenchError(ExitCode.REJECTED, "rejected", "no")
+
+
+def no_fields(app):
+    b = board(app)
+    assert b.draft_fields == {} and b.draft_meta == {}
+    assert b._command("lane:DEMO", "Second") == ["add", "-p", "DEMO", "--", "Second"]
+
+
+@pytest.mark.parametrize("make_error", [unknown, rejected])
+async def test_late_completion_with_open_newer_draft_keeps_fields_off(make_error):
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        line = await submit_first(pilot, app)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press("ctrl+u", *"Second")
+        board(app).write_done(line, None, make_error())
+        await settle(pilot)
+        assert editor(app).value == "Second"
+        assert board(app).card_line("lane:DEMO") == ""
+        no_fields(app)
+
+
+@pytest.mark.parametrize("make_error", [unknown, rejected])
+async def test_late_completion_with_closed_newer_draft_keeps_fields_off(make_error):
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        line = await submit_first(pilot, app)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press("ctrl+u", *"Second", "escape")
+        await wait_for(pilot, lambda: editor(app) is None)
+        board(app).write_done(line, None, make_error())
+        await settle(pilot)
+        assert board(app).drafts["lane:DEMO"] == "Second"
+        no_fields(app)
+
+
+async def test_late_unknown_outcome_with_same_draft_restores_fields_quietly():
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        line = await submit_first(pilot, app)
+        board(app).write_done(line, None, unknown())
+        await settle(pilot)
+        assert editor(app) is None  # exit 10 never reopens
+        assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
+        assert board(app).draft_meta["lane:DEMO"].type == "Task"

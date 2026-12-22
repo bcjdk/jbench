@@ -66,6 +66,7 @@ def _wire(spec: FieldSpec, raw: str | list[str]) -> str:
 
 SEP = " │ "
 POSTIT_LINES = 4
+CARD_MIN = 53  # capture card floor: border, padding and the 47-cell hint all fit
 NAME_MAX = 40  # lane header project-name cap, cells
 _DEFAULT_WIDTH = 80
 
@@ -751,7 +752,7 @@ class Board(VerticalScroll, can_focus=True):
         lane = self._widgets.get(ed.lane_key)
         y = lane.virtual_region.y + 1 if lane is not None and lane.is_mounted else 0
         ed.styles.offset = (0, y)
-        width = min(self._width, max(col_width(self._width), 48))
+        width = min(self._width, max(col_width(self._width), CARD_MIN))
         ed.styles.width = width
         if (info := self._info) is not None and info.is_attached:
             ed.styles.height, ed.styles.padding = 4, (0, 2, 1, 2)
@@ -824,13 +825,21 @@ class Board(VerticalScroll, can_focus=True):
             if self.drafts.get(key) == text:  # never drop text edited since the submit
                 del self.drafts[key]
         else:
-            # Nothing is lost on a failure or an unknown outcome: the fields come back with the text
-            # (unless the user already started a new draft with fields of its own).
-            if got.fields is not None and key not in self.draft_fields:
-                self.draft_fields[key] = got.fields
-            if got.meta is not None and key not in self.draft_meta:
-                self.draft_meta[key] = got.meta
-            if reopen and error.code != ExitCode.UNKNOWN_OUTCOME:
+            restores_text = reopen and error.code != ExitCode.UNKNOWN_OUTCOME
+            # The fields belong to the submitted draft only: they come back when that draft is
+            # still what the card holds (same text, or the text itself is being restored), never
+            # onto a newer draft. Losing them is recoverable (`tab`); misattaching them is not.
+            open_here = self._editor is not None and self._editor.draft_key == key
+            current = self._editor.value if open_here else self.drafts.get(key)
+            same = current == text or (current is None and restores_text and not open_here)
+            if same and key not in self.draft_fields and key not in self.draft_meta:
+                if got.fields is not None:
+                    self.draft_fields[key] = got.fields
+                if got.meta is not None:
+                    self.draft_meta[key] = got.meta
+                if open_here:
+                    self._sync_info()
+            if restores_text:
                 self.drafts.setdefault(key, text)
                 # Reopen only where the user already is: never pull focus out of the console,
                 # the filter or a hidden board (keystrokes would land in an invisible editor).

@@ -69,7 +69,7 @@ async def test_n_in_ops_lane_creates_in_ops_with_echo():
         ed = editor(app)
         assert app.focused is ed
         assert ed.border_title == "NEW · Task in OPS Operations"
-        assert ed.border_subtitle == "enter create · tab fields · esc keep · ctrl+u clear"
+        assert ed.border_subtitle == "enter create · tab fields · esc keep · ^u clear"
         await pilot.press(*"Rotate prod certs", "enter")
         await wait_for(pilot, lambda: creates(fake))
         assert creates(fake)[0][1]["project"] == {"key": "OPS"}
@@ -373,7 +373,7 @@ async def test_editor_warns_when_text_matches_an_unknown_create():
         await settle(pilot)
         await select(pilot, app, "DEMO-1")
         await pilot.press("n", *"Los")
-        assert editor(app).border_subtitle == "enter create · tab fields · esc keep · ctrl+u clear"
+        assert editor(app).border_subtitle == "enter create · tab fields · esc keep · ^u clear"
         await pilot.press("t")
         assert editor(app).border_subtitle == (
             "an earlier create of this text has an unknown outcome — r to reconcile first")

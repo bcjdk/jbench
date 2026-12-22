@@ -7,7 +7,7 @@ from textual.binding import Binding, BindingType
 from textual.message import Message
 from textual.widgets import Input
 
-HINT = "enter create · tab fields · esc keep · ctrl+u clear"
+HINT = "enter create · tab fields · esc keep · ^u clear"
 BUSY_NOTE = "console busy — try again when the current command finishes"
 UNKNOWN_NOTE = "an earlier create of this text has an unknown outcome — r to reconcile first"
 
