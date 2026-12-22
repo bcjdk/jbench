@@ -138,8 +138,13 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
     res.state, res.project, res.project_name, res.assigned_to_me = (
         "confirmed", issue.project.key, issue.project.name, mine)
     if not mine:
-        where = "unassigned" if issue.assignee_account_id is None else "assigned to someone else"
-        res.notes.append(f"{key} is {where}, so it is not on your board")
+        if issue.assignee_account_id is None:
+            where = "unassigned"
+        elif issue.assignee_name:
+            where = f"assigned to {sanitize(issue.assignee_name)}"
+        else:
+            where = "assigned to someone else"
+        res.notes.append(f"{key} was created {where}, so it is not on your board")
     if store is not None:
         if mine:
             store.apply_issue(started, issue)

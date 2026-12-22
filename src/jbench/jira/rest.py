@@ -119,6 +119,12 @@ def _account(d: Any) -> str | None:
     return v if isinstance(v, str) and ACCOUNT_RE.fullmatch(v) else None
 
 
+def _display_name(d: Any) -> str | None:
+    """Only a valid account has a trustworthy display name; untrusted text is sanitized."""
+    v = d.get("displayName") if _account(d) is not None else None
+    return (_s(v) or None) if isinstance(v, str) else None
+
+
 @_mapping
 def issue_from_json(d: dict) -> Issue:
     f = d["fields"]
@@ -135,7 +141,8 @@ def issue_from_json(d: dict) -> Issue:
         issue_type=_s(f["issuetype"]["name"]), hierarchy_level=f["issuetype"].get("hierarchyLevel"),
         project=project_from_json(f["project"]),
         parent=_ref(f["parent"], "parent") if f.get("parent") else None,
-        assignee_account_id=_account(f.get("assignee")), creator_account_id=_account(f.get("creator")),
+        assignee_account_id=_account(f.get("assignee")), assignee_name=_display_name(f.get("assignee")),
+        creator_account_id=_account(f.get("creator")),
         updated=_time(f["updated"]),
         created=_optional_time(f.get("created")),
         priority=(_s(f["priority"].get("name")) or None) if isinstance(f.get("priority"), dict) else None,

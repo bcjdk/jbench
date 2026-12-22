@@ -31,11 +31,11 @@ DEFAULT_WORKFLOW: dict[str, list[TransitionMeta]] = {
 }
 
 
-def mk(n, summary="s", assignee=None, creator=None, project=DEMO):
+def mk(n, summary="s", assignee=None, creator=None, project=DEMO, assignee_name=None):
     return Issue(id=str(n), key=f"{project.key}-{n}", summary=summary, status="To Do",
                  status_category="new", issue_type="Task", hierarchy_level=None,
-                 project=project, assignee_account_id=assignee, creator_account_id=creator,
-                 updated=datetime(2026, 1, 1, tzinfo=UTC))
+                 project=project, assignee_account_id=assignee, assignee_name=assignee_name,
+                 creator_account_id=creator, updated=datetime(2026, 1, 1, tzinfo=UTC))
 
 
 def fake_browser(monkeypatch, launched: bool = True) -> list[str]:

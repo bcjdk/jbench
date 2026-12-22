@@ -22,6 +22,26 @@ _TS = "%Y-%m-%dT%H:%M:%SZ"
 _CREATE_AGAIN = "None of these — create it again"
 
 
+def _again_label(op: OpRecord, ctx: AppContext) -> str | None:
+    """With dropped fields the choice names them; None keeps today's wording."""
+    ids = op.fields.get("fields")
+    if not ids:
+        return None
+    fids = ids.split(",")
+    f = op.fields
+    names: dict[str, str] = {}
+    for t in ctx.type_cache.get(f.get("project", ""), []):
+        if t.name == f.get("type", ""):
+            names = {fm.field_id: fm.name for fm in ctx.field_cache.get((f["project"], t.id), [])}
+            break
+    if not names:  # type name may be uncached: any cached metadata for the project knows the id
+        for (project, _), fields in ctx.field_cache.items():
+            if project == f.get("project", ""):
+                names.update({fm.field_id: fm.name for fm in fields})
+    label = ", ".join(sanitize(names.get(i) or i) for i in fids)
+    return f"Create again without {label}? Add them in Jira afterwards"
+
+
 def window_jql(project: str, sent_ts: str, now: datetime) -> str:
     """Relative window: an absolute date would be read in the user's Jira profile timezone."""
     sent = datetime.strptime(sent_ts, _TS).replace(tzinfo=UTC)
@@ -107,7 +127,8 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
                 f"{', '.join(i.key for i in cands)} — run `jbench reconcile {op.op}` "
                 "interactively to choose", op=op.op, candidates=[i.key for i in cands])
         pick = await ui.choose("Is one of these the task you created?",
-                               [*map(_label, cands), *([] if truncated else [_CREATE_AGAIN]),
+                               [*map(_label, cands),
+                                *([] if truncated else [_again_label(op, ctx) or _CREATE_AGAIN]),
                                 "Decide later"])
         if pick < len(cands):
             i = cands[pick]
@@ -125,7 +146,7 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
                           f"then run `jbench reconcile {op.op}`", op=op.op, candidates=[])
     if ui.interactive and await ui.choose(
             f"Nothing matching was found in {project}. Jira search can lag; create it again?",
-            ["Create it again", "Decide later"]) == 0:
+            [_again_label(op, ctx) or "Create it again", "Decide later"]) == 0:
         return await _create_again(op, ctx, ui, assignee)
     raise JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
                       f"Nothing matching was found in {project} for operation {op.op}. Jira search "

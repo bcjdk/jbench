@@ -28,11 +28,13 @@ class FakeJira:
                  properties_supported: bool = True, default_assignee: dict[str, str | None] | None = None,
                  reject_assignee_me: set[str] | None = None,
                  required_server_fields: dict[str, list[str]] | None = None, search_lag: int = 0,
-                 workflow: dict[str, list[TransitionMeta]] | None = None):
+                 workflow: dict[str, list[TransitionMeta]] | None = None,
+                 names: dict[str, str] | None = None):
         self.issues = list(issues)
         self.projects = list(projects)
         self.account_id = account_id
         self.display_name = display_name
+        self.names = {account_id: display_name} if names is None else dict(names)
         self.delay = delay
         self.blocking_delay = blocking_delay
         self.page_size = page_size
@@ -170,7 +172,8 @@ class FakeJira:
             status_category="new", issue_type=meta.name if meta else "Task",
             hierarchy_level=meta.hierarchy_level if meta else 0, project=proj,
             parent=IssueRef(key=parent["key"], relation="parent") if isinstance(parent, dict) else None,
-            assignee_account_id=who, creator_account_id=self.account_id, updated=self.now, created=self.now)
+            assignee_account_id=who, assignee_name=self.names.get(who) if who else None,
+            creator_account_id=self.account_id, updated=self.now, created=self.now)
         self.issues.append(issue)
         self.created.append(issue)
         for p in properties or []:

@@ -157,16 +157,32 @@ async def test_me_rejected_choose_none_and_cancel(w):
 
 
 async def test_default_assignee_elsewhere_not_on_board(w):
-    w = w(default_assignee={"DEMO": OTHER})
+    w = w(default_assignee={"DEMO": OTHER}, names={OTHER: "Alex Example"})
     w.ctx.store = store = BoardStore()
     r = await w.run(add(assignee="default"))
     assert r.state == "confirmed" and r.assigned_to_me is False
-    assert any("DEMO-1 is assigned to someone else, so it is not on your board" in n for n in r.notes)
+    assert any("DEMO-1 was created assigned to Alex Example, so it is not on your board" in n
+               for n in r.notes)
     assert store.issues() == [] and store.pending() == []
     r2 = await w.run(add(summary="mine"))
     assert [i.key for i in store.issues()] == ["DEMO-2"] and store.pending() == []
     r3 = await w.run(add(summary="nobody", assignee="none"))
-    assert any("unassigned" in n for n in r3.notes) and r2.notes == []
+    assert any("DEMO-3 was created unassigned, so it is not on your board" in n for n in r3.notes)
+    assert r2.notes == []
+
+
+async def test_not_on_board_without_display_name_says_someone_else(w):
+    w = w(default_assignee={"DEMO": OTHER})  # only ME has a name
+    r = await w.run(add(assignee="default"))
+    assert any("DEMO-1 was created assigned to someone else, so it is not on your board" in n
+               for n in r.notes)
+
+
+async def test_not_on_board_assignee_name_is_sanitized(w):
+    w = w(default_assignee={"DEMO": OTHER}, names={OTHER: "Alex\x1b[31m Example"})
+    r = await w.run(add(assignee="default"))
+    assert any("DEMO-1 was created assigned to Alex[31m Example, so it is not on your board" in n
+               for n in r.notes)
 
 
 async def test_properties_unsupported_resends_without_marker_once(w):
