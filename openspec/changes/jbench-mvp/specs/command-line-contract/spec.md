@@ -55,3 +55,21 @@ The console SHALL provide completion for commands, flags, project keys/aliases a
 #### Scenario: History privacy
 - **WHEN** history is disabled in configuration
 - **THEN** no console input is written to disk
+
+### Requirement: Field listing and project preferences
+`fields` SHALL list the optional fields `--field` accepts for a destination, read-only, with `--json` `{project, type, parent, fields: [{id, name, kind, required, options: [{id, name}]}]}`. `pin`, `unpin` and `alias` SHALL manage `[projects]` and, with `--json`, print `{pins, aliases}`.
+
+#### Scenario: Fields as JSON
+- **WHEN** the user runs `fields -p DEMO --json`
+- **THEN** stdout holds the object with exactly those four top-level keys
+
+#### Scenario: Another account's token
+- **WHEN** the token belongs to another account and the user runs `pin OPS`
+- **THEN** the exit code is 4, while `unpin` of a stored pin still works
+
+### Requirement: Field argument grammar
+`--field NAME=VALUE` NAME SHALL be a field id or a case-insensitive name. An option value SHALL be a name, or `id:<id>` which is only ever an id. A multi-select value SHALL be comma-separated. Unknown, ambiguous or duplicate fields and bad values SHALL exit 2; fields jbench sets itself SHALL exit 2.
+
+#### Scenario: Comma in an option name
+- **WHEN** a multi-select option is named "North, South"
+- **THEN** it can be chosen only as `id:<id>`, which `jbench fields` shows

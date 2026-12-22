@@ -88,3 +88,32 @@ Entered input SHALL never be discarded by a failure, by dismissing an error, or 
 #### Scenario: Escape and reopen
 - **WHEN** the user types a summary in the OPS lane editor, presses Escape, then presses `n` in OPS again
 - **THEN** the summary is still there
+
+### Requirement: Pinned projects and aliases
+`[projects]` config SHALL hold `pins` (project keys) and `aliases` (name to key). A project argument SHALL resolve as key first, then alias, then exact name. An alias SHALL NOT be an existing project key. The picker SHALL list pinned, then recent, then other relevant projects.
+
+#### Scenario: Alias routes a create
+- **WHEN** the alias `front` names WEB and the user runs `add -p front "X"`
+- **THEN** the issue is created in WEB
+
+#### Scenario: Alias shadows a project key
+- **WHEN** the user runs `alias OPS WEB` and OPS is a project key
+- **THEN** jbench exits 2 and changes nothing
+
+### Requirement: Optional fields at capture
+`add`/`sub` SHALL accept repeatable `--field NAME=VALUE` for optional fields of kinds jbench supports, and the board SHALL offer the same fields with `tab` on a capture card. Both SHALL send equal payloads. Invalid input SHALL exit 2 and unsupported kinds exit 3, with nothing logged or sent.
+
+#### Scenario: Field by name
+- **WHEN** the user runs `add -p DEMO --field Priority=High "X"`
+- **THEN** the create payload carries the High priority id
+
+#### Scenario: Board tab
+- **WHEN** the user presses `tab` on a capture card and fills Description
+- **THEN** the description reaches Jira with the summary
+
+### Requirement: Field values stay local and private
+The action log SHALL record the ids of fields sent, never their values. Values typed with `--field` or `tab` MAY appear in the local console history under the same privacy controls as summaries. After an unknown outcome, "create again" SHALL name the fields it will not resend.
+
+#### Scenario: Create again drops fields
+- **WHEN** an unknown create was sent with Description and the user chooses create again
+- **THEN** the prompt names Description and the new create omits it

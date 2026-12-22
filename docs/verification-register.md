@@ -47,6 +47,9 @@ Rows marked `verified-live` were checked by hand against one Jira Cloud site on 
 | V32 | a successful transition returns 204 with no body | assumed | none | `transition_issue` (slice 4a) |
 | V33 | a transition id that is no longer available is rejected with 400 (`errorMessages`), not 409, and changes nothing | assumed | none | stale transition rejection (`transition_issue`, slice 4a) |
 | V34 | transition `fields` (with `expand=transitions.fields`) is a map keyed by field id with `required`, `schema`, `allowedValues`, `hasDefaultValue` as in createmeta | assumed | none | `transitions` (`RestJira.transitions`, slice 4a) |
+| V35 | createmeta marks optional fields `required: false`; Priority may be `required: true` with `hasDefaultValue: true` | assumed | none | `offerable`, `fields`, `--field`, board `tab` (slice 4b) |
+| V36 | `fields.assignee.displayName` is present in issue reads | assumed | none | assignee name in the not-on-your-board note (slice 4b) |
+| V37 | a textarea field accepts ADF with several paragraphs and `hardBreak` | assumed | none | multi-paragraph `--field` text (`services/fields.py`, slice 4b) |
 
 ## Performance baseline
 

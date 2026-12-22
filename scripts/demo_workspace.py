@@ -14,7 +14,15 @@ from jbench.cache import Snapshot
 from jbench.config import Config
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
-from jbench.models import Issue, IssueRef, Project, TransitionMeta
+from jbench.models import (
+    AllowedValue,
+    FieldMeta,
+    Issue,
+    IssueRef,
+    IssueTypeMeta,
+    Project,
+    TransitionMeta,
+)
 from jbench.results import IssueList
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
@@ -33,6 +41,24 @@ WORKFLOW = {
     ],
 }
 PRIOS = ["Highest", "High", "Medium", "Low", None]
+# What `n` / `N` then `tab` offers in the demo: optional fields only, so a plain `enter` still creates.
+TASK_TYPE = IssueTypeMeta(id="10001", name="Task", subtask=False, hierarchy_level=0)
+SUB_TYPE = IssueTypeMeta(id="10003", name="Sub-task", subtask=True, hierarchy_level=-1)
+CREATE_FIELDS = [
+    FieldMeta(field_id="description", name="Description", required=False, has_default=False,
+              schema_type="string"),
+    FieldMeta(field_id="priority", name="Priority", required=False, has_default=True,
+              schema_type="priority",
+              allowed_values=[AllowedValue(id=str(i), name=n) for i, n in enumerate(["High", "Medium", "Low"], 1)]),
+    FieldMeta(field_id="customfield_10010", name="Region", required=False, has_default=False,
+              schema_type="option", allowed_values=[AllowedValue(id="1", name="North"),
+                                                    AllowedValue(id="2", name="South")]),
+]
+
+
+def capture_meta(projects) -> dict:
+    return {"issue_types": {p.key: [TASK_TYPE, SUB_TYPE] for p in projects},
+            "fields": {(p.key, t.id): list(CREATE_FIELDS) for p in projects for t in (TASK_TYPE, SUB_TYPE)}}
 
 
 def dataset(n_issues: int = 200, n_projects: int = 30) -> FakeJira:
@@ -58,7 +84,7 @@ def dataset(n_issues: int = 200, n_projects: int = 30) -> FakeJira:
                                                "parent": IssueRef(key=issues[30].key)})
     assert issues[30].project == p0
     return FakeJira(issues, projects, account_id=ACCOUNT, page_size=100,
-                    workflow=WORKFLOW)
+                    workflow=WORKFLOW, **capture_meta(projects))
 
 
 README_ISSUES = [  # (key, summary, status, category, priority, type, parent)
@@ -94,7 +120,7 @@ def readme_dataset() -> FakeJira:
             parent=IssueRef(key=parent, summary=PARENTS[parent]) if parent else None,
             updated=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=100 - n)))
     return FakeJira(issues, list(projects.values()), account_id=ACCOUNT, page_size=100,
-                    workflow=WORKFLOW)
+                    workflow=WORKFLOW, **capture_meta(projects.values()))
 
 
 def build() -> JbenchApp:
