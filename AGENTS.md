@@ -11,7 +11,8 @@ it applies to every agent, not only Claude).
 - Slice 4b (project pins and aliases, optional fields at capture with `--field`
   and the board's `tab`) is complete on branch `jbench-slice-4b`: all nine
   tasks reviewed and the final-review fixes applied. It awaits human review,
-  a PR and CI.
+  a PR and CI. One known issue is open (board draft fields when a card has a
+  pending create; see "Known issue" in the 4b carry-over).
 - Live Jira has not been used for 4a or 4b: V14 and V32–V37 in
   `docs/verification-register.md` are still `assumed`.
 - **Next step, after 4b merges:** tracker task 5.5 in

@@ -111,6 +111,22 @@ to them, `*-design-review.md`, `*-plan-review.md`).
   does (x=3); the CLI/board parity test compares whole field dictionaries; README and
   the OpenSpec requirement say `fields` lists every field `--field` accepts (the `tab`
   picker offers the optional ones); AGENTS.md updated.
+- **Residual round (authorized by the maintainer):** F2 was finished — every "not
+  pinned" outcome of `unpin` is decided inside the locked callback, and a missing or
+  other-account config is `config_changed` (exit 2). An attempt to finish F1 (per-card
+  draft generations) was reverted after review reproduced a regression (reopening an
+  unknown-outcome draft dropped its fields) and an unfixed case (two pending creates on
+  one card).
+
+## Known issue: board draft fields and pending creates (open)
+
+Board drafts (summary, added fields, `FieldList`) are kept per card, while a card can
+hold several pending creates. Remaining case: after a create's outcome is unknown, if a
+new draft on the same card gets fields before `r` settles the old create, a confirmed
+or "create it again" outcome clears that draft's fields and `FieldList` (its summary
+stays). Nothing wrong is sent to Jira: the fields are lost from the draft and `tab`
+adds them again. Proper fix: track drafts per operation, not per card — a design change
+to the board's draft model, to be planned and reviewed on its own.
 
 ## Documentation and screenshots
 
