@@ -30,7 +30,11 @@ The action log (`actions.log`, mode 0600, one per Jira identity) contains
 operation records including task summaries. Treat it as sensitive; clear it
 with `jbench log clear`. The saved board snapshot and the console history
 (both mode 0600) also hold task text; clear them with `jbench cache clear` and
-`jbench history clear`, or everything with `jbench logout --purge`. See the
+`jbench history clear`, or everything with `jbench logout --purge`. Commands
+typed in the workspace console, including `--field` values, are kept in that
+history; board actions (a capture card's summary, fields added with `tab`) are
+only echoed in the console and are not saved to it. The action log records only
+the field ids, never the values. See the
 README for locations.
 
 ## Untrusted content

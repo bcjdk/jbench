@@ -2,7 +2,7 @@
 import shlex
 from collections.abc import Callable
 from dataclasses import replace
-from typing import ClassVar
+from typing import ClassVar, NamedTuple
 
 from rich.cells import cell_len, chop_cells
 from rich.style import Style
@@ -19,7 +19,8 @@ from textual.widgets import Input, Static
 from jbench.errors import ExitCode, JbenchError
 from jbench.links import ISSUE_RE, PROJECT_RE, click_style, fit, is_ref, sanitize
 from jbench.models import Issue
-from jbench.results import WriteResult
+from jbench.results import FieldList, WriteResult
+from jbench.services.fields import FieldSpec
 from jbench.store import BoardStore, PendingOp, StatusMark
 from jbench.tui.board_model import (
     COLUMNS,
@@ -40,9 +41,33 @@ from jbench.tui.board_model import (
 )
 from jbench.tui.capture import BUSY_NOTE, HINT, UNKNOWN_NOTE, CaptureEditor
 from jbench.tui.theme import role_styles
+from jbench.tui.tui_ui import FieldsScreen, PromptScreen
+
+FieldValues = dict[str, str | list[str]]
+
+
+class _Sent(NamedTuple):
+    """A line this board started: its draft, what was submitted, and what a failure restores."""
+    key: str
+    text: str
+    reopen: bool
+    fields: FieldValues | None = None
+    meta: FieldList | None = None
+    gen: int = 0  # the draft's identity (Board._draft_gen) when it was submitted
+
+
+def _wire(spec: FieldSpec, raw: str | list[str]) -> str:
+    """A field's raw form value as `--field` VALUE: options always by id, labels as typed."""
+    if spec.kind == "option":
+        return f"id:{raw}"
+    if spec.kind == "multi_option":
+        return ",".join(f"id:{i}" for i in ([raw] if isinstance(raw, str) else raw))
+    return raw if isinstance(raw, str) else ",".join(raw)
+
 
 SEP = " │ "
 POSTIT_LINES = 4
+CARD_MIN = 53  # capture card floor: border, padding and the 47-cell hint all fit
 NAME_MAX = 40  # lane header project-name cap, cells
 _DEFAULT_WIDTH = 80
 
@@ -458,7 +483,16 @@ class Board(VerticalScroll, can_focus=True):
         # Capture (§3.6): session-only drafts keyed `lane:KEY` / `card:KEY`; lines this board
         # started -> (draft key, submitted text, reopen the editor on failure).
         self.drafts: dict[str, str] = {}
-        self._inflight: dict[str, tuple[str, str, bool]] = {}
+        self._inflight: dict[str, _Sent] = {}
+        # `tab` (slice 4b): optional fields added to a draft (field id -> raw value as the form
+        # gives it, option ids), the FieldList they were picked from, and `fields` lines in flight.
+        self.draft_fields: dict[str, FieldValues] = {}
+        self.draft_meta: dict[str, FieldList] = {}
+        self._fields_inflight: dict[str, str] = {}
+        # Draft identity per key: bumped when the user starts over on a key whose create is still
+        # in flight, so a late result can tell its own draft from a replacement.
+        self._draft_gen: dict[str, int] = {}
+        self._info: Static | None = None
         self._editor: CaptureEditor | None = None
         self.run_line: Callable[[str], bool] = lambda line: False  # set by the app
 
@@ -683,7 +717,10 @@ class Board(VerticalScroll, can_focus=True):
         name = next((sanitize(la.project.name) for la in self._lanes if la.project.key == ref), ref)
         return f"NEW · Task in {ref}" + (f" {name}" if name != ref else "")
 
-    def _open(self, draft_key: str) -> None:
+    def _open(self, draft_key: str, resume: bool = False) -> None:
+        """`resume`: the automatic reopen of the same draft after a failed create (not a new one)."""
+        if not resume and any(sent.key == draft_key for sent in self._inflight.values()):
+            self._draft_gen[draft_key] = self._draft_gen.get(draft_key, 0) + 1
         kind, ref = draft_key.split(":", 1)
         lane_key = ref if kind == "lane" else (
             i.project.key if (i := self._issue_by_key(ref)) else ref.rsplit("-", 1)[0])
@@ -694,6 +731,7 @@ class Board(VerticalScroll, can_focus=True):
                                           self.drafts.get(draft_key, ""))
         self._subtitle(ed)
         self.mount(ed)
+        self._sync_info()
         self._place_editor()
         self.call_after_refresh(self._place_editor, True)
         ed.focus()
@@ -721,7 +759,15 @@ class Board(VerticalScroll, can_focus=True):
         lane = self._widgets.get(ed.lane_key)
         y = lane.virtual_region.y + 1 if lane is not None and lane.is_mounted else 0
         ed.styles.offset = (0, y)
-        ed.styles.width = min(self._width, max(col_width(self._width), 48))
+        width = min(self._width, max(col_width(self._width), CARD_MIN))
+        ed.styles.width = width
+        if (info := self._info) is not None and info.is_attached:
+            ed.styles.height, ed.styles.padding = 4, (0, 2, 1, 2)
+            # inside the border (1) and padding (2), where the summary text starts
+            info.styles.offset, info.styles.width = (3, y + 2), max(width - 6, 1)
+            info.update(Text(fit(self.card_line(ed.draft_key), max(width - 6, 1)).rstrip()))
+        else:
+            ed.styles.height, ed.styles.padding = 3, (0, 2)
         if reveal:  # only on open: a store update must not fight the user's scrolling
             self.scroll_to_region(Region(0, y, 1, 3), animate=False, immediate=False)
 
@@ -730,6 +776,9 @@ class Board(VerticalScroll, can_focus=True):
         ed, self._editor = self._editor, None
         if ed is None:
             return
+        if self._info is not None:
+            self._info.remove()
+            self._info = None
         if ed.value:
             self.drafts[ed.draft_key] = ed.value
         else:
@@ -750,35 +799,169 @@ class Board(VerticalScroll, can_focus=True):
         text = ed.value
         if not text.strip():
             return
-        kind, ref = ed.draft_key.split(":", 1)
-        # `--`: a summary starting with `-` is never an option
-        line = shlex.join(["add", "-p", ref, "--", text] if kind == "lane" else ["sub", ref, "--", text])
+        key = ed.draft_key
+        line = shlex.join(self._command(key, text))
         if not self.run_line(line):
             ed.border_subtitle = BUSY_NOTE  # text and focus stay in the editor
             return
-        self._inflight[line] = (ed.draft_key, text, True)
+        # The fields leave the draft with the line; a failed create puts them back.
+        self._inflight[line] = _Sent(key, text, True, self.draft_fields.pop(key, None),
+                                     self.draft_meta.pop(key, None), self._draft_gen.get(key, 0))
         self.close_editor()
+
+    def _command(self, key: str, text: str) -> list[str]:
+        """The console line for a draft: today's `add`/`sub` unless `tab` resolved a FieldList."""
+        kind, ref = key.split(":", 1)
+        argv = ["add", "-p", ref] if kind == "lane" else ["sub", ref]
+        if (meta := self.draft_meta.get(key)) is not None:
+            argv += ["--type", meta.type]
+            have = self.draft_fields.get(key, {})
+            for spec in meta.fields:  # createmeta order, whatever the order they were added in
+                if spec.field_id in have:
+                    argv += ["--field", f"{spec.field_id}={_wire(spec, have[spec.field_id])}"]
+        # `--`: a summary starting with `-` is never an option
+        return [*argv, "--", text]
 
     def write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
         """Console callback for every finished add/sub/reconcile line; only ours matter."""
         got = self._inflight.pop(line, None)
         if got is None or not self.is_attached:
             return
-        key, text, reopen = got
+        key, text, reopen = got.key, got.text, got.reopen
         created = error is None or error.code == ExitCode.ACKED_DETAILS_UNAVAILABLE
         if created:
             if self.drafts.get(key) == text:  # never drop text edited since the submit
                 del self.drafts[key]
-        elif reopen and error.code != ExitCode.UNKNOWN_OUTCOME:
-            self.drafts.setdefault(key, text)
-            # Reopen only where the user already is: never pull focus out of the console,
-            # the filter or a hidden board (keystrokes would land in an invisible editor).
-            if self._editor is None and self.display and self.app.focused in (None, self):
-                self._open(key)
+        else:
+            restores_text = reopen and error.code != ExitCode.UNKNOWN_OUTCOME
+            # The fields belong to the submitted draft only. If the user started over on this key
+            # since (the generation moved on), they are dropped, even when the new text is
+            # identical: losing them is recoverable (`tab`); misattaching them is not.
+            if (got.gen == self._draft_gen.get(key, 0)
+                    and key not in self.draft_fields and key not in self.draft_meta):
+                if got.fields is not None:
+                    self.draft_fields[key] = got.fields
+                if got.meta is not None:
+                    self.draft_meta[key] = got.meta
+                if self._editor is not None and self._editor.draft_key == key:
+                    self._sync_info()
+            if restores_text:
+                self.drafts.setdefault(key, text)
+                # Reopen only where the user already is: never pull focus out of the console,
+                # the filter or a hidden board (keystrokes would land in an invisible editor).
+                if self._editor is None and self.display and self.app.focused in (None, self):
+                    self._open(key, resume=True)
+                else:
+                    kind, ref = key.split(":", 1)
+                    self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "
+                                "to edit", severity="warning")
+
+    # -- optional fields (slice 4b) ----------------------------------------------------
+    def card_line(self, key: str) -> str:
+        """`Task · + Description, Priority` (names sanitized; just the type once all are removed)."""
+        meta = self.draft_meta.get(key)
+        if meta is None:
+            return ""
+        have = self.draft_fields.get(key, {})
+        names = [sanitize(s.name) for s in meta.fields if s.field_id in have]
+        return sanitize(meta.type) + (" · + " + ", ".join(names) if names else "")
+
+    def _sync_info(self) -> None:
+        """Mount or drop the card's `type · + fields` row to match the open draft."""
+        ed = self._editor
+        want = ed is not None and ed.draft_key in self.draft_meta
+        if want and self._info is None:
+            self._info = Static("", id="capture-info", markup=False)
+            self._info.styles.layer = "capture"
+            self._info.styles.position = "absolute"
+            self._info.styles.height = 1
+            self._info.styles.background = self.app.get_css_variables().get("surface", "black")
+            self.mount(self._info)
+        elif not want and self._info is not None:
+            self._info.remove()
+            self._info = None
+        self.call_after_refresh(self._place_editor)
+
+    def on_capture_editor_fields_requested(self, message: CaptureEditor.FieldsRequested) -> None:
+        message.stop()
+        ed, key = self._editor, message.draft_key
+        if ed is None or ed.draft_key != key:
+            return
+        kind, ref = key.split(":", 1)
+        argv = ["fields", "-p", ref] if kind == "lane" else ["fields", "--parent", ref]
+        if (meta := self.draft_meta.get(key)) is not None:
+            argv += ["--type", meta.type]
+        line = shlex.join(argv)
+        if not self.run_line(line):
+            ed.border_subtitle = BUSY_NOTE
+            return
+        self._fields_inflight[line] = key
+
+    def fields_done(self, line: str, result: FieldList | None, error: JbenchError | None) -> None:
+        """Console callback for every finished `fields` line; only ours matter."""
+        key = self._fields_inflight.pop(line, None)
+        ed = self._editor
+        if key is None or not self.is_attached or ed is None or ed.draft_key != key:
+            return
+        if result is None:
+            # Text, not str: a Jira message in a border title is parsed as markup
+            ed.border_subtitle = Text(sanitize(error.message if error else "fields unavailable"))  # type: ignore[assignment]
+            return
+        if (old := self.draft_meta.get(key)) is not None and old.type != result.type:
+            self.draft_fields.pop(key, None)  # values were picked for another type
+        self.draft_meta[key] = result
+        have = self.draft_fields.get(key)
+        if have is not None:  # a field Jira stopped offering cannot be sent
+            for fid in [f for f in have if f not in {s.field_id for s in result.fields}]:
+                del have[fid]
+        self._sync_info()
+        self._picker(key)
+
+    def _picker(self, key: str) -> None:
+        meta = self.draft_meta[key]
+        specs = [s for s in meta.fields if not s.required]
+        have = self.draft_fields.get(key, {})
+        names = [sanitize(s.name) + (" (added)" if s.field_id in have else "") for s in specs]
+        if not specs:
+            if self._editor is not None:
+                self._editor.border_subtitle = "no optional fields for this type"
+            return
+
+        def picked(i: int | None) -> None:
+            if i is None:
+                self._back_to_editor(key)
+            elif specs[i].field_id in self.draft_fields.get(key, {}):
+                self.app.push_screen(PromptScreen(sanitize(specs[i].name), ["Edit", "Remove"]),
+                                     lambda n: self._edit_or_remove(key, specs[i], n))
             else:
-                kind, ref = key.split(":", 1)
-                self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "
-                            "to edit", severity="warning")
+                self._form(key, specs[i])
+
+        title = f"Add a field — {sanitize(meta.project)} · {sanitize(meta.type)}"
+        self.app.push_screen(PromptScreen(title, names), picked)
+
+    def _edit_or_remove(self, key: str, spec: FieldSpec, choice: int | None) -> None:
+        if choice == 0:
+            self._form(key, spec)
+            return
+        if choice == 1:
+            self.draft_fields.get(key, {}).pop(spec.field_id, None)
+            self._sync_info()
+        self._back_to_editor(key)
+
+    def _form(self, key: str, spec: FieldSpec) -> None:
+        values = dict(self.draft_fields.get(key, {}))
+
+        def done(got: tuple[bool, dict] | None) -> None:
+            if got is not None and got[0] and key in self.draft_meta:
+                self.draft_fields.setdefault(key, {})[spec.field_id] = got[1][spec.field_id]
+                self._sync_info()
+            self._back_to_editor(key)
+
+        self.app.push_screen(FieldsScreen(sanitize(spec.name), [spec], values, heading="optional field"), done)
+
+    def _back_to_editor(self, key: str) -> None:
+        if self._editor is not None and self._editor.draft_key == key:
+            self._editor.focus()
 
     def action_new_task(self) -> None:
         if self.selection is not None and self.selection.lane < len(self._lanes):
@@ -839,7 +1022,13 @@ class Board(VerticalScroll, can_focus=True):
         if p.state in ("unknown", "acked"):
             line = shlex.join(["reconcile", p.op])
             if self.run_line(line):
-                self._inflight[line] = (key, p.summary, False)
+                # Like a submit: the fields travel with the operation, so a confirmed or recreated
+                # create settles them with its summary; an unresolved one puts them back.
+                self._inflight[line] = _Sent(key, p.summary, False, self.draft_fields.pop(key, None),
+                                             self.draft_meta.pop(key, None),
+                                             self._draft_gen.get(key, 0))
+                if self._editor is not None and self._editor.draft_key == key:
+                    self._sync_info()
             else:
                 self.notify(BUSY_NOTE, severity="warning")
         elif p.state == "sent":

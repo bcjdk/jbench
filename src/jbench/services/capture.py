@@ -2,19 +2,19 @@
 reached `sent` gets exactly one outcome line."""
 import asyncio
 import contextlib
-from collections import Counter
 
 from ..actionlog import ActionLog, new_op_id
 from ..config import Config, update_config
 from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError, unknown_outcome
 from ..links import issue_url, sanitize
-from ..requests import AddRequest, SubRequest
-from ..results import WriteResult
+from ..requests import AddRequest, FieldsRequest, SubRequest
+from ..results import FieldList, WriteResult
 from ..store import PendingOp
 from ..ui import Ui
-from .destination import Destination, create_fields, issue_types, resolve
-from .fields import FieldSpec, serialize
+from .destination import Destination, create_fields, issue_types, resolve_destination
+from .field_args import UnknownOption, parse_field_args, resolve_field_args
+from .fields import FieldSpec, offerable, serialize
 from .fields import classify as classify_fields
 
 MARKER = "jbench.op"
@@ -138,8 +138,13 @@ async def confirm(ctx: AppContext, op: str, issue_id: str, key: str,
     res.state, res.project, res.project_name, res.assigned_to_me = (
         "confirmed", issue.project.key, issue.project.name, mine)
     if not mine:
-        where = "unassigned" if issue.assignee_account_id is None else "assigned to someone else"
-        res.notes.append(f"{key} is {where}, so it is not on your board")
+        if issue.assignee_account_id is None:
+            where = "unassigned"
+        elif issue.assignee_name:
+            where = f"assigned to {sanitize(issue.assignee_name)}"
+        else:
+            where = "assigned to someone else"
+        res.notes.append(f"{key} was created {where}, so it is not on your board")
     if store is not None:
         if mine:
             store.apply_issue(started, issue)
@@ -164,28 +169,30 @@ class CaptureService:
         cfg = ctx.require_config()
         adapter = await ctx.adapter()
         log = await asyncio.to_thread(ctx.actionlog)
-        ops = await asyncio.to_thread(log.operations)
-        recent = list(dict.fromkeys(
-            r.fields["project"] for r in reversed(ops.values())
-            if r.action == "create" and r.fields.get("project", "-") != "-"))[:10]
-        relevant = []
-        if ctx.store is not None:
-            issues = ctx.store.issues()
-            by_key = {i.project.key: i.project for i in issues}
-            relevant = [by_key[k] for k, _ in Counter(i.project.key for i in issues).most_common()]
-        dest = await resolve(adapter=adapter, cfg=cfg, ctx=ctx, ui=ui,
-                             project=getattr(req, "project", None),
-                             parent=getattr(req, "parent", None), type_name=req.type,
-                             relevant=relevant, recent=recent,
-                             project_is_key=getattr(req, "project_is_key", False))
+        dest = await resolve_destination(
+            ctx=ctx, adapter=adapter, cfg=cfg, ui=ui, project=getattr(req, "project", None),
+            parent=getattr(req, "parent", None), type_name=req.type,
+            project_is_key=getattr(req, "project_is_key", False), log=log)
         await self._duplicate_guard(log, req, dest, ui)
 
         proj, type_id = dest.project.key, dest.issuetype.id
         meta = await create_fields(adapter, ctx, proj, type_id)
+        args = parse_field_args(req.fields)
+        try:
+            given = resolve_field_args(args, meta)
+        except UnknownOption:  # an option added in Jira since the cache was filled: refetch once
+            meta = await create_fields(adapter, ctx, proj, type_id, refresh=True)
+            given = resolve_field_args(args, meta)
+        try:  # all validation happens here, before anything is asked, logged or sent
+            supplied = {sp.field_id: serialize(sp, raw) for sp, raw in given}
+        except ValueError as e:
+            raise JbenchError(ExitCode.USAGE, "invalid_field", str(e)) from None
         specs, unsupported = classify_fields(meta)
         if unsupported:
             raise _unsupported(proj, [f.name for f in unsupported])
-        extra = await self._ask(ui, proj, type_id, specs) if specs else {}
+        specs = [sp for sp in specs if sp.field_id not in supplied]
+        extra = {**supplied, **(await self._ask(ui, proj, type_id, specs) if specs else {})}
+        field_ids = ",".join(sorted(supplied))
 
         mode = req.assignee
         marker = cfg.capabilities.get("create_properties") is not False
@@ -202,7 +209,8 @@ class CaptureService:
                 fields["assignee"] = None
             op = new_op_id()
             try:
-                issue_id, key = await self._send(op, gen, dest, req.summary, mode, fields, marker)
+                issue_id, key = await self._send(op, gen, dest, req.summary, mode, fields, marker,
+                                                 field_ids)
             except JbenchError as e:
                 errs = e.extra.get("field_errors") or {}
                 if e.code != ExitCode.REJECTED or not errs:
@@ -291,7 +299,7 @@ class CaptureService:
             await asyncio.to_thread(update_config, cfg, change)
 
     async def _send(self, op: str, gen: int, dest: Destination, summary: str, mode: str,
-                    fields: dict, marker: bool) -> tuple[str, str]:
+                    fields: dict, marker: bool, field_ids: str = "") -> tuple[str, str]:
         """Lock held only from `sent` to the outcome line; no prompts in here."""
         ctx = self.ctx
         async with ctx.write_lock:
@@ -305,7 +313,8 @@ class CaptureService:
             log = await asyncio.to_thread(ctx.actionlog)
             try:
                 await _append(log, op, "sent", project=dest.project.key, type=dest.issuetype.name,
-                              parent=dest.parent_key, assignee=mode, summary=summary)
+                              parent=dest.parent_key, assignee=mode, summary=summary,
+                              **({"fields": field_ids} if field_ids else {}))
             except asyncio.CancelledError:  # the line landed, the POST never started
                 await _append(log, op, "rejected", reason="not_sent")
                 raise
@@ -367,3 +376,19 @@ def _unsupported(proj: str, names: list[str]) -> JbenchError:
     return JbenchError(ExitCode.NEEDS_INPUT, "unsupported_fields",
                        f"{proj} needs fields jbench can't fill ({', '.join(sanitize(n) for n in names)}); "
                        f"create it in Jira: jbench open {proj}")
+
+
+async def list_fields(ctx: AppContext, req: FieldsRequest, ui: Ui) -> FieldList:
+    """Read-only: what --field accepts for the destination, in createmeta order."""
+    cfg = ctx.require_config()
+    adapter = await ctx.adapter()
+    dest = await resolve_destination(ctx=ctx, adapter=adapter, cfg=cfg, ui=ui,
+                                     project=req.project, parent=req.parent,
+                                     type_name=req.type, project_is_key=req.project_is_key)
+    meta = await create_fields(adapter, ctx, dest.project.key, dest.issuetype.id)
+    required, _unsupported = classify_fields(meta)
+    by_id = {s.field_id: s for s in (*offerable(meta), *required)}
+    return FieldList(project=dest.project.key, type=dest.issuetype.name,
+                     type_id=dest.issuetype.id, parent=dest.parent_key,
+                     fields=[by_id[f.field_id] for f in meta if f.field_id in by_id],
+                     warnings=list(dest.notes))

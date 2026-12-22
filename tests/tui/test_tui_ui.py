@@ -160,6 +160,33 @@ async def test_option_labels_render_literally():
         assert any(isinstance(p, Text) and p.plain == "[/x] evil" for p in prompts)
 
 
+async def test_form_labels_and_option_names_are_sanitized_but_ids_kept():
+    esc = "\x1b[31m"
+    multi = FieldSpec(field_id="cf_m", name=f"Tea{esc}ms", kind="multi_option", required=False,
+                      options=[AllowedValue(id="7", name=f"Re{esc}d")])
+    opt = FieldSpec(field_id="cf_o", name=f"Are{esc}a", kind="option", required=False,
+                    options=[AllowedValue(id="9", name=f"No{esc}rth")])
+    app = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        out = start(app, TuiUi(app).ask_fields("DEMO", [opt, multi], {"cf_o": "9", "cf_m": ["7"]}))
+        await wait_for_screen(pilot, app, FieldsScreen)
+        labels = [str(lb.render()) for lb in app.screen.query("Label")]
+        assert not any("\x1b" in t for t in labels)
+        assert any("Are[31ma" in t for t in labels) and any("Tea[31mms" in t for t in labels)
+        sel = app.screen.query_one(SelectionList)
+        assert [o.value for o in sel.options] == ["7"]
+        assert all("\x1b" not in str(o.prompt) for o in sel.options)
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        prompts = [str(o.prompt) for o in app.screen.query_one(SelectOverlay).options]
+        assert all("\x1b" not in p for p in prompts) and "No[31mrth" in prompts
+        await pilot.press("escape")
+        app.screen.action_submit()
+        await wait_for(pilot, lambda: out)
+        assert out == [{"cf_o": "9", "cf_m": ["7"]}]
+
+
 async def test_console_add_prompts_required_field_and_creates():
     t = IssueTypeMeta(id="10001", name="Task", subtask=False, hierarchy_level=0)
     fake = FakeJira([mk(1, assignee=ME)], [DEMO], issue_types={"DEMO": [t]},

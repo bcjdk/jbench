@@ -11,7 +11,8 @@ import tomli_w
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .errors import ExitCode, JbenchError
-from .links import PROJECT_RE, SITE_RE
+from .filelock import exclusive
+from .links import ISSUE_RE, PROJECT_RE, SITE_RE
 from .models import Identity
 
 # ASCII-only validation (fullmatch); ids become path components, so keep them strict.
@@ -52,6 +53,43 @@ class CaptureSettings(BaseModel):
         return v if v is None else _check(PROJECT_RE, v, "inbox project key")
 
 
+ALIAS_RE = re.compile(r"[a-z0-9_-]{1,32}")
+
+
+def alias_name_problem(name: str) -> str | None:
+    """None if `name` is a usable alias name, else the reason (names are folded to lower case)."""
+    low = name.lower()
+    if not ALIAS_RE.fullmatch(low):
+        return "an alias is 1-32 characters: letters, digits, '_' or '-'"
+    if ISSUE_RE.fullmatch(low.upper()):
+        return "that looks like an issue key"
+    return None
+
+
+class ProjectPrefs(BaseModel):
+    pins: list[str] = []  # project keys, in the order they are shown
+    aliases: dict[str, str] = {}  # lower-case alias name -> project key
+
+    @field_validator("pins")
+    @classmethod
+    def _pins(cls, v: list[str]) -> list[str]:
+        for k in v:
+            _check(PROJECT_RE, k, "pinned project key")
+        if len(set(v)) != len(v):
+            raise ValueError("duplicate pinned project")
+        return v
+
+    @field_validator("aliases")
+    @classmethod
+    def _aliases(cls, v: dict[str, str]) -> dict[str, str]:
+        for name, key in v.items():
+            if name != name.lower() or (problem := alias_name_problem(name)):
+                raise ValueError(f"invalid alias name {name!r}"
+                                 + (f": {problem}" if name == name.lower() else ": must be lower case"))
+            _check(PROJECT_RE, key, "alias target project key")
+        return v
+
+
 class Config(BaseModel):
     site_host: str
     api_base: str
@@ -67,6 +105,7 @@ class Config(BaseModel):
     history: HistorySettings = HistorySettings()
     ui: UiSettings = UiSettings()
     capture: CaptureSettings = CaptureSettings()
+    projects: ProjectPrefs = ProjectPrefs()
     theme: dict[str, str] = {}
     refresh_seconds: int = Field(default=60, ge=15, le=3600)
     echo_commands: bool = True
@@ -127,7 +166,14 @@ def load_config() -> Config | None:
 
 def save_config(cfg: Config) -> None:
     path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # the lock file lives here
+    with exclusive(path):
+        _write(cfg)
+
+
+def _write(cfg: Config) -> None:
+    """Atomic replace of the config file. Never takes the lock: callers hold it (not re-entrant)."""
+    path = config_path()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".tmp")  # 0600
     try:
         with os.fdopen(fd, "wb") as f:
@@ -141,16 +187,21 @@ def save_config(cfg: Config) -> None:
 def update_config(running: Config, change: Callable[[Config], Config]) -> Config | None:
     """Apply `change` to the config file as it is on disk now (it may have been edited since
     `running` was loaded) and save it. Skipped (None) when the file is missing, invalid or
-    names another account than `running`."""
-    try:
-        current = load_config()
-    except JbenchError:
-        return None
-    if current is None or (current.cloud_id, current.account_id) != (running.cloud_id, running.account_id):
-        return None
-    new = change(current)
-    save_config(new)
-    return new
+    names another account than `running`. A `change` that returns its argument writes nothing. The whole load -> change -> write holds the
+    exclusive config lock, so concurrent processes cannot overwrite each other's change."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with exclusive(path):
+        try:
+            current = load_config()
+        except JbenchError:
+            return None
+        if current is None or (current.cloud_id, current.account_id) != (running.cloud_id, running.account_id):
+            return None
+        new = change(current)
+        if new is not current:  # unchanged: nothing to write
+            _write(new)
+        return new
 
 
 def identity_dir(kind: Literal["cache", "data"], identity: Identity) -> Path:

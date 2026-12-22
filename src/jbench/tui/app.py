@@ -133,9 +133,12 @@ class JbenchApp(App):
         console.on_issue, console.token = self.store.update_issue, self.store.token
         board = self.query_one(Board)
         board.run_line, console.on_write_done = self._run_from_board, board.write_done
+        console.on_fields_done = board.fields_done
         self.run_worker(self._recover, group="recover", exit_on_error=False)
         self.query_one("#console-input", ConsoleInput).sources = lambda: (
-            [i.key for i in self.store.issues()], sorted({i.project.key for i in self.store.issues()}))
+            [i.key for i in self.store.issues()],
+            sorted({i.project.key for i in self.store.issues()}
+                   | set(cfg.projects.aliases if (cfg := self.ctx.config_or_none()) else {})))
         self.watch(self.query_one(Board), "view", self._on_view, init=False)
         self._apply_layout()
         self._refresh_header()

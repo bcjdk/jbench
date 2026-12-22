@@ -31,6 +31,7 @@ class Issue(_Frozen):
     project: Project
     parent: IssueRef | None = None
     assignee_account_id: str | None = None
+    assignee_name: str | None = None
     creator_account_id: str | None = None
     updated: datetime
     subtasks: list[IssueRef] = []

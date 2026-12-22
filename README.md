@@ -52,12 +52,13 @@ Early, and honest about it:
   preview, filters, layouts, background refresh, cached fast start; CLI
   `list`, `search`, `show`, `projects`, `open`, `doctor`, `log`, `logout`),
   task and subtask capture (`add`, `sub`, `context`, `reconcile`, and `n`/`N`
-  on the board) and status changes (`status`, `done`, `s` on the board,
+  on the board), project pins and aliases (`pin`, `unpin`, `alias`), optional
+  fields at capture (`--field`, `fields`, and `tab` on the board's capture
+  card) and status changes (`status`, `done`, `s` on the board,
   `r`/`x` on marked cards). Capture has been used by hand against a live
   Jira Cloud site, including recovery after an interrupted create; status
-  changes so far only against a mock Jira.
-- **Next:** project selection (pins, aliases, recents) and optional fields at
-  capture. See the [roadmap](#roadmap).
+  changes, pins, aliases and optional fields so far only against a mock Jira.
+- **Next:** the `jb` shorthand. See the [roadmap](#roadmap).
 - **Tested:** over 1,100 automated tests against a mock Jira, on macOS, Linux
   and Windows in CI; used by hand against a live Jira Cloud site. Details in
   the [verification register](docs/verification-register.md) and
@@ -134,8 +135,11 @@ jira-cli config; never its token.
 | `jbench show KEY` | One issue, e.g. `jbench show DEMO-123` |
 | `jbench projects [--all]` | Relevant projects, or all accessible ones |
 | `jbench open KEY\|PROJECT` | Open an issue or project in the browser |
-| `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else your inbox project, else you pick) |
-| `jbench sub [--type T] [--assignee me\|default\|none] PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
+| `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] [--field NAME=VALUE]... SUMMARY` | Create a task in a project (`-p`, else the working context, else your inbox project, else you pick) |
+| `jbench sub [--type T] [--assignee me\|default\|none] [--field NAME=VALUE]... PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
+| `jbench fields [-p PROJECT \| --parent KEY] [--type T]` | List every field `--field` accepts for a destination (required ones marked), with ids and options (read-only) |
+| `jbench pin [PROJECT]` / `jbench unpin PROJECT` | Pin a project so the picker lists it first; no argument lists the pins |
+| `jbench alias [NAME PROJECT \| --remove NAME]` | Give a project a short name; no argument lists the aliases |
 | `jbench status KEY [TARGET]` | Change an issue's status using only Jira's available transitions (picker, or TARGET as a status/transition name) |
 | `jbench done KEY` | Move an issue to Done using its available Done transition |
 | `jbench context [PROJECT \| --clear]` | Show or set where new issues go |
@@ -150,7 +154,8 @@ jira-cli config; never its token.
 
 PROJECT is a project key (`DEMO`, any case) or the project's whole name
 (`"Billing System Dev"`, quoted when it has spaces). A name must match
-exactly, ignoring case and surrounding spaces; a partial name is refused with
+exactly, ignoring case and surrounding spaces (an alias, below, is tried before
+the name); a partial name is refused with
 up to five similar projects listed, and nothing is created. A key always wins:
 if another project happens to be named like that key, jbench uses the key's
 project and prints a note naming the other one. If two projects share a name
@@ -159,7 +164,8 @@ refuses and lists them so you can pass the key. Output, the action log and the
 working context always use the key.
 
 `list`, `search`, `show`, `projects`, `log`, `log pending`, `add`, `sub`,
-`context`, `reconcile`, `status`, `done` and `doctor` accept `--json`;
+`context`, `reconcile`, `status`, `done`, `fields`, `pin`, `unpin`, `alias` and
+`doctor` accept `--json`;
 `list`, `search`, `show` and `projects` also accept `--csv`. Every command
 accepts `--links` and `--no-input`.
 
@@ -183,6 +189,50 @@ assigned to you (`--assignee me`); `default` leaves the project's default
 assignee, `none` leaves it unassigned. If the project requires fields jbench
 can ask for, it asks once and keeps your summary; for fields it cannot fill it
 says so and points at `jbench open KEY`.
+
+### Pins, aliases and the picker
+
+`jbench pin OPS` keeps a project at the top of the picker; `jbench unpin OPS`
+removes it. `jbench alias front WEB` lets `-p front` (and `list -p front`,
+`context front`, `open front`) mean WEB. A project argument is looked up as a key first, then as
+an alias, then as an exact name. An alias can't be the key of an existing
+project, even one you can't see (exit 2). The picker lists pinned projects,
+then recently used ones, then other relevant ones. `pin` and `alias`
+check the project with Jira (an unknown or inaccessible one exits 6; for `alias`
+that is the target project). `unpin` of a project that isn't pinned, including an
+unknown or inaccessible one, succeeds and says it is not pinned. All three refuse
+with exit 4 when the token belongs to another account, except removing a stored
+pin or alias and listing them, which work offline. Both are kept in `config.toml`
+(`[projects]`, below).
+
+### Optional fields
+
+`jbench fields -p DEMO` lists every field a new task can take, including
+supported required ones (marked `· required`), under a first line naming the
+destination (`--parent KEY` for a sub-task, `--type T` for another type);
+`--json` gives
+`{project, type, parent, fields: [{id, name, kind, required, options}]}`. The
+board's `tab` picker offers only the optional ones. Set
+them with `--field NAME=VALUE`, repeatable, on `add` and `sub`:
+
+```sh
+jbench add -p DEMO --field Priority=High --field Labels=ops,urgent "Patch hosts"
+jbench add -p DEMO --field "Region=id:2" --field Description=$'First\n\nSecond' "Review plan"
+```
+
+NAME is a field name (any case) or its id. A select field takes an option
+name, or `id:<id>`, which is always an id; use `id:` when option names repeat
+or contain a comma (a multi-select value is comma-separated). Labels are
+comma-separated words, a text area keeps blank-line-separated paragraphs, dates
+are `YYYY-MM-DD`. Fields jbench sets itself (summary, project, type, parent,
+assignee) are refused, as are unknown, duplicate and ambiguous fields and bad
+values: exit 2, nothing sent or logged. A field of a kind jbench can't fill
+(a user picker) exits 3. On the board, `tab` in the capture card lists the same
+fields, opens a small form, and shows what you added on the card; the card
+sends exactly what the equivalent `add --field` would. A line typed in the
+console, `--field` values included, is kept in the console history (see below);
+a board capture is only echoed in the console and is not saved to history. The
+action log records only the field ids.
 
 The working context is per shell. `jbench context DEMO` prints a line to
 evaluate (POSIX shells), `--clear` unsets it:
@@ -288,6 +338,7 @@ outside the workspace. The console is not a shell.
 | board: `m` | card menu (same as right-click) |
 | board: `z` / `v` / `R` | collapse lane / toggle compact cards / refresh now |
 | board: `n` / `N` | new task in the selected lane's project (also click `[+]` in the lane header) / new sub-task of the selected card (a child task under an epic) |
+| capture card: `enter` / `tab` / `esc` / `ctrl+u` | create / add optional fields / keep the draft and close / clear it |
 | board: `s` | change the selected card's status (also `m` → `Change status…`) |
 | board: `r` / `x` | on a `?` or acknowledged card, or one with a status mark: reconcile it / dismiss it from the board (the operation stays in the log) |
 | board: `:` / `/` / `?` | focus console / filter / help |
@@ -328,9 +379,11 @@ Settings live in `config.toml` (non-secret):
 |---|---|
 | `[ui] mode`, `console_height`, `compact` | layout restored at the next start (updated when you quit) |
 | `[cache] enabled` | keep a per-account board snapshot for a fast, stale-marked start; `jbench cache clear` deletes it |
-| `[history] enabled`, `max_entries` | console command history per account (task text may be sensitive); `jbench history clear` deletes it |
+| `[history] enabled`, `max_entries` | history of commands typed in the console, per account (task text may be sensitive); board actions are not saved; `jbench history clear` deletes it |
 | `echo_commands` | show the console command equivalent of board actions |
 | `[capture] inbox` | project key that new tasks go to when neither `-p` nor the working context names one, for example `inbox = "OPS"`; checked on every use |
+| `[projects] pins` | project keys the picker lists first, for example `pins = ["OPS"]`; managed with `pin`/`unpin` |
+| `[projects.aliases]` | short names for projects, for example `front = "WEB"`; managed with `alias` |
 | `[theme]` | colour overrides by role: `selected`, `context`, `link`, `pending`, `failed`, `uncertain`, `stale`, `muted`, `lane-header`, `status`, for example `failed = "#ff5555"`; invalid entries are ignored with a warning in the console |
 
 Defaults use your terminal's own palette. `NO_COLOR` is honoured; markers
@@ -351,15 +404,19 @@ jbench stores nothing in the repository or working directory. Paths come from
 | Everything above | | `jbench logout --purge` (asks first; `--yes` in scripts; refuses while operations are unresolved unless `--force`) |
 
 The action log records Jira writes and identity events, including task
-summaries; treat it as sensitive local data. No telemetry is collected and
-nothing is sent anywhere except your Jira site.
+summaries (and, for fields set with `--field` or `tab`, only their ids, never
+the values); treat it as sensitive local data. Commands you type in the
+workspace console, including any `--field` values, are kept in the console
+history (0600, per account; `[history] enabled`; `jbench history clear`). Board
+actions, such as a capture card's summary and the fields added with `tab`, are
+shown in the console as an echo but are not saved to history. No telemetry is
+collected and nothing is sent anywhere except your Jira site.
 
 ## Roadmap
 
 Not implemented yet; do not rely on any of these. Design:
 [docs/superpowers/specs/2026-12-13-jbench-design.md](docs/superpowers/specs/2026-12-13-jbench-design.md).
 
-- Optional fields at capture time, pins/aliases/recents ranking
 - The optional `jb` shorthand and shell integration
 - Homebrew formula, Data Center support
 

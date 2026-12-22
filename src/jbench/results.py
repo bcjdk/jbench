@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from .actionlog import OpRecord
 from .errors import ExitCode
 from .models import Identity, Issue, Project
+from .services.fields import FieldSpec
 
 
 class IssueDetail(BaseModel):
@@ -29,6 +30,7 @@ class ProjectList(BaseModel):
 class Opened(BaseModel):
     url: str
     launched: bool = True
+    warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
 
 
 class Check(BaseModel):
@@ -109,6 +111,22 @@ class ContextInfo(BaseModel):
     warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
 
 
+class ProjectPrefsResult(BaseModel):
+    pins: list[str]
+    aliases: dict[str, str]
+    notes: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
+    warnings: list[str] = Field(default=[], exclude=True)
+
+
+class FieldList(BaseModel):
+    project: str
+    type: str
+    type_id: str = Field(exclude=True)
+    parent: str | None = None
+    fields: list[FieldSpec]
+    warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
+
+
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
           | InitDone | HelpText | Message | WriteResult | TransitionResult | PendingList | Candidates
-          | ContextInfo)
+          | ContextInfo | ProjectPrefsResult | FieldList)

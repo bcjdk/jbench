@@ -9,10 +9,12 @@ import click
 from ..errors import ExitCode, JbenchError
 from ..requests import (
     AddRequest,
+    AliasRequest,
     CacheClearRequest,
     CommandRequest,
     ContextRequest,
     DoctorRequest,
+    FieldsRequest,
     HistoryClearRequest,
     InitRequest,
     ListRequest,
@@ -22,6 +24,7 @@ from ..requests import (
     LogRequest,
     ModeRequest,
     OpenRequest,
+    PinRequest,
     ProjectsRequest,
     QuitRequest,
     ReconcileRequest,
@@ -30,6 +33,7 @@ from ..requests import (
     ShowRequest,
     StatusRequest,
     SubRequest,
+    UnpinRequest,
     VersionRequest,
 )
 from ..results import HelpText
@@ -143,6 +147,8 @@ def projects_(all_):
 
 
 def _create_options(f):
+    f = click.option("--field", "fields", multiple=True, metavar="NAME=VALUE",
+                     help="Set a field (repeatable): a field name or id; options by name or id:<id>.")(f)
     f = click.option("--new-despite-unknown", metavar="OP",
                      help="Create even though operation OP (same task) has an unknown outcome.")(f)
     f = click.option("--assignee", type=click.Choice(["me", "default", "none"]), default="me",
@@ -155,10 +161,10 @@ def _create_options(f):
 @_create_options
 @click.argument("summary")
 @common_options(read=True, csv=False)
-def add(project, type_, assignee, new_despite_unknown, summary):
+def add(project, type_, assignee, new_despite_unknown, fields, summary):
     """Create a task."""
     return AddRequest(summary=summary, project=project, type=type_, assignee=assignee,
-                      new_despite_unknown=new_despite_unknown)
+                      new_despite_unknown=new_despite_unknown, fields=list(fields))
 
 
 @cli.command(name="sub", context_settings={"help_option_names": []})
@@ -166,10 +172,20 @@ def add(project, type_, assignee, new_despite_unknown, summary):
 @click.argument("parent")
 @click.argument("summary")
 @common_options(read=True, csv=False)
-def sub_(type_, assignee, new_despite_unknown, parent, summary):
+def sub_(type_, assignee, new_despite_unknown, fields, parent, summary):
     """Create a sub-task of PARENT (or a child of an epic)."""
     return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
-                      new_despite_unknown=new_despite_unknown)
+                      new_despite_unknown=new_despite_unknown, fields=list(fields))
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.option("-p", "--project", help="Project key or exact name (overrides the working context).")
+@click.option("--parent", help="Parent issue key: list the sub-task (or epic child) fields it takes.")
+@click.option("--type", "type_", metavar="TYPE", help="Issue type name.")
+@common_options(read=True, csv=False)
+def fields(project, parent, type_):
+    """List the fields --field accepts for a destination."""
+    return FieldsRequest(project=project, parent=parent, type=type_)
 
 
 @cli.command(context_settings={"help_option_names": []})
@@ -202,6 +218,32 @@ def context_(key, clear):
     --clear prints `unset JBENCH_CONTEXT`. Inside the workspace it changes
     the session only."""
     return ContextRequest(key=key, clear=clear)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("project", required=False)
+@common_options(read=True, csv=False)
+def pin(project):
+    """Pin a project so it comes first when choosing one (no PROJECT: list pins)."""
+    return PinRequest(project=project)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("project")
+@common_options(read=True, csv=False)
+def unpin(project):
+    """Unpin a project (a stored pin key works offline)."""
+    return UnpinRequest(project=project)
+
+
+@cli.command(name="alias", context_settings={"help_option_names": []})
+@click.argument("name", required=False)
+@click.argument("project", required=False)
+@click.option("--remove", is_flag=True, help="Remove an alias.")
+@common_options(read=True, csv=False)
+def alias_(name, project, remove):
+    """Give a project a short alias NAME for PROJECT (no arguments: list aliases)."""
+    return AliasRequest(name=name, project=project, remove=remove)
 
 
 @cli.command(name="open", context_settings={"help_option_names": []})

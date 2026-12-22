@@ -4,7 +4,7 @@ import pytest
 
 from jbench.actionlog import ActionLog
 from jbench.cli.main import _exit_code
-from jbench.config import load_config, save_config
+from jbench.config import ProjectPrefs, load_config, save_config
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.executor import default_executor
@@ -157,16 +157,32 @@ async def test_me_rejected_choose_none_and_cancel(w):
 
 
 async def test_default_assignee_elsewhere_not_on_board(w):
-    w = w(default_assignee={"DEMO": OTHER})
+    w = w(default_assignee={"DEMO": OTHER}, names={OTHER: "Alex Example"})
     w.ctx.store = store = BoardStore()
     r = await w.run(add(assignee="default"))
     assert r.state == "confirmed" and r.assigned_to_me is False
-    assert any("DEMO-1 is assigned to someone else, so it is not on your board" in n for n in r.notes)
+    assert any("DEMO-1 was created assigned to Alex Example, so it is not on your board" in n
+               for n in r.notes)
     assert store.issues() == [] and store.pending() == []
     r2 = await w.run(add(summary="mine"))
     assert [i.key for i in store.issues()] == ["DEMO-2"] and store.pending() == []
     r3 = await w.run(add(summary="nobody", assignee="none"))
-    assert any("unassigned" in n for n in r3.notes) and r2.notes == []
+    assert any("DEMO-3 was created unassigned, so it is not on your board" in n for n in r3.notes)
+    assert r2.notes == []
+
+
+async def test_not_on_board_without_display_name_says_someone_else(w):
+    w = w(default_assignee={"DEMO": OTHER})  # only ME has a name
+    r = await w.run(add(assignee="default"))
+    assert any("DEMO-1 was created assigned to someone else, so it is not on your board" in n
+               for n in r.notes)
+
+
+async def test_not_on_board_assignee_name_is_sanitized(w):
+    w = w(default_assignee={"DEMO": OTHER}, names={OTHER: "Alex\x1b[31m Example"})
+    r = await w.run(add(assignee="default"))
+    assert any("DEMO-1 was created assigned to Alex[31m Example, so it is not on your board" in n
+               for n in r.notes)
 
 
 async def test_properties_unsupported_resends_without_marker_once(w):
@@ -390,10 +406,23 @@ async def test_recent_and_relevant_feed_the_picker(w):
     store.apply_issue(store.token(), mk(1, project=OPS))
     _unknown_line(w.log, project="DEMO")
     w.log.append(OP_X, "create", "confirmed", key="DEMO-9")
-    ui = ScriptedUi(choices=[1])
+    ui = ScriptedUi(choices=[0])
     r = await w.run(AddRequest(summary="pick"), ui)
     assert r.project == "DEMO"
-    assert "OPS  Operations DEMO Search all projects" in ui.prompts[0]
+    assert "DEMO OPS  Operations Search all projects" in ui.prompts[0]
+
+
+async def test_pins_feed_the_picker(w):
+    w = w()
+    w.cfg = w.cfg.model_copy(update={"projects": ProjectPrefs(pins=["OPS"])})
+    w.ctx.set_config(w.cfg)
+    w.ctx.store = store = BoardStore()
+    from tests.helpers import mk
+    store.apply_issue(store.token(), mk(1, project=DEMO))
+    ui = ScriptedUi(choices=[0])
+    r = await w.run(AddRequest(summary="pick"), ui)
+    assert r.project == "OPS"
+    assert "OPS DEMO  Demo Search all projects" in ui.prompts[0]
 
 
 async def test_confirm_helper_order(w):
@@ -555,3 +584,107 @@ async def test_cancelling_prompt_after_rejected_send_exits_rejected(w, at):
     assert (e.code, e.category) == (ExitCode.REJECTED, "rejected")
     assert e.message == "cancelled — the earlier create was rejected; nothing was created"
     assert w.states() == ["sent", "rejected"] and len(w.creates()) == 1
+
+
+# ---- --field NAME=VALUE (slice 4b task 5) ----
+
+def _opt_meta(*, with_low=True):
+    vals = [AllowedValue(id="1", name="High"), AllowedValue(id="2", name="Medium")]
+    if with_low:
+        vals.append(AllowedValue(id="3", name="Low"))
+    return [fm("description", "Description", required=False),
+            fm("priority", "Priority", required=False, schema_type="priority", allowed_values=vals),
+            fm("duedate", "Due date", required=True, schema_type="date")]
+
+
+async def test_field_answers_required_prompt(w):
+    w = w(fields={("DEMO", TASK.id): [fm("duedate", "Due date", schema_type="date")]})
+    ui = FieldUi()
+    r = await w.run(add(fields=["duedate=2026-01-31"]), ui)
+    assert r.state == "confirmed" and ui.specs == [] and ui.prompts == []
+    assert w.creates()[0][1]["duedate"] == "2026-01-31"
+
+
+async def test_new_option_refetches_once_then_exit_2(w):
+    w = w(fields={("DEMO", TASK.id): _opt_meta(with_low=False)})
+    orig = w.fake.create_fields
+    n = []
+
+    async def fresh(project, type_id):
+        n.append(1)
+        if len(n) > 1:
+            w.fake.field_meta[(project, type_id)] = _opt_meta()
+        return await orig(project, type_id)
+
+    w.fake.create_fields = fresh
+    ui = ScriptedUi(interactive=False)
+    r = await w.run(add(fields=["priority=Low", "duedate=2026-01-31"]), ui)
+    assert r.state == "confirmed" and len(n) == 2
+    assert w.creates()[0][1]["priority"] == {"id": "3"}
+
+    w2 = W(w.log.path.parent / "g", fields={("DEMO", TASK.id): _opt_meta(with_low=False)})
+    e = await w2.fail(add(fields=["priority=id:3", "duedate=2026-01-31"]))
+    assert e.code == ExitCode.USAGE and "High (id:1)" in e.message
+    assert [c for c in w2.fake.calls if c[0] == "create_fields"] == [("create_fields", "DEMO", TASK.id)] * 2
+    assert w2.lines() == [] and w2.creates() == []
+
+
+async def test_removed_option_rejected_by_jira_not_resent(w):
+    w = w(fields={("DEMO", TASK.id): _opt_meta()})
+
+    async def reject(fields, properties):
+        w.fake.calls.append(("create_issue", fields, properties))
+        raise JbenchError(ExitCode.REJECTED, "rejected", "Jira rejected the request: priority is invalid",
+                          field_errors={"priority": "Priority is invalid"})
+
+    w.fake.create_issue = reject
+    e = await w.fail(add(fields=["priority=id:3", "duedate=2026-01-31"]))
+    assert e.code == ExitCode.REJECTED
+    assert len(w.creates()) == 1 and w.states() == ["sent", "rejected"]
+
+
+async def test_invalid_value_nothing_logged_or_sent(w):
+    w = w(fields={("DEMO", TASK.id): _opt_meta()})
+    e = await w.fail(add(fields=["duedate=tomorrow"]))
+    assert (e.code, e.category) == (ExitCode.USAGE, "invalid_field")
+    assert w.lines() == [] and w.creates() == []
+    e = await w.fail(add(fields=["Nope=1", "duedate=2026-01-31"]))
+    assert e.code == ExitCode.USAGE and w.lines() == [] and w.creates() == []
+
+
+async def test_unsupported_supplied_kind_exit_3_nothing_sent(w):
+    w = w(fields={("DEMO", TASK.id): [fm("customfield_3", "Approver", required=False, schema_type="user")]})
+    e = await w.fail(add(fields=["Approver=x"]))
+    assert (e.code, e.category) == (ExitCode.NEEDS_INPUT, "unsupported_fields")
+    assert w.lines() == [] and w.creates() == []
+
+
+async def test_unsupported_required_still_stops_with_supplied(w):
+    w = w(fields={("DEMO", TASK.id): [fm("customfield_3", "Approver", schema_type="user"),
+                                      fm("description", "Description", required=False)]})
+    e = await w.fail(add(fields=["Description=x"]))
+    assert (e.code, e.category) == (ExitCode.NEEDS_INPUT, "unsupported_fields")
+    assert w.lines() == [] and w.creates() == []
+
+
+async def test_sent_line_records_field_ids_not_values(w):
+    w = w(fields={("DEMO", TASK.id): _opt_meta()})
+    r = await w.run(add(fields=["priority=High", "description=secret words\n\nmore", "duedate=2026-01-31"]))
+    assert r.state == "confirmed"
+    assert w.lines()[0]["fields"] == "description,duedate,priority"
+    assert "secret words" not in w.log.path.read_text()
+    f = w.creates()[0][1]
+    assert f["priority"] == {"id": "1"} and len(f["description"]["content"]) == 2
+    # no fields -> no fields= key
+    await w.run(add(summary="plain", fields=["duedate=2026-01-31"]))
+    w2 = W(w.log.path.parent / "n", fields={("DEMO", TASK.id): []})
+    await w2.run(add())
+    assert "fields" not in w2.lines()[0]
+
+
+async def test_c1_control_in_field_value_nothing_logged_or_sent(w):
+    w = w(fields={("DEMO", TASK.id): _opt_meta()})
+    with pytest.raises(JbenchError) as e:
+        add(fields=["description=a\u009bb", "duedate=2026-01-31"])
+    assert (e.value.code, e.value.category) == (ExitCode.USAGE, "invalid_field_arg")
+    assert not w.log.path.exists() and w.creates() == []

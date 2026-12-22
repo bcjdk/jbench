@@ -5,11 +5,13 @@ import asyncio
 import contextlib
 import difflib
 import unicodedata
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
 
+from ..actionlog import ActionLog
 from ..config import Config, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError, NeedsInput
@@ -86,12 +88,27 @@ class Resolved(NamedTuple):
     notes: list[str]
 
 
+async def _alias_target(adapter: JiraAdapter, name: str, target: str, source: str | None) -> Project:
+    try:
+        return await (_validated(adapter, target, source) if source else adapter.get_project(target))
+    except JbenchError as e:
+        if e.code not in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
+            raise
+        raise JbenchError(e.code, "destination_invalid",
+                          f'alias "{name}" points to {target}, which is not available: '
+                          f"{e.message}") from e
+
+
 async def resolve_project(adapter: JiraAdapter, ref: str,
                           source: Literal["-p", "context"] | None = None,
-                          exact_key: bool = False) -> Resolved:
-    """A project key or its exact whole name (casefold + NFC, outer spaces ignored). A key always
-    wins (Jira's own precedence); a name is looked up only when no project has that key. The name
-    only ever travels as the project/search `query` parameter; equality is decided here.
+                          exact_key: bool = False,
+                          aliases: Mapping[str, str] = {}) -> Resolved:
+    """A project key, a configured alias, or an exact whole project name (casefold + NFC, outer
+    spaces ignored), in that order. A key always wins (Jira's own precedence); an alias or a name
+    is looked up only when no project has that key. The name only ever travels as the
+    project/search `query` parameter; equality is decided here.
+    `aliases` maps lower-case alias names to project keys; `exact_key` never consults them. An
+    alias whose name is also a project key is ignored, with a note.
     `source` marks a write destination: a different project named like the key is then noted, and
     name lookups list every project when Unicode folding could hide a twin from Jira's query.
     `exact_key`: the caller already holds a Jira key (board lane, create again): no name lookup."""
@@ -112,7 +129,13 @@ async def resolve_project(adapter: JiraAdapter, ref: str,
                          f"{sanitize(text)!r} — use {hint} {p.key} for that one"
                          for p in _named(await _all_projects(adapter, text), text)
                          if p.key != proj.key]
+            if not exact_key and (target := aliases.get(text.casefold())):
+                notes.append(f'project {proj.key} now exists; alias "{text.casefold()}" '
+                             f"(→ {target}) is ignored — remove it with "
+                             f"jbench alias --remove {text.casefold()}")
             return Resolved(proj, True, notes)
+    if not exact_key and (target := aliases.get(text.casefold())):
+        return Resolved(await _alias_target(adapter, text.casefold(), target, source), False, [])
     query = unicodedata.normalize("NFC", text)
     seen = await _all_projects(adapter, query)
     hits = _named(seen, text)
@@ -205,16 +228,17 @@ def _option(p: Project) -> str:
     return f"{p.key}  {sanitize(p.name)}"
 
 
-async def _pick_project(adapter: JiraAdapter, ui: Ui, relevant: list[Project],
-                        recent: Sequence[str]) -> str:
+async def _pick_project(adapter: JiraAdapter, ui: Ui, pinned: Sequence[str],
+                        recent: Sequence[str], relevant: list[Project]) -> str:
     if not ui.interactive:
         raise NeedsInput(NO_DESTINATION)
-    keys = [p.key for p in relevant]
-    options = [_option(p) for p in relevant]
-    for k in recent:
+    by_key = {p.key: p for p in relevant}
+    keys: list[str] = []
+    options: list[str] = []
+    for k in (*pinned, *recent, *by_key):
         if k not in keys:
             keys.append(k)
-            options.append(k)
+            options.append(_option(by_key[k]) if k in by_key else k)
     i = await ui.choose("Create in which project?", [*options, SEARCH])
     return keys[i] if i < len(keys) else await _search(adapter, ui)
 
@@ -267,8 +291,9 @@ async def _choose_type(adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: U
 async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
                   project: str | None, parent: str | None, type_name: str | None,
                   relevant: list[Project], recent: Sequence[str] = (),
-                  project_is_key: bool = False) -> Destination:
-    found = (await resolve_project(adapter, project, "-p", exact_key=project_is_key)
+                  pinned: Sequence[str] = (), project_is_key: bool = False) -> Destination:
+    found = (await resolve_project(adapter, project, "-p", exact_key=project_is_key,
+                                     aliases=cfg.projects.aliases)
              if project is not None else None)
     explicit_proj = found.project if found else None
     explicit = explicit_proj.key if explicit_proj else None
@@ -302,8 +327,32 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
     elif cfg.capture.inbox:
         proj = await _validated(adapter, cfg.capture.inbox, "inbox")
     else:
-        picked = await _pick_project(adapter, ui, relevant, recent)
+        picked = await _pick_project(adapter, ui, pinned, recent, relevant)
         proj = await adapter.get_project(picked)
     itype = await _choose_type(adapter, cfg, ctx, ui, proj.key, subtask, type_name)
     return Destination(project=proj, issuetype=itype, parent_key=parent_key, parent_kind=kind,
                        notes=found.notes if found else [])
+
+
+async def resolve_destination(*, ctx: AppContext, adapter: JiraAdapter, cfg: Config, ui: Ui,
+                              project: str | None, parent: str | None, type_name: str | None,
+                              project_is_key: bool = False,
+                              log: ActionLog | None = None) -> Destination:
+    """Destination and picker inputs shared by add/sub/fields; reads recents from `log` (or the
+    existing action log) without ever creating one."""
+    relevant: list[Project] = []
+    if ctx.store is not None:
+        issues = ctx.store.issues()
+        by_key = {i.project.key: i.project for i in issues}
+        relevant = [by_key[k] for k, _ in Counter(i.project.key for i in issues).most_common()]
+    if log is None:
+        log = await asyncio.to_thread(ctx.existing_actionlog)
+    recent: list[str] = []
+    if log is not None and log.path.exists():
+        ops = await asyncio.to_thread(log.operations)
+        recent = list(dict.fromkeys(
+            r.fields["project"] for r in reversed(ops.values())
+            if r.action == "create" and r.fields.get("project", "-") != "-"))[:10]
+    return await resolve(adapter=adapter, cfg=cfg, ctx=ctx, ui=ui, project=project,
+                         parent=parent, type_name=type_name, relevant=relevant, recent=recent,
+                         pinned=cfg.projects.pins, project_is_key=project_is_key)

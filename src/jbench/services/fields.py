@@ -40,6 +40,22 @@ def _kind(f: FieldMeta) -> FieldKind | None:
     return None
 
 
+def spec_of(f: FieldMeta, kind: FieldKind, required: bool) -> FieldSpec:
+    return FieldSpec(field_id=f.field_id, name=f.name, kind=kind, required=required,
+                     options=f.allowed_values)
+
+
+def offerable(fields: list[FieldMeta]) -> list[FieldSpec]:
+    """Fields a person may fill on create: optional (or defaulted) ones jbench can serialize."""
+    out = []
+    for f in fields:
+        if (f.required and not f.has_default) or f.field_id in JBENCH_SET:
+            continue
+        if (kind := _kind(f)) is not None:
+            out.append(spec_of(f, kind, False))
+    return out
+
+
 def classify(fields: list[FieldMeta],
              skip: frozenset[str] = JBENCH_SET) -> tuple[list[FieldSpec], list[FieldMeta]]:
     specs, unsupported = [], []
@@ -53,6 +69,23 @@ def classify(fields: list[FieldMeta],
             specs.append(FieldSpec(field_id=f.field_id, name=f.name, kind=kind, required=True,
                                    options=f.allowed_values))
     return specs, unsupported
+
+
+def _adf(s: str) -> dict:
+    """Blank lines separate paragraphs; a single newline inside one becomes a hardBreak."""
+    paragraphs = []
+    for para in re.split(r"\n[ \t]*\n", s):
+        lines = [ln for ln in para.strip("\n").split("\n")]
+        if not any(ln.strip() for ln in lines):
+            continue
+        nodes: list[dict] = []
+        for i, ln in enumerate(lines):
+            if i:
+                nodes.append({"type": "hardBreak"})
+            if ln:
+                nodes.append({"type": "text", "text": ln})
+        paragraphs.append({"type": "paragraph", "content": nodes})
+    return {"type": "doc", "version": 1, "content": paragraphs}
 
 
 def serialize(spec: FieldSpec, raw: str | list[str]) -> Any:
@@ -76,14 +109,13 @@ def serialize(spec: FieldSpec, raw: str | list[str]) -> Any:
         return labels
     if not isinstance(raw, str):
         raise bad("expected a single value")
-    s = raw.strip()
+    s = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not s:
         raise bad("required")
     if k == "text":
         return s
     if k == "textarea":
-        return {"type": "doc", "version": 1,
-                "content": [{"type": "paragraph", "content": [{"type": "text", "text": s}]}]}
+        return _adf(s)
     if k == "number":
         try:
             n = float(s)

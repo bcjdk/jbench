@@ -32,10 +32,10 @@ def world(types=None, issues=(), projects=(DEMO, OPS, WEB), **cfg):
 
 
 async def go(fake, conf, ctx, ui=None, project=None, parent=None, type_name=None, relevant=(),
-             recent=()):
+             recent=(), pinned=()):
     return await resolve(adapter=fake, cfg=conf, ctx=ctx, ui=ui or ScriptedUi(), project=project,
                          parent=parent, type_name=type_name, relevant=list(relevant),
-                         recent=recent)
+                         recent=recent, pinned=pinned)
 
 
 async def test_precedence_explicit_over_context_over_inbox():
@@ -159,13 +159,35 @@ async def test_save_failure_is_ignored(monkeypatch):
 
 async def test_picker_order_and_dedup():
     fake, conf, ctx = world()
-    ui = ScriptedUi(choices=[2])
+    ui = ScriptedUi(choices=[1])
     d = await go(fake, conf, ctx, ui, relevant=[DEMO, OPS], recent=["OPS", "WEB", "ZZZ"])
     assert d.project.key == "WEB"
     p = ui.prompts[0]
     assert p.startswith("Create in which project?")
-    assert p.index("DEMO") < p.index("OPS") < p.index("WEB") < p.index("Search all projects")
+    assert p.index("OPS") < p.index("WEB") < p.index("ZZZ") < p.index("DEMO")
+    assert p.index("DEMO") < p.index("Search all projects")
     assert p.count("OPS") == 1 and "ZZZ" in p  # unknown recents are listed; picking validates
+
+
+async def test_picker_pinned_then_recent_then_relevant():
+    fake, conf, ctx = world()
+    ui = ScriptedUi(choices=[0])
+    d = await go(fake, conf, ctx, ui, pinned=["WEB"], recent=["OPS"],
+                 relevant=[DEMO, OPS])
+    assert d.project.key == "WEB"
+    p = ui.prompts[0]
+    assert p == ("Create in which project? WEB OPS  Operations DEMO  Demo "
+                 "Search all projects…")
+    assert p.count("OPS") == 1
+
+
+async def test_picker_without_pins_recent_then_relevant():
+    fake, conf, ctx = world()
+    ui = ScriptedUi(choices=[1])
+    d = await go(fake, conf, ctx, ui, relevant=[DEMO, OPS], recent=["WEB"])
+    assert d.project.key == "DEMO"
+    assert ui.prompts[0] == ("Create in which project? WEB DEMO  Demo OPS  Operations "
+                             "Search all projects…")
 
 
 async def test_picker_search_all_projects():

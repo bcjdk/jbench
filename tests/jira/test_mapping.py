@@ -97,6 +97,18 @@ def test_invalid_account_ids_map_to_none():
     assert i.assignee_account_id is None and i.creator_account_id is None
 
 
+def test_assignee_display_name_mapped_and_sanitized():
+    d = load("issue_full.json")
+    assert issue_from_json(d).assignee_name == "Example User"
+    d["fields"]["assignee"]["displayName"] = "Al\x1b[31mex Example"
+    assert issue_from_json(d).assignee_name == "Al[31mex Example"
+    d["fields"]["assignee"] = {"accountId": "bad id!", "displayName": "Alex Example"}
+    assert issue_from_json(d).assignee_name is None
+    d["fields"]["assignee"] = None
+    assert issue_from_json(d).assignee_name is None
+    assert issue_from_json(load("issue_sparse.json")).assignee_name is None
+
+
 async def test_search_with_one_malformed_issue_exits_network():
     import respx
 

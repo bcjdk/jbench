@@ -9,10 +9,12 @@ from .errors import ExitCode, JbenchError
 from .links import PROJECT_RE, sanitize
 from .requests import (
     AddRequest,
+    AliasRequest,
     CacheClearRequest,
     CommandRequest,
     ContextRequest,
     DoctorRequest,
+    FieldsRequest,
     HistoryClearRequest,
     InitRequest,
     ListRequest,
@@ -21,12 +23,14 @@ from .requests import (
     LogPendingRequest,
     LogRequest,
     OpenRequest,
+    PinRequest,
     ProjectsRequest,
     ReconcileRequest,
     SearchRequest,
     ShowRequest,
     StatusRequest,
     SubRequest,
+    UnpinRequest,
     VersionRequest,
 )
 from .results import (
@@ -70,7 +74,8 @@ class Executor:
 
 async def _svc(ctx: AppContext) -> WorkloadService:
     cfg = ctx.config_or_none()
-    return WorkloadService(await ctx.adapter(), cfg.capabilities if cfg else None)
+    return WorkloadService(await ctx.adapter(), cfg.capabilities if cfg else None,
+                           cfg.projects.aliases if cfg else None)
 
 
 async def remember_capabilities[R: (IssueList, ProjectList)](ctx: AppContext, result: R) -> R:
@@ -167,6 +172,11 @@ async def _capture(req: AddRequest | SubRequest, ctx: AppContext, ui: Ui) -> Res
     return await CaptureService(ctx).create(req, ui)
 
 
+async def _fields(req: FieldsRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.capture import list_fields
+    return await list_fields(ctx, req, ui)
+
+
 async def _status(req: StatusRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.transition import TransitionService
     return await TransitionService(ctx).change(req, ui)
@@ -175,6 +185,16 @@ async def _status(req: StatusRequest, ctx: AppContext, ui: Ui) -> Result:
 async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.logout import logout
     return await logout(req, ctx, ui)
+
+
+async def _prefs(req: PinRequest | UnpinRequest | AliasRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.prefs import PrefsService
+    svc = PrefsService(ctx)
+    if isinstance(req, PinRequest):
+        return await svc.pin(req)
+    if isinstance(req, UnpinRequest):
+        return await svc.unpin(req)
+    return await svc.alias(req)
 
 
 async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
@@ -188,7 +208,9 @@ async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
         if ctx.identity_blocked:
             raise JbenchError(ExitCode.AUTH, "identity_mismatch", ctx.identity_blocked)
         from .services.destination import resolve_project
-        proj, by_key, notes = await resolve_project(await ctx.adapter(), req.key, "context")
+        cfg = ctx.config_or_none()
+        proj, by_key, notes = await resolve_project(
+            await ctx.adapter(), req.key, "context", aliases=cfg.projects.aliases if cfg else {})
         if (by_key and proj.key != req.key) or not PROJECT_RE.fullmatch(proj.key):
             # Jira may canonicalise; the key ends up in a shell line, so refuse rather than guess
             raise JbenchError(ExitCode.NOT_FOUND, "not_found",
@@ -235,6 +257,10 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(LogoutRequest, _logout)
     ex.register(AddRequest, _capture)
     ex.register(SubRequest, _capture)
+    ex.register(FieldsRequest, _fields)
     ex.register(StatusRequest, _status)
     ex.register(ContextRequest, _context)
+    ex.register(PinRequest, _prefs)
+    ex.register(UnpinRequest, _prefs)
+    ex.register(AliasRequest, _prefs)
     return ex

@@ -11,6 +11,7 @@ from textual.widgets import Input, Label, OptionList, Select, SelectionList, Sta
 from textual.widgets.selection_list import Selection
 
 from ..errors import Cancelled
+from ..links import sanitize
 from ..services.fields import FieldSpec, serialize
 
 
@@ -95,27 +96,29 @@ class FieldsScreen(ModalScreen[tuple[bool, dict]]):
         Binding("ctrl+c", "app.cancel_command", "Cancel command", priority=True),
     ]
 
-    def __init__(self, title: str, specs: list[FieldSpec], values: dict):
+    def __init__(self, title: str, specs: list[FieldSpec], values: dict,
+                 heading: str = "required fields"):
         super().__init__()
         self._title = title
+        self._heading = heading
         self._specs = specs
         self._values = values
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Label(Text(f"{self._title}: required fields (tab next, ctrl+s submit, esc cancel)"))
+            yield Label(Text(f"{self._title}: {self._heading} (tab next, ctrl+s submit, esc cancel)"))
             with VerticalScroll():
                 for i, s in enumerate(self._specs):
                     prev = self._values.get(s.field_id)
                     ids = [prev] if isinstance(prev, str) else list(prev or [])
-                    yield Label(Text(s.name))
+                    yield Label(Text(sanitize(s.name)))
                     if s.kind == "option":
-                        sel = Select([(Text(o.name), o.id) for o in s.options], id=f"f{i}")
+                        sel = Select([(Text(sanitize(o.name)), o.id) for o in s.options], id=f"f{i}")
                         if ids and ids[0] in {o.id for o in s.options}:
                             sel.value = ids[0]
                         yield sel
                     elif s.kind == "multi_option":
-                        yield SelectionList(*(Selection(Text(o.name), o.id, o.id in ids)
+                        yield SelectionList(*(Selection(Text(sanitize(o.name)), o.id, o.id in ids)
                                               for o in s.options), id=f"f{i}")
                     else:
                         text = prev if isinstance(prev, str) else " ".join(ids)

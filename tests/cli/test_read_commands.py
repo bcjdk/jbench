@@ -58,7 +58,7 @@ def test_scoped_config_links_use_site(capsys):
 def test_done_window_fallback_persisted(monkeypatch, capsys):
     save_config(CFG)  # a save merges into the config file on disk
     saved = []
-    monkeypatch.setattr("jbench.config.save_config", lambda c: saved.append(c))
+    monkeypatch.setattr("jbench.config._write", lambda c: saved.append(c))
     f = FakeJira([mk(1, assignee=ME)], [DEMO])
     orig = f.search
 
@@ -131,7 +131,7 @@ def _reject_done_window(f):
 def test_projects_relevant_mode_persists_fallback(monkeypatch, capsys):
     save_config(CFG)  # a save merges into the config file on disk
     saved = []
-    monkeypatch.setattr("jbench.config.save_config", lambda c: saved.append(c))
+    monkeypatch.setattr("jbench.config._write", lambda c: saved.append(c))
     f = FakeJira([mk(1, assignee=ME)], [DEMO])
     _reject_done_window(f)
     assert main(["projects"], mkctx(f)) == 0
@@ -146,7 +146,7 @@ def test_capability_save_failure_still_prints(monkeypatch, capsys):
     def fail(c):
         raise OSError("disk full")
 
-    monkeypatch.setattr("jbench.config.save_config", fail)
+    monkeypatch.setattr("jbench.config._write", fail)
     f = FakeJira([mk(1, assignee=ME)], [DEMO])
     _reject_done_window(f)
     assert main(["list"], mkctx(f)) == 0

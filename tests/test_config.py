@@ -1,10 +1,19 @@
 import sys
+import threading
 
 import pytest
 from pydantic import ValidationError
 
-from jbench.config import Config, config_path, identity_dir, load_config, save_config
+from jbench.config import (
+    Config,
+    config_path,
+    identity_dir,
+    load_config,
+    save_config,
+    update_config,
+)
 from jbench.errors import ExitCode, JbenchError
+from jbench.filelock import exclusive
 from jbench.models import Identity
 
 CLOUD = "00000000-0000-0000-0000-000000000001"
@@ -132,3 +141,94 @@ def test_old_config_without_sections_loads():
 def test_config_section_bounds(kw):
     with pytest.raises(ValidationError):
         make(**kw)
+
+
+def test_update_config_serializes_concurrent_writers():
+    cfg = make()
+    save_config(cfg)
+    a_in, b_in, go = threading.Event(), threading.Event(), threading.Event()
+    errors: list[Exception] = []
+
+    def run(change):
+        try:
+            update_config(cfg, change)
+        except Exception as e:  # noqa: BLE001 - surfaced by the assertions below
+            errors.append(e)
+
+    def change_a(c):
+        a_in.set()
+        assert go.wait(5)
+        return c.model_copy(update={"ui": c.ui.model_copy(update={"compact": True})})
+
+    def change_b(c):
+        b_in.set()
+        return c.model_copy(update={"capture": c.capture.model_copy(update={"inbox": "DEMO"})})
+
+    ta = threading.Thread(target=run, args=(change_a,))
+    tb = threading.Thread(target=run, args=(change_b,))
+    ta.start()
+    try:
+        assert a_in.wait(5)
+        tb.start()
+        assert not b_in.wait(0.2), "B entered its change while A held the lock"
+    finally:
+        go.set()
+        ta.join(5)
+        if tb.is_alive() or tb.ident is not None:
+            tb.join(5)
+    assert not ta.is_alive() and not tb.is_alive() and not errors
+    final = load_config()
+    assert final.ui.compact is True and final.capture.inbox == "DEMO"
+
+
+def test_save_config_takes_the_lock():
+    cfg = make()
+    save_config(cfg)
+    held, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def holder():
+        with exclusive(config_path()):
+            held.set()
+            release.wait(5)
+
+    th = threading.Thread(target=holder)
+    th.start()
+    assert held.wait(5)
+    ts = threading.Thread(target=lambda: (save_config(cfg), done.set()))
+    ts.start()
+    try:
+        assert not done.wait(0.2), "save_config wrote while the lock was held"
+    finally:
+        release.set()
+        th.join(5)
+        ts.join(5)
+    assert done.is_set() and not th.is_alive() and not ts.is_alive()
+
+
+def test_update_config_skips_other_account_under_lock():
+    save_config(make())
+    before = config_path().read_bytes()
+    other = make(account_id="557058:00000000-0000-0000-0000-0000000000bb")
+    assert update_config(other, lambda c: c) is None
+    assert config_path().read_bytes() == before
+
+
+def test_project_prefs_roundtrip_and_validation(tmp_path, monkeypatch):
+    from jbench.config import ProjectPrefs, alias_name_problem
+
+    assert make().projects == ProjectPrefs(pins=[], aliases={})
+    cfg = make(projects={"pins": ["OPS", "WEB"], "aliases": {"front": "WEB"}})
+    save_config(cfg)
+    assert load_config().projects.pins == ["OPS", "WEB"]
+    assert load_config().projects.aliases == {"front": "WEB"}
+    for bad in ({"pins": ["ops"]}, {"pins": ["OPS", "OPS"]}, {"aliases": {"Front": "WEB"}},
+                {"aliases": {"front": "web"}}, {"aliases": {"": "WEB"}},
+                {"aliases": {"x" * 33: "WEB"}}, {"aliases": {"demo-1": "WEB"}}):
+        with pytest.raises(ValidationError):
+            make(projects=bad)
+    assert alias_name_problem("front") is None
+    assert alias_name_problem("a_b-c") is None
+    assert alias_name_problem("Front") is None  # lower()-ed before the check
+    assert "issue key" in alias_name_problem("demo-1")
+    assert alias_name_problem("has space") is not None
+    assert alias_name_problem("") is not None

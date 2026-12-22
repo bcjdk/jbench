@@ -25,8 +25,10 @@ def board_jql(created: bool, projects: list[str], done_window: str) -> str:
 
 
 class WorkloadService:
-    def __init__(self, adapter: JiraAdapter, capabilities: dict[str, bool] | None = None):
+    def __init__(self, adapter: JiraAdapter, capabilities: dict[str, bool] | None = None,
+                 aliases: Mapping[str, str] | None = None):
         self.adapter = adapter
+        self.aliases = dict(aliases or {})
         self.capabilities = dict(capabilities or {})  # updated when a fallback is learned
 
     async def show(self, key: str) -> IssueDetail:
@@ -55,7 +57,9 @@ class WorkloadService:
 
     async def list_issues(self, created: bool, projects: list[str]) -> IssueList:
         # names -> keys; only Jira-returned keys that pass PROJECT_RE reach the JQL
-        projects = [(await resolve_project(self.adapter, p))[0].key for p in projects]
+        resolved = [await resolve_project(self.adapter, p, aliases=self.aliases) for p in projects]
+        projects = [r.project.key for r in resolved]
+        notes = [n for r in resolved for n in r.notes]
         title = "Created by me" if created else "Assigned to me"
         changed: dict[str, bool] = {}
         window = (DONE_WINDOW if self.capabilities.get("done_window_field", True)
@@ -71,7 +75,7 @@ class WorkloadService:
             changed = {"done_window_field": False}
             self.capabilities.update(changed)
         return IssueList(issues=issues, complete=complete, title=title,
-                         capabilities_changed=changed)
+                         capabilities_changed=changed, warnings=notes)
 
     async def search(self, text: str) -> IssueList:
         esc = text.replace("\\", "\\\\").replace('"', '\\"')
@@ -113,11 +117,13 @@ class WorkloadService:
 
     async def open(self, ref: str, site: str, env: Mapping[str, str]) -> Opened:
         key = ref.strip().upper()
+        notes: list[str] = []
         if ref.strip().isascii() and ISSUE_RE.fullmatch(key):
             await self.adapter.get_issue(key)
             url = issue_url(site, key)
         else:
-            url = project_url(site, (await resolve_project(self.adapter, ref))[0].key)
+            found = await resolve_project(self.adapter, ref, aliases=self.aliases)
+            url, notes = project_url(site, found.project.key), found.notes
         if url is None:
             raise JbenchError(ExitCode.INTERNAL, "internal", "cannot build a Jira URL")
-        return Opened(url=url, launched=await open_url(url, env))
+        return Opened(url=url, launched=await open_url(url, env), warnings=notes)

@@ -3,28 +3,30 @@
 Read this first, then `CLAUDE.md` (the product requirements and non-negotiables;
 it applies to every agent, not only Claude).
 
-## Where things stand (2026-12-20)
+## Where things stand (2026-12-22)
 
-- Slices 0–3 are done and on `main`: read-only CLI and the split board/console
-  workspace (slices 0–2), and task capture with safe recovery (slice 3:
-  `add`, `sub`, `context`, `log pending`, `reconcile`, board `n`/`N`/`[+]`,
-  project names, status label on cards).
-- All tests pass on Linux, macOS and Windows (Python 3.12/3.13). Capture has
-  been checked by hand against one live Jira Cloud site; see
-  `docs/verification-register.md` for what is `verified-live` and what is still
-  `assumed`.
-- **Next step:** tracker task 5.1 in `openspec/changes/jbench-mvp/tasks.md` —
-  write the slice 4 plan (status transitions from the board, `jb` shorthand,
-  plus the items deferred from slice 3). The plan must be reviewed and approved
-  by the human before any implementation.
+- Slices 0–3 and 4a (status transitions from the board) are done and on `main`:
+  read-only CLI, the split board/console workspace, task capture with safe
+  recovery, and `status`.
+- Slice 4b (project pins and aliases, optional fields at capture with `--field`
+  and the board's `tab`) is complete on branch `jbench-slice-4b`: all nine
+  tasks reviewed and the final-review fixes applied. It awaits human review,
+  a PR and CI. One known issue is open (board draft fields when a card has a
+  pending create; see "Known issue" in the 4b carry-over).
+- Live Jira has not been used for 4a or 4b: V14 and V32–V37 in
+  `docs/verification-register.md` are still `assumed`.
+- **Next step, after 4b merges:** tracker task 5.5 in
+  `openspec/changes/jbench-mvp/tasks.md` — write the slice 4c plan (`jb`
+  shorthand). The plan must be reviewed and approved by the human before any
+  implementation.
 
 ## Read in this order
 
 1. `CLAUDE.md` — vision, principles, security and privacy rules.
 2. `docs/superpowers/specs/2026-12-13-jbench-design.md` — the approved design
    (section numbers like §6.5 refer to it). Acceptance criteria are in §10.
-3. `docs/superpowers/plans/2026-12-15-jbench-slice-3-carryover.md` — latest
-   decisions, deferred findings and the slice 4 entry conditions. Earlier
+3. `docs/superpowers/plans/2026-12-21-jbench-slice-4b-carryover.md` — latest
+   decisions, deferred findings and the 4c entry conditions. Earlier
    carry-overs sit next to it.
 4. `openspec/changes/jbench-mvp/` — the change being built (specs per area,
    `tasks.md` tracker).

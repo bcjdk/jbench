@@ -44,9 +44,9 @@ class R(W):
         assert e.code == ExitCode.UNKNOWN_OUTCOME
         return e.extra["op"]
 
-    def sent(self, op=OP_X, summary="Investigate timeout", project="DEMO", parent="-"):
+    def sent(self, op=OP_X, summary="Investigate timeout", project="DEMO", parent="-", **kw):
         self.log.append(op, "create", "sent", project=project, type="Task", parent=parent,
-                        assignee="me", summary=summary)
+                        assignee="me", summary=summary, **kw)
 
     def issue(self, n, summary, ago=0.0, project=DEMO):
         i = mk(n, summary, assignee=ME, creator=ME, project=project).model_copy(
@@ -120,6 +120,49 @@ async def test_nothing_created_stays_unknown_and_create_again_is_explicit(r):  #
     assert c["issuetype"] == {"id": "10001"} and c["assignee"] == {"accountId": ME}
     assert r.log.unresolved() == []
     assert not r.ctx.write_lock.locked()
+
+
+async def test_create_again_with_fields_names_them_and_sends_without_fields(r):
+    from jbench.models import IssueTypeMeta
+    from tests.services.test_capture import fm
+    r = r()
+    r.ctx.type_cache["DEMO"] = [IssueTypeMeta(id="10001", name="Task", subtask=False,
+                                              hierarchy_level=0)]
+    r.ctx.field_cache[("DEMO", "10001")] = [
+        fm("description", "Description", required=False),
+        fm("priority", "Priority", required=False),
+    ]
+    r.sent(summary="Draft rollback steps", fields="description,priority")
+    ui = ScriptedUi(choices=[0])
+    res = await r.reconcile(OP_X, ui)
+    assert ("Create again without Description, Priority? Add them in Jira afterwards"
+            in ui.prompts[0])
+    assert res.state == "confirmed" and len(r.creates()) == 1
+    new_sent = next(ln for ln in r.lines() if ln.get("state") == "sent" and ln["op"] != OP_X)
+    assert "fields" not in new_sent
+    c = r.creates()[0][1]
+    assert "description" not in c and "priority" not in c
+    assert r.log.operations()[OP_X].state == "abandoned"
+
+
+async def test_create_again_with_fields_without_cache_uses_ids(r):
+    r = r()
+    r.sent(summary="Draft rollback steps", fields="customfield_10010,description")
+    ui = ScriptedUi(choices=[0])
+    await r.reconcile(OP_X, ui)
+    assert ("Create again without customfield_10010, description? Add them in Jira afterwards"
+            in ui.prompts[0])
+
+
+async def test_create_again_choice_with_fields_names_fields_in_candidate_list(r):
+    r = r()
+    r.issue(7, "Something else", ago=5)
+    r.sent(fields="description,priority")
+    ui = ScriptedUi(choices=[1, 0])  # not the candidate; create it again
+    res = await r.reconcile(OP_X, ui)
+    assert ("Create again without description, priority? Add them in Jira afterwards"
+            in ui.prompts[0])
+    assert res.state == "confirmed" and len(r.creates()) == 1
 
 
 async def test_create_again_keeps_parent_and_assignee_mode(r):

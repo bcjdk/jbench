@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from typing import ClassVar, Literal
 
 from pydantic import BaseModel, field_validator, model_validator
@@ -73,13 +74,29 @@ def _op(v: str | None) -> str | None:
     return op
 
 
+def _has_control(s: str) -> bool:  # same notion as links.sanitize (category Cc), minus \n \r \t
+    return any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in s)
+
+
+def _field_args(v: list[str]) -> list[str]:
+    for a in v:
+        name, eq, value = a.partition("=")
+        if not eq or not name.strip() or len(value) > 32768 or _has_control(a):
+            raise JbenchError(ExitCode.USAGE, "invalid_field_arg",
+                              f"--field takes NAME=VALUE (value up to 32768 characters, no control "
+                              f"characters): {sanitize(a[:60])!r}")
+    return v
+
+
 class _CreateRequest(CommandRequest):
     needs = "write"
     summary: str
     type: str | None = None
     assignee: Literal["me", "default", "none"] = "me"
     new_despite_unknown: str | None = None
+    fields: list[str] = []
 
+    _v_fields = field_validator("fields")(_field_args)
     _v_summary = field_validator("summary")(_summary)
     _v_op = field_validator("new_despite_unknown")(_op)
 
@@ -95,16 +112,41 @@ class AddRequest(_CreateRequest):
         return v if v is None else normalise_project(v)
 
 
+def _parent_key(v: str | None) -> str | None:
+    if v is None:
+        return None
+    key = v.strip().upper()
+    if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
+    return key
+
+
 class SubRequest(_CreateRequest):
     parent: str
 
-    @field_validator("parent")
+    _v_parent = field_validator("parent")(_parent_key)
+
+
+class FieldsRequest(CommandRequest):
+    needs = "adapter"
+    project: str | None = None
+    parent: str | None = None
+    type: str | None = None
+    project_is_key: bool = False  # set only by callers holding a Jira key (board card)
+
+    @field_validator("project")
     @classmethod
-    def _parent(cls, v: str) -> str:
-        key = v.strip().upper()
-        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):
-            raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
-        return key
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+    _v_parent = field_validator("parent")(_parent_key)
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> "FieldsRequest":
+        if self.project is not None and self.parent is not None:
+            raise JbenchError(ExitCode.USAGE, "usage", "give -p or --parent, not both")
+        return self
 
 
 class ListRequest(CommandRequest):
@@ -213,6 +255,52 @@ class ContextRequest(CommandRequest):
     def _exclusive(self) -> "ContextRequest":
         if self.key and self.clear:
             raise JbenchError(ExitCode.USAGE, "usage", "give a project key or --clear, not both")
+        return self
+
+
+class PinRequest(CommandRequest):
+    needs = "config"  # the adapter is taken lazily, only when pinning
+    project: str | None = None  # None -> list
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+
+class UnpinRequest(CommandRequest):
+    needs = "config"  # local first: a stored pin is removed without any Jira call
+    project: str
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str) -> str:
+        from .services.destination import normalise_project
+        return normalise_project(v)
+
+
+class AliasRequest(CommandRequest):
+    needs = "config"  # local first: removal/list need no Jira call
+    name: str | None = None
+    project: str | None = None
+    remove: bool = False
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+    @model_validator(mode="after")
+    def _shape(self) -> "AliasRequest":
+        if self.remove:
+            if self.name is None or self.project is not None:
+                raise JbenchError(ExitCode.USAGE, "usage",
+                                  "give --remove with an alias name, and no project")
+        elif (self.name is None) != (self.project is None):
+            raise JbenchError(ExitCode.USAGE, "usage",
+                              "give an alias name and a project, or --remove NAME, or nothing to list")
         return self
 
 

@@ -151,6 +151,32 @@ The same applies to a transition screen whose required field jbench can't fill
 (a user picker, or `assignee`/`reporter`): jbench names the field, sends
 nothing (exit 3), and points at `jbench open KEY`.
 
+## A `--field` is refused
+
+All of these exit 2 and nothing is created or logged; run `jbench fields -p
+PROJECT` (or `--parent KEY`) to see the ids, kinds and options.
+
+- **A field name matches several fields.** Two fields can share a name. jbench
+  lists them with their ids; pass the id (`--field customfield_10010=...`).
+- **An option name contains a comma.** A multi-select value is split at commas,
+  so a name like `North, South` can't be typed. Use the option's id:
+  `--field Region=id:1` (`id:` is always an id, never a name). On the board the
+  form does this for you.
+- **An option name is not found or matches twice.** The message lists the
+  options with their ids; use `id:<id>`.
+- **Exit 3, `unsupported_fields`.** The field is of a kind jbench can't fill (for
+  example a user picker). Set it in Jira with `jbench open KEY`.
+
+## The config is locked
+
+`pin`, `alias`, remembered choices and the workspace's saved layout take a lock
+(`config.toml.lock`, next to the config) while they change `config.toml`, so two
+jbench processes can't overwrite each other's change. A second writer waits for
+the first, which takes a moment. If a command seems stuck on this, another
+jbench process is holding the lock: close it, or quit any workspace that is
+hung. The lock is released when the process ends, and the file itself is safe
+to leave in place. On Windows the waiting has not been tested under contention.
+
 ## Signing out and removing local data
 
 `jbench logout` removes the stored API token for the configured account and
