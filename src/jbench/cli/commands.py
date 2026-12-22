@@ -14,6 +14,7 @@ from ..requests import (
     CommandRequest,
     ContextRequest,
     DoctorRequest,
+    FieldsRequest,
     HistoryClearRequest,
     InitRequest,
     ListRequest,
@@ -175,6 +176,16 @@ def sub_(type_, assignee, new_despite_unknown, fields, parent, summary):
     """Create a sub-task of PARENT (or a child of an epic)."""
     return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
                       new_despite_unknown=new_despite_unknown, fields=list(fields))
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.option("-p", "--project", help="Project key or exact name (overrides the working context).")
+@click.option("--parent", help="Parent issue key: list the sub-task (or epic child) fields it takes.")
+@click.option("--type", "type_", metavar="TYPE", help="Issue type name.")
+@common_options(read=True, csv=False)
+def fields(project, parent, type_):
+    """List the fields --field accepts for a destination."""
+    return FieldsRequest(project=project, parent=parent, type=type_)
 
 
 @cli.command(context_settings={"help_option_names": []})

@@ -23,6 +23,7 @@ from ..results import (
     Candidates,
     ContextInfo,
     DoctorReport,
+    FieldList,
     HelpText,
     InitDone,
     IssueDetail,
@@ -120,6 +121,13 @@ def _json(result: Result, site: str | None) -> str:
     elif isinstance(result, ProjectList):
         d = {"projects": [{"key": sanitize(p.key), "name": sanitize(p.name),
                            "url": site and project_url(site, p.key)} for p in result.projects]}
+    elif isinstance(result, FieldList):
+        d = {"project": sanitize(result.project), "type": sanitize(result.type),
+             "parent": sanitize(result.parent) if result.parent is not None else None,
+             "fields": [{"id": sanitize(f.field_id), "name": sanitize(f.name), "kind": f.kind,
+                         "required": f.required,
+                         "options": [{"id": sanitize(o.id), "name": sanitize(o.name)}
+                                     for o in f.options]} for f in result.fields]}
     elif isinstance(result, WriteResult):
         d = {"op": result.op, "state": result.state, "key": result.key and sanitize(result.key),
              "url": (issue_url(site, result.key) if site and result.key else None)
@@ -192,6 +200,16 @@ def _human_write(r: WriteResult, site, links) -> str:
     if r.state != "confirmed":
         head += f" ({sanitize(r.state)})"
     return "\n".join([head] + [sanitize(n) for n in r.notes])
+
+
+def _human_fields(r: FieldList) -> str:
+    if not r.fields:
+        return "No fields."
+    out: list[str] = []
+    for f in r.fields:
+        out.append(f"{sanitize(f.name)} ({sanitize(f.field_id)}) · {f.kind}")
+        out += [f"  {sanitize(o.name)} (id:{sanitize(o.id)})" for o in f.options]
+    return "\n".join(out)
 
 
 def _human_transition(r: TransitionResult, site, links) -> str:
@@ -267,6 +285,8 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
             f"{_link(site, links, project_url, p.key, sanitize(p.name))}" for p in result.projects)
     if isinstance(result, WriteResult):
         return _human_write(result, site, links)
+    if isinstance(result, FieldList):
+        return _human_fields(result)
     if isinstance(result, TransitionResult):
         return _human_transition(result, site, links)
     if isinstance(result, ContextInfo):

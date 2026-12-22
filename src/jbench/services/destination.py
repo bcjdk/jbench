@@ -5,11 +5,13 @@ import asyncio
 import contextlib
 import difflib
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
 
+from ..actionlog import ActionLog
 from ..config import Config, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError, NeedsInput
@@ -330,3 +332,27 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
     itype = await _choose_type(adapter, cfg, ctx, ui, proj.key, subtask, type_name)
     return Destination(project=proj, issuetype=itype, parent_key=parent_key, parent_kind=kind,
                        notes=found.notes if found else [])
+
+
+async def resolve_destination(*, ctx: AppContext, adapter: JiraAdapter, cfg: Config, ui: Ui,
+                              project: str | None, parent: str | None, type_name: str | None,
+                              project_is_key: bool = False,
+                              log: ActionLog | None = None) -> Destination:
+    """Destination and picker inputs shared by add/sub/fields; reads recents from `log` (or the
+    existing action log) without ever creating one."""
+    relevant: list[Project] = []
+    if ctx.store is not None:
+        issues = ctx.store.issues()
+        by_key = {i.project.key: i.project for i in issues}
+        relevant = [by_key[k] for k, _ in Counter(i.project.key for i in issues).most_common()]
+    if log is None:
+        log = await asyncio.to_thread(ctx.existing_actionlog)
+    recent: list[str] = []
+    if log is not None and log.path.exists():
+        ops = await asyncio.to_thread(log.operations)
+        recent = list(dict.fromkeys(
+            r.fields["project"] for r in reversed(ops.values())
+            if r.action == "create" and r.fields.get("project", "-") != "-"))[:10]
+    return await resolve(adapter=adapter, cfg=cfg, ctx=ctx, ui=ui, project=project,
+                         parent=parent, type_name=type_name, relevant=relevant, recent=recent,
+                         pinned=cfg.projects.pins, project_is_key=project_is_key)

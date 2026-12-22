@@ -112,16 +112,41 @@ class AddRequest(_CreateRequest):
         return v if v is None else normalise_project(v)
 
 
+def _parent_key(v: str | None) -> str | None:
+    if v is None:
+        return None
+    key = v.strip().upper()
+    if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
+    return key
+
+
 class SubRequest(_CreateRequest):
     parent: str
 
-    @field_validator("parent")
+    _v_parent = field_validator("parent")(_parent_key)
+
+
+class FieldsRequest(CommandRequest):
+    needs = "adapter"
+    project: str | None = None
+    parent: str | None = None
+    type: str | None = None
+    project_is_key: bool = False  # set only by callers holding a Jira key (board card)
+
+    @field_validator("project")
     @classmethod
-    def _parent(cls, v: str) -> str:
-        key = v.strip().upper()
-        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):
-            raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {sanitize(v)!r}")
-        return key
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+    _v_parent = field_validator("parent")(_parent_key)
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> "FieldsRequest":
+        if self.project is not None and self.parent is not None:
+            raise JbenchError(ExitCode.USAGE, "usage", "give -p or --parent, not both")
+        return self
 
 
 class ListRequest(CommandRequest):

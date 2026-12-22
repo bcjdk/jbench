@@ -2,20 +2,19 @@
 reached `sent` gets exactly one outcome line."""
 import asyncio
 import contextlib
-from collections import Counter
 
 from ..actionlog import ActionLog, new_op_id
 from ..config import Config, update_config
 from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError, unknown_outcome
 from ..links import issue_url, sanitize
-from ..requests import AddRequest, SubRequest
-from ..results import WriteResult
+from ..requests import AddRequest, FieldsRequest, SubRequest
+from ..results import FieldList, WriteResult
 from ..store import PendingOp
 from ..ui import Ui
-from .destination import Destination, create_fields, issue_types, resolve
+from .destination import Destination, create_fields, issue_types, resolve_destination
 from .field_args import UnknownOption, parse_field_args, resolve_field_args
-from .fields import FieldSpec, serialize
+from .fields import FieldSpec, offerable, serialize
 from .fields import classify as classify_fields
 
 MARKER = "jbench.op"
@@ -165,20 +164,10 @@ class CaptureService:
         cfg = ctx.require_config()
         adapter = await ctx.adapter()
         log = await asyncio.to_thread(ctx.actionlog)
-        ops = await asyncio.to_thread(log.operations)
-        recent = list(dict.fromkeys(
-            r.fields["project"] for r in reversed(ops.values())
-            if r.action == "create" and r.fields.get("project", "-") != "-"))[:10]
-        relevant = []
-        if ctx.store is not None:
-            issues = ctx.store.issues()
-            by_key = {i.project.key: i.project for i in issues}
-            relevant = [by_key[k] for k, _ in Counter(i.project.key for i in issues).most_common()]
-        dest = await resolve(adapter=adapter, cfg=cfg, ctx=ctx, ui=ui,
-                             project=getattr(req, "project", None),
-                             parent=getattr(req, "parent", None), type_name=req.type,
-                             relevant=relevant, recent=recent, pinned=cfg.projects.pins,
-                             project_is_key=getattr(req, "project_is_key", False))
+        dest = await resolve_destination(
+            ctx=ctx, adapter=adapter, cfg=cfg, ui=ui, project=getattr(req, "project", None),
+            parent=getattr(req, "parent", None), type_name=req.type,
+            project_is_key=getattr(req, "project_is_key", False), log=log)
         await self._duplicate_guard(log, req, dest, ui)
 
         proj, type_id = dest.project.key, dest.issuetype.id
@@ -382,3 +371,18 @@ def _unsupported(proj: str, names: list[str]) -> JbenchError:
     return JbenchError(ExitCode.NEEDS_INPUT, "unsupported_fields",
                        f"{proj} needs fields jbench can't fill ({', '.join(sanitize(n) for n in names)}); "
                        f"create it in Jira: jbench open {proj}")
+
+
+async def list_fields(ctx: AppContext, req: FieldsRequest, ui: Ui) -> FieldList:
+    """Read-only: what --field accepts for the destination, in createmeta order."""
+    cfg = ctx.require_config()
+    adapter = await ctx.adapter()
+    dest = await resolve_destination(ctx=ctx, adapter=adapter, cfg=cfg, ui=ui,
+                                     project=req.project, parent=req.parent,
+                                     type_name=req.type, project_is_key=req.project_is_key)
+    meta = await create_fields(adapter, ctx, dest.project.key, dest.issuetype.id)
+    required, _unsupported = classify_fields(meta)
+    by_id = {s.field_id: s for s in (*offerable(meta), *required)}
+    return FieldList(project=dest.project.key, type=dest.issuetype.name,
+                     type_id=dest.issuetype.id, parent=dest.parent_key,
+                     fields=[by_id[f.field_id] for f in meta if f.field_id in by_id])

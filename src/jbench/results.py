@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from .actionlog import OpRecord
 from .errors import ExitCode
 from .models import Identity, Issue, Project
+from .services.fields import FieldSpec
 
 
 class IssueDetail(BaseModel):
@@ -117,6 +118,14 @@ class ProjectPrefsResult(BaseModel):
     warnings: list[str] = Field(default=[], exclude=True)
 
 
+class FieldList(BaseModel):
+    project: str
+    type: str
+    type_id: str = Field(exclude=True)
+    parent: str | None = None
+    fields: list[FieldSpec]
+
+
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
           | InitDone | HelpText | Message | WriteResult | TransitionResult | PendingList | Candidates
-          | ContextInfo | ProjectPrefsResult)
+          | ContextInfo | ProjectPrefsResult | FieldList)

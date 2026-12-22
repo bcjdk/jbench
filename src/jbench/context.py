@@ -188,6 +188,18 @@ class AppContext:
             self._actionlog.prune()
         return self._actionlog
 
+    def existing_actionlog(self) -> "ActionLog | None":
+        """The action log only if its file exists: a read-only command never creates one."""
+        if self._actionlog is not None:
+            return self._actionlog if self._actionlog.path.exists() else None
+        cfg = self.config_or_none()
+        if cfg is None:
+            return None
+        from .actionlog import ActionLog
+        from .config import identity_dir
+        path = identity_dir("data", cfg.identity) / "actions.log"
+        return ActionLog(path) if path.exists() else None
+
     @classmethod
     def for_tests(cls, adapter: JiraAdapter, config=None, actionlog=None) -> "AppContext":
         ctx = cls(config_loader=lambda: config)

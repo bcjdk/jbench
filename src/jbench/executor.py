@@ -14,6 +14,7 @@ from .requests import (
     CommandRequest,
     ContextRequest,
     DoctorRequest,
+    FieldsRequest,
     HistoryClearRequest,
     InitRequest,
     ListRequest,
@@ -171,6 +172,11 @@ async def _capture(req: AddRequest | SubRequest, ctx: AppContext, ui: Ui) -> Res
     return await CaptureService(ctx).create(req, ui)
 
 
+async def _fields(req: FieldsRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.capture import list_fields
+    return await list_fields(ctx, req, ui)
+
+
 async def _status(req: StatusRequest, ctx: AppContext, ui: Ui) -> Result:
     from .services.transition import TransitionService
     return await TransitionService(ctx).change(req, ui)
@@ -251,6 +257,7 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(LogoutRequest, _logout)
     ex.register(AddRequest, _capture)
     ex.register(SubRequest, _capture)
+    ex.register(FieldsRequest, _fields)
     ex.register(StatusRequest, _status)
     ex.register(ContextRequest, _context)
     ex.register(PinRequest, _prefs)
