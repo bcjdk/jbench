@@ -244,6 +244,9 @@ class Console(Widget):
             return
         event.input.value = ""  # cleared while running; restored if the command fails
         self.log_line(f"> {line}")
+        if line.casefold() == "engage":  # a small hidden reply: not a command, nothing runs or is kept
+            self.log_line("Make it so.")
+            return
         self._record(line)
         self.start(line, typed=True)
 
