@@ -287,6 +287,9 @@ async def test_syncer_never_crashes_on_any_error(error, status):
     app = JbenchApp(ctx, store, syncer_factory=lambda c, s: syncer)
     async with app.run_test(size=(120, 40)) as pilot:
         await wait_for(pilot, lambda: store.state in ("failed", "auth_failed"))
+        # The store fails inside the attempt; the retry countdown exists only once the
+        # syncer has scheduled the retry, a few loop turns later on a slow runner.
+        await wait_for(pilot, lambda: status in syncer.status())
         app._refresh_header()
         assert status in header(app)
         assert keys(store) == ["DEMO-7"]  # cards stay
