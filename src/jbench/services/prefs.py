@@ -39,6 +39,15 @@ class PrefsService:
                               f"project {sanitize(ref)} is not available")
         return project.key
 
+    def _require_identity(self) -> None:
+        if self.ctx.identity_blocked:
+            raise JbenchError(ExitCode.AUTH, "identity_mismatch", self.ctx.identity_blocked)
+
+    @staticmethod
+    def _shadow(name: str) -> JbenchError:
+        return JbenchError(ExitCode.USAGE, "usage",
+                           f'"{sanitize(name)}" is a project key; aliases cannot shadow project keys')
+
     @staticmethod
     async def _resolve(adapter, ref: str, aliases: dict[str, str]):
         try:
@@ -53,6 +62,7 @@ class PrefsService:
         cfg = self.ctx.require_config()
         if req.project is None:
             return self._result(cfg)
+        self._require_identity()
         resolved = await self._resolve(await self.ctx.adapter(), req.project,
                                        cfg.projects.aliases)
         key = self._key(resolved.project, req.project)
@@ -73,6 +83,7 @@ class PrefsService:
         stored = next((p for p in pins if p.casefold() == req.project.casefold()), None)
         warnings: list[str] = []
         if stored is None:
+            self._require_identity()
             try:
                 resolved = await self._resolve(await self.ctx.adapter(), req.project,
                                                cfg.projects.aliases)
@@ -115,15 +126,19 @@ class PrefsService:
             raise JbenchError(ExitCode.USAGE, "usage",
                               f"invalid alias name {sanitize(req.name)!r}: {problem}")
         name = req.name.lower()
+        self._require_identity()
         adapter = await self.ctx.adapter()
         try:
             await adapter.get_project(name.upper())
         except JbenchError as e:
-            if e.code != ExitCode.NOT_FOUND:
+            if e.code == ExitCode.NOT_FOUND:
+                pass
+            elif e.code == ExitCode.PERMISSION:  # exists but not visible: keys still win
+                raise self._shadow(name) from e
+            else:
                 raise
         else:
-            raise JbenchError(ExitCode.USAGE, "usage",
-                              f'"{sanitize(name)}" is a project key; aliases cannot shadow project keys')
+            raise self._shadow(name)
         if req.project is None:
             raise JbenchError(ExitCode.USAGE, "usage", "give an alias name and a project")
         resolved = await self._resolve(adapter, req.project, prefs.aliases)

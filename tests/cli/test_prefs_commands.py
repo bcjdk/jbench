@@ -2,8 +2,9 @@
 import json
 
 from jbench.cli.main import main
-from jbench.config import ProjectPrefs, load_config, save_config
+from jbench.config import ProjectPrefs, config_path, load_config, save_config
 from jbench.context import AppContext
+from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
 from tests.helpers import DEMO, ME, mk
 from tests.services.test_destination import OPS, STD, WEB
@@ -64,6 +65,42 @@ def test_unpin_and_alias_remove_work_offline(capsys):
     assert load_config().projects.aliases == {}
 
 
+def _blocked(fake, message="the token belongs to another account"):
+    def make():
+        ctx = AppContext.for_tests(fake, config=load_config())
+        ctx.identity_blocked = message
+        return ctx
+    return make
+
+
+def test_blocked_identity_refuses_remote_commands_exit_4(capsys):
+    fake, _ = world(pins=["OPS"], aliases={"front": "WEB"})
+    before = config_path().read_bytes()
+    make_ctx = _blocked(fake)
+    for argv in (["pin", "WEB"], ["alias", "back", "WEB"], ["unpin", "WEB"]):
+        assert main(argv, make_ctx) == 4
+        cap = capsys.readouterr()
+        assert cap.out == "" and "the token belongs to another account" in cap.err
+    assert fake.calls == []
+    assert config_path().read_bytes() == before
+
+
+def test_blocked_identity_allows_listing_and_local_removal(capsys):
+    fake, _ = world(pins=["OPS"], aliases={"front": "WEB"})
+    make_ctx = _blocked(fake)
+    assert main(["pin"], make_ctx) == 0
+    assert "OPS" in capsys.readouterr().out
+    assert main(["alias"], make_ctx) == 0
+    assert "front → WEB" in capsys.readouterr().out
+    assert main(["unpin", "ops"], make_ctx) == 0
+    capsys.readouterr()
+    assert load_config().projects.pins == []
+    assert main(["alias", "--remove", "front"], make_ctx) == 0
+    capsys.readouterr()
+    assert load_config().projects.aliases == {}
+    assert fake.calls == []
+
+
 def test_human_output_and_notes_on_stderr(capsys):
     _fake, make_ctx = world(pins=["OPS"], aliases={"front": "WEB"})
     assert main(["pin", "OPS"], make_ctx) == 0
@@ -118,6 +155,21 @@ def test_alias_unknown_and_remove_unknown_exit_codes(capsys):
     assert '"web" is a project key; aliases cannot shadow project keys' in capsys.readouterr().err
     assert main(["alias", "--remove", "x"], make_ctx) == 0
     assert 'no alias "x"' in capsys.readouterr().err
+    assert load_config().projects.aliases == {}
+
+
+def test_alias_inaccessible_project_key_name_exit_2(capsys):
+    fake, _ = world()
+    real = fake.get_project
+
+    async def get(key):
+        if key == "OPS":
+            raise JbenchError(ExitCode.PERMISSION, "permission", "no")
+        return await real(key)
+    fake.get_project = get
+    make_ctx = lambda: AppContext.for_tests(fake, config=load_config())
+    assert main(["alias", "ops", "WEB"], make_ctx) == 2
+    assert '"ops" is a project key; aliases cannot shadow project keys' in capsys.readouterr().err
     assert load_config().projects.aliases == {}
 
 

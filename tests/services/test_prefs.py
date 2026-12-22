@@ -106,6 +106,44 @@ async def test_alias_list_and_pin_list_need_no_jira():
     assert fake.calls == []
 
 
+async def test_blocked_identity_refuses_pin_and_alias_before_any_call():
+    fake, ctx, svc = world()
+    ctx.identity_blocked = "the token belongs to another account"
+    before = config_path().read_bytes()
+    with pytest.raises(JbenchError) as e:
+        await svc.pin(PinRequest(project="OPS"))
+    assert (e.value.code, e.value.category) == (ExitCode.AUTH, "identity_mismatch")
+    assert e.value.message == "the token belongs to another account"
+    with pytest.raises(JbenchError) as e:
+        await svc.alias(AliasRequest(name="front", project="WEB"))
+    assert (e.value.code, e.value.category) == (ExitCode.AUTH, "identity_mismatch")
+    assert fake.calls == []
+    assert config_path().read_bytes() == before
+
+
+async def test_blocked_identity_refuses_unpin_that_needs_jira():
+    fake, ctx, svc = world(pins=["OPS"])
+    ctx.identity_blocked = "the token belongs to another account"
+    before = config_path().read_bytes()
+    with pytest.raises(JbenchError) as e:
+        await svc.unpin(UnpinRequest(project="WEB"))
+    assert e.value.code == ExitCode.AUTH
+    assert fake.calls == []
+    assert config_path().read_bytes() == before
+
+
+async def test_blocked_identity_allows_local_list_and_removal():
+    fake, ctx, svc = world(pins=["OPS"], aliases={"front": "WEB"})
+    ctx.identity_blocked = "the token belongs to another account"
+    no_calls(fake)
+    assert (await svc.pin(PinRequest())).pins == ["OPS"]
+    assert (await svc.alias(AliasRequest())).aliases == {"front": "WEB"}
+    assert (await svc.unpin(UnpinRequest(project="ops"))).pins == []
+    assert (await svc.alias(AliasRequest(name="front", remove=True))).aliases == {}
+    assert fake.calls == []
+    assert load_config().projects == ProjectPrefs()
+
+
 async def test_alias_issue_key_shaped_name_exit_2():
     _fake, _ctx, svc = world()
     with pytest.raises(JbenchError) as e:
@@ -121,6 +159,22 @@ async def test_alias_cannot_shadow_existing_project_key(name):
         await svc.alias(AliasRequest(name=name, project=("WEB" if name == "ops" else "OPS")))
     assert e.value.code == ExitCode.USAGE
     assert e.value.message == f'"{name}" is a project key; aliases cannot shadow project keys'
+    assert load_config().projects.aliases == {}
+
+
+async def test_alias_permission_on_project_key_name_is_refused_exit_2():
+    fake, _ctx, svc = world()
+    real = fake.get_project
+
+    async def get(key):
+        if key == "OPS":
+            raise JbenchError(ExitCode.PERMISSION, "permission", "no")
+        return await real(key)
+    fake.get_project = get
+    with pytest.raises(JbenchError) as e:
+        await svc.alias(AliasRequest(name="ops", project="WEB"))
+    assert (e.value.code, e.value.category) == (ExitCode.USAGE, "usage")
+    assert e.value.message == '"ops" is a project key; aliases cannot shadow project keys'
     assert load_config().projects.aliases == {}
 
 
