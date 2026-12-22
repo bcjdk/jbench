@@ -54,8 +54,8 @@ Early, and honest about it:
   task and subtask capture (`add`, `sub`, `context`, `reconcile`, and `n`/`N`
   on the board) and status changes (`status`, `done`, `s` on the board,
   `r`/`x` on marked cards). Capture has been used by hand against a live
-  Jira Cloud site, including recovery after an interrupted create.
-- **Status changes:** status changes work against a mock Jira; not yet used live.
+  Jira Cloud site, including recovery after an interrupted create; status
+  changes so far only against a mock Jira.
 - **Next:** project selection (pins, aliases, recents) and optional fields at
   capture. See the [roadmap](#roadmap).
 - **Tested:** over 1,100 automated tests against a mock Jira, on macOS, Linux
@@ -134,8 +134,8 @@ jira-cli config; never its token.
 | `jbench show KEY` | One issue, e.g. `jbench show DEMO-123` |
 | `jbench projects [--all]` | Relevant projects, or all accessible ones |
 | `jbench open KEY\|PROJECT` | Open an issue or project in the browser |
-| `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else you pick) |
-| `jbench sub PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
+| `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] SUMMARY` | Create a task in a project (`-p`, else the working context, else your inbox project, else you pick) |
+| `jbench sub [--type T] [--assignee me\|default\|none] PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
 | `jbench status KEY [TARGET]` | Change an issue's status using only Jira's available transitions (picker, or TARGET as a status/transition name) |
 | `jbench done KEY` | Move an issue to Done using its available Done transition |
 | `jbench context [PROJECT \| --clear]` | Show or set where new issues go |
@@ -173,7 +173,11 @@ jbench show OPS-42
 
 `add` and `sub` create the issue, print its key and link, and log the write.
 Where a new issue goes is always explicit: `-p PROJECT`, then the working context,
-then (in a terminal) a picker; with no terminal it exits 3 and sends nothing.
+then your inbox project if you set one (`[capture] inbox`, below), then (in a
+terminal) a picker; with none of these and no terminal it exits 3 and sends
+nothing. If the chosen destination can't be used (unknown project, no create
+permission), jbench stops with an error naming it and never falls through to the
+next one.
 Browsing another project never changes the destination. By default the issue is
 assigned to you (`--assignee me`); `default` leaves the project's default
 assignee, `none` leaves it unassigned. If the project requires fields jbench
@@ -326,6 +330,7 @@ Settings live in `config.toml` (non-secret):
 | `[cache] enabled` | keep a per-account board snapshot for a fast, stale-marked start; `jbench cache clear` deletes it |
 | `[history] enabled`, `max_entries` | console command history per account (task text may be sensitive); `jbench history clear` deletes it |
 | `echo_commands` | show the console command equivalent of board actions |
+| `[capture] inbox` | project key that new tasks go to when neither `-p` nor the working context names one, for example `inbox = "OPS"`; checked on every use |
 | `[theme]` | colour overrides by role: `selected`, `context`, `link`, `pending`, `failed`, `uncertain`, `stale`, `muted`, `lane-header`, `status`, for example `failed = "#ff5555"`; invalid entries are ignored with a warning in the console |
 
 Defaults use your terminal's own palette. `NO_COLOR` is honoured; markers
