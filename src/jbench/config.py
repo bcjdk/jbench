@@ -11,6 +11,7 @@ import tomli_w
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .errors import ExitCode, JbenchError
+from .filelock import exclusive
 from .links import PROJECT_RE, SITE_RE
 from .models import Identity
 
@@ -127,7 +128,14 @@ def load_config() -> Config | None:
 
 def save_config(cfg: Config) -> None:
     path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # the lock file lives here
+    with exclusive(path):
+        _write(cfg)
+
+
+def _write(cfg: Config) -> None:
+    """Atomic replace of the config file. Never takes the lock: callers hold it (not re-entrant)."""
+    path = config_path()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".tmp")  # 0600
     try:
         with os.fdopen(fd, "wb") as f:
@@ -141,16 +149,20 @@ def save_config(cfg: Config) -> None:
 def update_config(running: Config, change: Callable[[Config], Config]) -> Config | None:
     """Apply `change` to the config file as it is on disk now (it may have been edited since
     `running` was loaded) and save it. Skipped (None) when the file is missing, invalid or
-    names another account than `running`."""
-    try:
-        current = load_config()
-    except JbenchError:
-        return None
-    if current is None or (current.cloud_id, current.account_id) != (running.cloud_id, running.account_id):
-        return None
-    new = change(current)
-    save_config(new)
-    return new
+    names another account than `running`. The whole load -> change -> write holds the
+    exclusive config lock, so concurrent processes cannot overwrite each other's change."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with exclusive(path):
+        try:
+            current = load_config()
+        except JbenchError:
+            return None
+        if current is None or (current.cloud_id, current.account_id) != (running.cloud_id, running.account_id):
+            return None
+        new = change(current)
+        _write(new)
+        return new
 
 
 def identity_dir(kind: Literal["cache", "data"], identity: Identity) -> Path:

@@ -22,7 +22,7 @@ async def test_capability_save_warning_logged(monkeypatch):
 
     def bad(cfg):
         raise OSError("ro")
-    monkeypatch.setattr(cfgmod, "save_config", bad)
+    monkeypatch.setattr(cfgmod, "_write", bad)
     seen = []
     syncer.on_warning = seen.append
     await syncer.start()

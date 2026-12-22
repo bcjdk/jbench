@@ -262,7 +262,7 @@ async def test_filter_header_and_clear():
 async def test_layout_saved_on_quit(monkeypatch):
     save_config(CFG)
     saved = []
-    monkeypatch.setattr("jbench.config.save_config", saved.append)
+    monkeypatch.setattr("jbench.config._write", saved.append)
     app = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)

@@ -3,7 +3,6 @@ import contextlib
 import os
 import re
 import secrets
-import sys
 import tempfile
 import threading
 from collections.abc import Callable
@@ -13,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from .errors import ExitCode, JbenchError
+from .filelock import exclusive
 from .links import sanitize
 
 _SECRET = re.compile(r"token|password|authorization|secret", re.IGNORECASE)
@@ -74,28 +74,6 @@ def _unq(v: str) -> str:
     return v
 
 
-@contextlib.contextmanager
-def _lock(path: Path):
-    """Exclusive inter-process lock on <path>.lock, held across append and prune/clear.
-
-    Not re-entrant: never call append while holding it."""
-    fd = os.open(f"{path}.lock", os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        if sys.platform == "win32":
-            import msvcrt  # ponytail: exercised by the windows-latest CI job; contention untested
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-    finally:
-        os.close(fd)  # closing releases the lock
-
-
 class ActionLog:
     def __init__(self, path: Path, retention_days: int = 90,
                  clock: Callable[[], datetime] = _utcnow):
@@ -113,7 +91,7 @@ class ActionLog:
                  f"state={_val(state)}"] + [f"{k}={_val(v)}" for k, v in fields.items()]
         data = (" ".join(parts) + "\n").encode()
         os.makedirs(self.path.parent, 0o700, exist_ok=True)
-        with _lock(self.path):
+        with exclusive(self.path):
             created = not self.path.exists()
             fd = os.open(self.path, os.O_APPEND | os.O_CREAT | os.O_RDWR, 0o600)
             try:
@@ -174,7 +152,7 @@ class ActionLog:
         return out
 
     def operations(self) -> dict[str, OpRecord]:
-        with _lock(self.path):
+        with exclusive(self.path):
             return self._ops(self._all())
 
     def unresolved(self) -> list[OpRecord]:
@@ -183,7 +161,7 @@ class ActionLog:
 
     def keys_of_other_ops(self, exclude_op: str) -> set[str]:
         """Every key= any other create operation ever logged (raw lines, not the last-wins merge)."""
-        with _lock(self.path):
+        with exclusive(self.path):
             lines = [self.parse(ln) for ln in self._all()]
         return {d["key"] for d in lines if d.get("action") == "create"
                 and d.get("op") not in (None, exclude_op) and d.get("key")}
@@ -208,7 +186,7 @@ class ActionLog:
             raise
 
     def prune(self) -> int:
-        with _lock(self.path):
+        with exclusive(self.path):
             lines = self._all()
             keep_ops = set(self._unresolved(lines))
             cutoff = (self._clock() - timedelta(days=self.retention_days)).strftime(_TS)
@@ -225,7 +203,7 @@ class ActionLog:
             return removed
 
     def clear(self, force: bool) -> None:
-        with _lock(self.path):
+        with exclusive(self.path):
             pending = self.unresolved_ops()
             if pending and not force:
                 n = len(pending)
