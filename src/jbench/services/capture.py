@@ -390,4 +390,5 @@ async def list_fields(ctx: AppContext, req: FieldsRequest, ui: Ui) -> FieldList:
     by_id = {s.field_id: s for s in (*offerable(meta), *required)}
     return FieldList(project=dest.project.key, type=dest.issuetype.name,
                      type_id=dest.issuetype.id, parent=dest.parent_key,
-                     fields=[by_id[f.field_id] for f in meta if f.field_id in by_id])
+                     fields=[by_id[f.field_id] for f in meta if f.field_id in by_id],
+                     warnings=list(dest.notes))

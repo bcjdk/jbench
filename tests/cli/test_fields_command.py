@@ -5,7 +5,7 @@ from rich.text import Text
 
 from jbench.cli.main import main
 from jbench.cli.render import render
-from jbench.config import load_config, save_config
+from jbench.config import ProjectPrefs, load_config, save_config
 from jbench.context import AppContext
 from jbench.jira.fake import FakeJira
 from jbench.models import AllowedValue, FieldMeta, IssueTypeMeta
@@ -118,11 +118,43 @@ def test_fields_includes_supported_required_in_createmeta_order(capsys):
 def test_fields_human_output_options_indented(capsys):
     assert main(["fields", "-p", "DEMO"], mkctx(fake())) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "Description (description) · textarea"
-    assert lines[1] == "Priority (priority) · option"
-    assert lines[2:5] == ["  High (id:1)", "  Medium (id:2)", "  Low (id:3)"]
+    assert lines[0] == "DEMO · Task"
+    assert lines[1] == "Description (description) · textarea"
+    assert lines[2] == "Priority (priority) · option"
+    assert lines[3:6] == ["  High (id:1)", "  Medium (id:2)", "  Low (id:3)"]
     assert "Region (customfield_10010) · option" in lines
     assert "  North, South (id:1)" in lines and "  1 (id:2)" in lines
+
+
+def test_fields_human_marks_required_fields_json_unchanged(capsys):
+    assert main(["fields", "-p", "OPS"], mkctx(fake())) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "OPS · Task"
+    assert "Due date (duedate) · date · required" in lines
+    assert "Description (description) · textarea" in lines  # optional: no marker
+    assert [ln for ln in lines if ln.endswith("· required")] == ["Due date (duedate) · date · required"]
+    assert main(["fields", "-p", "OPS", "--json"], mkctx(fake())) == 0
+    out = capsys.readouterr().out
+    assert "required\": true" in out and "· required" not in out
+
+
+def test_fields_human_names_the_parent(capsys):
+    assert main(["fields", "--parent", "DEMO-1"], mkctx(fake())) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "DEMO · Sub-task under DEMO-1"
+
+
+def test_fields_shadowed_alias_warns_on_stderr_not_json(capsys):
+    cfg = CFG.model_copy(update={"projects": ProjectPrefs(aliases={"ops": "DEMO"})})
+    note = ('project OPS now exists; alias "ops" (→ DEMO) is ignored — '
+            'remove it with jbench alias --remove ops')
+    assert main(["fields", "-p", "ops"], mkctx(fake(), cfg)) == 0
+    cap = capsys.readouterr()
+    assert cap.out.splitlines()[0] == "OPS · Task"
+    assert f"warning: {note}" in cap.err
+    assert main(["fields", "-p", "ops", "--json"], mkctx(fake(), cfg)) == 0
+    cap = capsys.readouterr()
+    assert list(json.loads(cap.out)) == ["project", "type", "parent", "fields"]
+    assert note not in cap.out and f"warning: {note}" in cap.err
 
 
 def test_fields_output_sanitized(capsys):
@@ -150,7 +182,7 @@ def test_fields_tui_renders_as_text():
     assert isinstance(t, Text)
     assert t.plain == render(r, "human", "example.atlassian.net", links=False)
     assert t.plain.splitlines() == [
-        "Description (description) · textarea", "Priority (priority) · option",
+        "DEMO · Task", "Description (description) · textarea", "Priority (priority) · option",
         "  High (id:1)"]
 
 

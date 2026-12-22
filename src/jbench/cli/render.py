@@ -203,11 +203,15 @@ def _human_write(r: WriteResult, site, links) -> str:
 
 
 def _human_fields(r: FieldList) -> str:
+    where = f"{sanitize(r.project)} · {sanitize(r.type)}"
+    if r.parent is not None:
+        where += f" under {sanitize(r.parent)}"
+    out: list[str] = [where]
     if not r.fields:
-        return "No fields."
-    out: list[str] = []
+        out.append("No fields.")
     for f in r.fields:
-        out.append(f"{sanitize(f.name)} ({sanitize(f.field_id)}) · {f.kind}")
+        out.append(f"{sanitize(f.name)} ({sanitize(f.field_id)}) · {f.kind}"
+                   + (" · required" if f.required else ""))
         out += [f"  {sanitize(o.name)} (id:{sanitize(o.id)})" for o in f.options]
     return "\n".join(out)
 
@@ -326,7 +330,7 @@ def render_warnings(result: Result) -> list[str]:
     else:
         ws = (result.warnings
               if isinstance(result, (IssueList, ProjectList, WriteResult, TransitionResult,
-                                     ContextInfo, Opened)) else [])
+                                     ContextInfo, Opened, FieldList)) else [])
     return [f"warning: {sanitize(w)}" for w in ws]
 
 

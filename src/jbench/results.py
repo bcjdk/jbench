@@ -124,6 +124,7 @@ class FieldList(BaseModel):
     type_id: str = Field(exclude=True)
     parent: str | None = None
     fields: list[FieldSpec]
+    warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
 
 
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
