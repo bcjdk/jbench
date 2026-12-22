@@ -176,7 +176,7 @@ class CaptureService:
         dest = await resolve(adapter=adapter, cfg=cfg, ctx=ctx, ui=ui,
                              project=getattr(req, "project", None),
                              parent=getattr(req, "parent", None), type_name=req.type,
-                             relevant=relevant, recent=recent,
+                             relevant=relevant, recent=recent, pinned=cfg.projects.pins,
                              project_is_key=getattr(req, "project_is_key", False))
         await self._duplicate_guard(log, req, dest, ui)
 

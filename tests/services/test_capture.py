@@ -4,7 +4,7 @@ import pytest
 
 from jbench.actionlog import ActionLog
 from jbench.cli.main import _exit_code
-from jbench.config import load_config, save_config
+from jbench.config import ProjectPrefs, load_config, save_config
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.executor import default_executor
@@ -390,10 +390,23 @@ async def test_recent_and_relevant_feed_the_picker(w):
     store.apply_issue(store.token(), mk(1, project=OPS))
     _unknown_line(w.log, project="DEMO")
     w.log.append(OP_X, "create", "confirmed", key="DEMO-9")
-    ui = ScriptedUi(choices=[1])
+    ui = ScriptedUi(choices=[0])
     r = await w.run(AddRequest(summary="pick"), ui)
     assert r.project == "DEMO"
-    assert "OPS  Operations DEMO Search all projects" in ui.prompts[0]
+    assert "DEMO OPS  Operations Search all projects" in ui.prompts[0]
+
+
+async def test_pins_feed_the_picker(w):
+    w = w()
+    w.cfg = w.cfg.model_copy(update={"projects": ProjectPrefs(pins=["OPS"])})
+    w.ctx.set_config(w.cfg)
+    w.ctx.store = store = BoardStore()
+    from tests.helpers import mk
+    store.apply_issue(store.token(), mk(1, project=DEMO))
+    ui = ScriptedUi(choices=[0])
+    r = await w.run(AddRequest(summary="pick"), ui)
+    assert r.project == "OPS"
+    assert "OPS DEMO  Demo Search all projects" in ui.prompts[0]
 
 
 async def test_confirm_helper_order(w):

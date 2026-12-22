@@ -4,10 +4,15 @@ from collections.abc import Iterable
 import click
 
 from ..cli.commands import cli
+from ..config import ALIAS_RE
 from ..links import ISSUE_RE, PROJECT_RE
 from ..requests import CommandRequest
 
 _PROJECT_FLAGS = {"-p", "--project"}
+
+
+def _is_project_ref(k: str) -> bool:
+    return bool(PROJECT_RE.fullmatch(k) or ALIAS_RE.fullmatch(k))
 
 
 def _standalone_only() -> set[str]:
@@ -54,9 +59,9 @@ def complete(line: str, cursor: int, issue_keys: Iterable[str],
         pool = [k for k in issue_keys if ISSUE_RE.fullmatch(k)]
     elif arg is not None and arg.name == "ref":
         pool = [k for k in issue_keys if ISSUE_RE.fullmatch(k)] + [
-            k for k in project_keys if PROJECT_RE.fullmatch(k)]
+            k for k in project_keys if _is_project_ref(k)]
     else:
         pool = []
     if prev in _PROJECT_FLAGS:
-        pool = [k for k in pool if PROJECT_RE.fullmatch(k)]
+        pool = [k for k in pool if _is_project_ref(k)]
     return sorted({p for p in pool if p.startswith(word)})

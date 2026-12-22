@@ -1,6 +1,8 @@
 """Slice 2 / Task 12: console completion."""
 from jbench.cli.commands import cli
+from jbench.config import ProjectPrefs
 from jbench.tui.complete import complete
+from tests.cli.test_read_commands import CFG
 from tests.helpers import ME, mk
 from tests.tui.test_app_layout import log_text, settle
 from tests.tui.test_scopes_echo import make
@@ -65,6 +67,28 @@ async def test_tab_without_candidates_moves_focus():
         inp.cursor_position = 3
         await pilot.press("tab")
         assert app.focused is not inp and inp.value == "zzz"
+
+
+async def test_completion_offers_alias_names():
+    projects = ["DEMO", "OPS", "WEB", "front"]
+    assert complete("add -p f", 8, KEYS, projects) == ["front"]
+    assert complete("add -p W", 8, KEYS, projects) == ["WEB"]
+    assert complete("open fr", 7, KEYS, projects) == ["front"]
+    cfg = CFG.model_copy(update={"projects": ProjectPrefs(aliases={"front": "WEB"})})
+    app, _, store = make(cfg=cfg)
+    store.apply_issue(store.token(), mk(1, assignee=ME))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await app.run_action("focus_console")
+        inp = app.query_one("#console-input")
+        inp.value = "add -p f"
+        inp.cursor_position = 8
+        await pilot.press("tab")
+        assert inp.value == "add -p front"
+        inp.value = "add -p D"
+        inp.cursor_position = 8
+        await pilot.press("tab")
+        assert inp.value == "add -p DEMO"
 
 
 def test_complete_choice_and_key_arguments():

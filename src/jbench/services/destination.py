@@ -226,16 +226,17 @@ def _option(p: Project) -> str:
     return f"{p.key}  {sanitize(p.name)}"
 
 
-async def _pick_project(adapter: JiraAdapter, ui: Ui, relevant: list[Project],
-                        recent: Sequence[str]) -> str:
+async def _pick_project(adapter: JiraAdapter, ui: Ui, pinned: Sequence[str],
+                        recent: Sequence[str], relevant: list[Project]) -> str:
     if not ui.interactive:
         raise NeedsInput(NO_DESTINATION)
-    keys = [p.key for p in relevant]
-    options = [_option(p) for p in relevant]
-    for k in recent:
+    by_key = {p.key: p for p in relevant}
+    keys: list[str] = []
+    options: list[str] = []
+    for k in (*pinned, *recent, *by_key):
         if k not in keys:
             keys.append(k)
-            options.append(k)
+            options.append(_option(by_key[k]) if k in by_key else k)
     i = await ui.choose("Create in which project?", [*options, SEARCH])
     return keys[i] if i < len(keys) else await _search(adapter, ui)
 
@@ -288,7 +289,7 @@ async def _choose_type(adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: U
 async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
                   project: str | None, parent: str | None, type_name: str | None,
                   relevant: list[Project], recent: Sequence[str] = (),
-                  project_is_key: bool = False) -> Destination:
+                  pinned: Sequence[str] = (), project_is_key: bool = False) -> Destination:
     found = (await resolve_project(adapter, project, "-p", exact_key=project_is_key,
                                      aliases=cfg.projects.aliases)
              if project is not None else None)
@@ -324,7 +325,7 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
     elif cfg.capture.inbox:
         proj = await _validated(adapter, cfg.capture.inbox, "inbox")
     else:
-        picked = await _pick_project(adapter, ui, relevant, recent)
+        picked = await _pick_project(adapter, ui, pinned, recent, relevant)
         proj = await adapter.get_project(picked)
     itype = await _choose_type(adapter, cfg, ctx, ui, proj.key, subtask, type_name)
     return Destination(project=proj, issuetype=itype, parent_key=parent_key, parent_kind=kind,
