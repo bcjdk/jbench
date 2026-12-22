@@ -481,3 +481,90 @@ async def test_failure_reopen_of_the_same_draft_keeps_its_fields():
         assert editor(app).value == "First"
         assert board(app).card_line("lane:DEMO") == "Task · + Region"
         assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
+
+
+# -- settling a pending create settles its fields too (final review F1) -------------------
+async def lose_first(pilot, app, fake, store, outcome="lost_after_create"):
+    """Create `First` with Region picked; the response is lost, so the create is `unknown`."""
+    fake.create_outcome = outcome
+    await open_card(pilot, app, "DEMO-1", "n")
+    await pilot.press(*"First")
+    await add_field(pilot, app, "Region", set_region)
+    await pilot.press("enter")
+    await wait_for(pilot, lambda: [p.state for p in store.pending()] == ["unknown"])
+    await settle(pilot)
+    assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
+
+
+async def select_pending(pilot, app):
+    b = board(app)
+    b.focus()
+    b._select(reselect(b._lanes, next(i.id for i in b.store.issues() if i.key == "DEMO-1")))
+    await settle(pilot)
+    await pilot.press("up")
+    await settle(pilot)
+    assert b.selected_pending() is not None
+
+
+async def capture_second(pilot, app, fake):
+    before = len(creates(fake))
+    await open_card(pilot, app, "DEMO-1", "n")
+    assert editor(app).value == ""
+    await pilot.press(*"Second", "enter")
+    await wait_for(pilot, lambda: len(creates(fake)) > before)
+    return creates(fake)[-1][1]
+
+
+async def test_reconcile_by_marker_clears_the_draft_fields(monkeypatch):
+    monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
+    app, _ctx, fake, store = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await lose_first(pilot, app, fake, store)
+        await select_pending(pilot, app)
+        await pilot.press("r")
+        await wait_for(pilot, lambda: store.pending() == [])
+        await settle(pilot)
+        b = board(app)
+        assert b.draft_fields == {} and b.draft_meta == {} and b.drafts == {}
+        assert "customfield_10010" not in await capture_second(pilot, app, fake)
+
+
+async def test_create_again_clears_the_draft_fields(monkeypatch):
+    monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
+    app, _ctx, fake, store = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await lose_first(pilot, app, fake, store, "lost_before_create")
+        await select_pending(pilot, app)
+        await pilot.press("r")  # nothing was created: "Create it again" (without the fields)
+        await wait_for(pilot, lambda: len(app.screen_stack) > 1)
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: len(creates(fake)) == 2 and store.pending() == [])
+        await settle(pilot)
+        b = board(app)
+        assert b.draft_fields == {} and b.draft_meta == {} and b.drafts == {}
+        assert "customfield_10010" not in await capture_second(pilot, app, fake)
+
+
+async def test_newer_draft_keeps_its_fields_when_reconcile_completes(monkeypatch):
+    monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
+    app, _ctx, fake, store = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await lose_first(pilot, app, fake, store)
+        await select_pending(pilot, app)
+        sent = []
+        real = board(app).run_line
+        board(app).run_line = lambda line: sent.append(line) or True  # reconcile "in flight"
+        await pilot.press("r")
+        await wait_for(pilot, lambda: sent)
+        board(app).run_line = real
+        await open_card(pilot, app, "DEMO-1", "n")  # a newer draft starts meanwhile
+        await pilot.press("ctrl+u", *"Second")
+        await add_field(pilot, app, "Region", set_region)
+        board(app).write_done(sent[0], None, None)  # the reconcile finishes: First was created
+        await settle(pilot)
+        b = board(app)
+        assert b.draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
+        assert b.draft_meta["lane:DEMO"].type == "Task" and editor(app).value == "Second"

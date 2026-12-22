@@ -1021,7 +1021,13 @@ class Board(VerticalScroll, can_focus=True):
         if p.state in ("unknown", "acked"):
             line = shlex.join(["reconcile", p.op])
             if self.run_line(line):
-                self._inflight[line] = _Sent(key, p.summary, False)
+                # Like a submit: the fields travel with the operation, so a confirmed or recreated
+                # create settles them with its summary; an unresolved one puts them back.
+                self._inflight[line] = _Sent(key, p.summary, False, self.draft_fields.pop(key, None),
+                                             self.draft_meta.pop(key, None),
+                                             self._draft_gen.get(key, 0))
+                if self._editor is not None and self._editor.draft_key == key:
+                    self._sync_info()
             else:
                 self.notify(BUSY_NOTE, severity="warning")
         elif p.state == "sent":
