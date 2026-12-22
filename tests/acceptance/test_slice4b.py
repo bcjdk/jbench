@@ -81,8 +81,7 @@ async def test_4b_cli_field_parity_with_board():
         mkctx(cli_fake))
     assert code == 0
     b, c = creates(board_fake)[0][1], _creates(cli_fake)[0][1]
-    for key in ("project", "issuetype", "summary", "customfield_10010"):
-        assert b[key] == c[key]
+    assert b == c  # the whole field dictionary, not a chosen few keys
     assert b["customfield_10010"] == {"id": "1"}
 
 

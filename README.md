@@ -137,7 +137,7 @@ jira-cli config; never its token.
 | `jbench open KEY\|PROJECT` | Open an issue or project in the browser |
 | `jbench add [-p PROJECT] [--type T] [--assignee me\|default\|none] [--field NAME=VALUE]... SUMMARY` | Create a task in a project (`-p`, else the working context, else your inbox project, else you pick) |
 | `jbench sub [--type T] [--assignee me\|default\|none] [--field NAME=VALUE]... PARENT SUMMARY` | Create a sub-task of PARENT (a child task when PARENT is an epic) |
-| `jbench fields [-p PROJECT \| --parent KEY] [--type T]` | List the optional fields `--field` accepts for a destination, with their ids and options (read-only) |
+| `jbench fields [-p PROJECT \| --parent KEY] [--type T]` | List every field `--field` accepts for a destination (required ones marked), with ids and options (read-only) |
 | `jbench pin [PROJECT]` / `jbench unpin PROJECT` | Pin a project so the picker lists it first; no argument lists the pins |
 | `jbench alias [NAME PROJECT \| --remove NAME]` | Give a project a short name; no argument lists the aliases |
 | `jbench status KEY [TARGET]` | Change an issue's status using only Jira's available transitions (picker, or TARGET as a status/transition name) |
@@ -207,9 +207,12 @@ pin or alias and listing them, which work offline. Both are kept in `config.toml
 
 ### Optional fields
 
-`jbench fields -p DEMO` lists the optional fields a new task can take
-(`--parent KEY` for a sub-task, `--type T` for another type); `--json` gives
-`{project, type, parent, fields: [{id, name, kind, required, options}]}`. Set
+`jbench fields -p DEMO` lists every field a new task can take, including
+supported required ones (marked `· required`), under a first line naming the
+destination (`--parent KEY` for a sub-task, `--type T` for another type);
+`--json` gives
+`{project, type, parent, fields: [{id, name, kind, required, options}]}`. The
+board's `tab` picker offers only the optional ones. Set
 them with `--field NAME=VALUE`, repeatable, on `add` and `sub`:
 
 ```sh

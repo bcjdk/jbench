@@ -78,18 +78,39 @@ to them, `*-design-review.md`, `*-plan-review.md`).
 - Team conventions: templates, outcome on done, staleness hints (not started).
 - A multi-line board editor (a multi-line `Description` is a single line in the `tab`
   form; use `--field` with `$'a\n\nb'` for paragraphs).
-- Human `fields` output does not mark required fields (Task 6 review minor): add
-  `· required` and a test.
-- Rename `test_picker_without_pins_unchanged_order` to `..._recent_then_relevant` (R3;
-  Task 4 minor).
-- Pre-existing OpenSpec >500-character warnings in `command-line-contract` ("Stable
-  exit codes"), `onboarding-identity` ("Sign-out and local data removal") and
+- **D4:** each board `tab` prints the full `fields` listing in the console. By design
+  (it is the feedback that the lookup ran); revisit with UX feedback.
+- **D8:** three pre-existing OpenSpec >500-character warnings in `command-line-contract`
+  ("Stable exit codes"), `onboarding-identity` ("Sign-out and local data removal") and
   `task-capture` ("Projects named by key or exact name"): unchanged by 4b.
 - Windows lock contention is untested (as for the action log); Windows CI runs the
   suite.
 - Slice-3 items still open: see `2026-12-15-jbench-slice-3-carryover.md` and the 4a
   carry-over (pending-create card hint at 80×24, rejected-create wording).
 - Accepted 4a edge still applies: `place` decides by assignee only.
+
+## Final whole-branch review: findings and fixes
+
+- **F1 (reconcile left fields on the next capture):** `r` on a pending create now moves
+  the draft's fields and `FieldList` into the reconcile line's `_Sent` (like a submit),
+  with the draft generation. A confirmed or "create it again" outcome drops them with
+  the summary; an unresolved one restores them only if the draft is still the same
+  generation, so a newer draft keeps its own. Tests: marker recovery, create-again,
+  newer draft.
+- **F2 (stale-context removals):** `alias --remove` and `unpin` decide inside the locked
+  `update_config` callback on the file as it is then; "not present" is reported only
+  from there. `unpin` first reads the preferences on disk (no Jira when the pin is
+  there); Jira is asked only when nothing on disk matches, outside the lock. A change
+  that returns its input writes nothing (`update_config`). The result carries the
+  actual preferences.
+- **F3 (`fields` dropped destination warnings):** `FieldList.warnings` (excluded from
+  JSON) carries `dest.notes`; `render_warnings` prints them. Human output starts with
+  `PROJECT · Type [under KEY]`.
+- **D1, D2, D3, D5, D6, D7:** the picker test renamed; human `fields` marks required
+  entries (` · required`); the capture card's fields row starts where the summary text
+  does (x=3); the CLI/board parity test compares whole field dictionaries; README and
+  the OpenSpec requirement say `fields` lists every field `--field` accepts (the `tab`
+  picker offers the optional ones); AGENTS.md updated.
 
 ## Documentation and screenshots
 
