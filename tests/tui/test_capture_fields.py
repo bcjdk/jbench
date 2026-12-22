@@ -1,0 +1,371 @@
+"""Slice 4b / Task 8: `tab` in the capture card adds optional fields, through the console."""
+import pytest
+from textual.widgets import Input, OptionList, Select, SelectionList
+
+from jbench.config import ProjectPrefs
+from jbench.context import AppContext
+from jbench.errors import ExitCode, JbenchError
+from jbench.jira.fake import FakeJira
+from jbench.models import AllowedValue, Project
+from jbench.store import BoardStore
+from jbench.tui.app import JbenchApp
+from jbench.tui.board import Board
+from jbench.tui.board_model import reselect
+from jbench.tui.capture import CaptureEditor
+from jbench.tui.tui_ui import FieldsScreen, PromptScreen
+from tests.cli.test_fields_command import (
+    OPS_FIELDS,
+    SUB_FIELDS,
+    TASK_FIELDS,
+    av,
+)
+from tests.cli.test_read_commands import CFG
+from tests.helpers import DEMO, ME
+from tests.services.test_destination import OPS, STD, hier
+from tests.tui.test_app_layout import log_text as _log_text
+from tests.tui.test_app_layout import settle
+from tests.tui.test_board_render import wait_for, wait_for_screen
+
+BUSY_NOTE = "console busy — try again when the current command finishes"
+LOW = {"PRIORITY": None}
+
+
+def log_text(app) -> str:
+    """Console text with soft wraps joined (the echo of a long line wraps at a space)."""
+    return _log_text(app).replace(" \n", " ")
+
+
+def mine(i):
+    return i.model_copy(update={"assignee_account_id": ME})
+
+
+def make(fields=None, extra=(), cfg=CFG):
+    issues = [mine(hier(1, 0)), mine(hier(2, 1)), mine(hier(9, 0, OPS)), *extra]
+    store = BoardStore()
+    for i in issues:
+        store.apply_issue(store.token(), i)
+    from tests.services.test_destination import SUB, TASK
+    meta = fields or {("DEMO", TASK.id): TASK_FIELDS, ("DEMO", SUB.id): SUB_FIELDS,
+                      ("OPS", TASK.id): OPS_FIELDS, ("OPS", SUB.id): SUB_FIELDS}
+    # copies: a test that edits the metadata must not leak into the shared module lists
+    fake = FakeJira(issues, [DEMO, OPS], issue_types={"DEMO": list(STD), "OPS": list(STD)},
+                    fields={k: list(v) for k, v in meta.items()})
+    ctx = AppContext.for_tests(fake, config=cfg)
+    ctx.working_context = None
+    return JbenchApp(ctx, store, syncer_factory=lambda c, s: None), ctx, fake, store
+
+
+def board(app) -> Board:
+    return app.query_one(Board)
+
+
+def editor(app):
+    found = list(app.query(CaptureEditor))
+    return found[0] if found else None
+
+
+def creates(fake):
+    return [c for c in fake.calls if c[0] == "create_issue"]
+
+
+async def open_card(pilot, app, key, press):
+    b = board(app)
+    b.focus()
+    b._select(reselect(b._lanes, next(i.id for i in b.store.issues() if i.key == key)))
+    await settle(pilot)
+    await pilot.press(press)
+    await wait_for(pilot, lambda: editor(app) is not None)
+
+
+def option_names(app):
+    return [str(o.prompt) for o in app.screen.query_one(OptionList).options]
+
+
+async def choose(pilot, app, name):
+    ol = app.screen.query_one(OptionList)
+    ol.highlighted = option_names(app).index(name)
+    await pilot.press("enter")
+
+
+async def add_field(pilot, app, name, fill=None):
+    """tab -> picker -> name -> form; `fill(screen)` sets values; ctrl+s submits."""
+    await pilot.press("tab")
+    await wait_for_screen(pilot, app, PromptScreen)
+    await choose(pilot, app, name)
+    await wait_for_screen(pilot, app, FieldsScreen)
+    if fill:
+        fill(app.screen)
+    await pilot.press("ctrl+s")
+    await wait_for(pilot, lambda: not isinstance(app.screen, FieldsScreen))
+    await wait_for(pilot, lambda: app.focused is editor(app))
+
+
+def set_region(screen):
+    screen.query_one(Select).value = "1"
+
+
+def set_text(text):
+    def fill(screen):
+        screen.query_one(Input).value = text
+    return fill
+
+
+async def test_tab_runs_fields_through_console_and_opens_picker():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        assert editor(app).border_subtitle == "enter create · tab fields · esc keep · ctrl+u clear"
+        await pilot.press("tab")
+        await wait_for_screen(pilot, app, PromptScreen)
+        assert "› fields -p DEMO   (from board)" in log_text(app)
+        names = option_names(app)
+        assert "Description" in names and "Priority" in names
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: app.focused is editor(app))
+        assert not creates(fake)
+
+
+async def test_added_field_shows_on_card_and_composes_ids():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Patch it")
+        await add_field(pilot, app, "Region", set_region)
+        assert board(app).card_line("lane:DEMO") == "Task · + Region"
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        assert ("› add -p DEMO --type Task --field customfield_10010=id:1 -- 'Patch it'"
+                "   (from board)") in log_text(app)
+        assert creates(fake)[0][1]["customfield_10010"] == {"id": "1"}
+
+
+async def test_option_id_survives_metadata_change():
+    app, _ctx, fake, _ = make()
+    from tests.services.test_destination import TASK
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Keep id")
+        await add_field(pilot, app, "Region", set_region)
+        meta = fake.field_meta[("DEMO", TASK.id)]
+        region = next(f for f in meta if f.field_id == "customfield_10010")
+        i = meta.index(region)
+        meta[i] = region.model_copy(update={"allowed_values": av(("1", "Azure"), ("2", "Blue"))})
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        assert creates(fake)[0][1]["customfield_10010"] == {"id": "1"}
+
+
+async def test_remove_added_field():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Keep me")
+        await add_field(pilot, app, "Region", set_region)
+        await add_field(pilot, app, "Description", set_text("Details"))
+        assert board(app).card_line("lane:DEMO") == "Task · + Description, Region"
+        await pilot.press("tab")
+        await wait_for_screen(pilot, app, PromptScreen)
+        assert "Region (added)" in option_names(app)
+        await choose(pilot, app, "Region (added)")
+        await wait_for(pilot, lambda: option_names(app) == ["Edit", "Remove"])
+        await choose(pilot, app, "Remove")
+        await wait_for(pilot, lambda: app.focused is editor(app))
+        assert board(app).card_line("lane:DEMO") == "Task · + Description"
+        assert editor(app).value == "Keep me"
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        line = next(ln for ln in log_text(app).splitlines() if "› add" in ln)
+        assert "customfield_10010" not in line and "--field description=Details" in line
+
+
+async def test_failed_create_reopens_with_fields():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Will fail")
+        await add_field(pilot, app, "Region", set_region)
+        # Jira refuses the cached option (400): the card reopens, nothing is sent again
+        fake.fail_next("create_issue", JbenchError(
+            ExitCode.REJECTED, "rejected", "Jira rejected the request: customfield_10010: invalid option",
+            field_errors={"customfield_10010": "invalid option"}))
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: editor(app) is not None)
+        assert editor(app).value == "Will fail"
+        assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
+        assert board(app).draft_meta["lane:DEMO"].type == "Task"
+        assert len(creates(fake)) == 1  # the one refused attempt; no resend
+        assert "Region" in board(app).card_line("lane:DEMO")
+
+
+async def test_child_card_fields_use_sub():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "N")
+        await pilot.press(*"X")
+        await add_field(pilot, app, "Region", set_region)
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        text = log_text(app)
+        assert "› fields --parent DEMO-1   (from board)" in text
+        assert "› sub DEMO-1 --type Sub-task --field customfield_10010=id:1 -- X   (from board)" in text
+
+
+async def test_epic_child_card_fields_use_sub():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-2", "N")
+        await pilot.press(*"X")
+        await add_field(pilot, app, "Region", set_region)
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        assert "› sub DEMO-2 --type Task --field customfield_10010=id:1 -- X   (from board)" in log_text(app)
+
+
+async def test_type_kept_after_last_field_removed():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"X")
+        await add_field(pilot, app, "Region", set_region)
+        await pilot.press("tab")
+        await wait_for_screen(pilot, app, PromptScreen)
+        await choose(pilot, app, "Region (added)")
+        await wait_for(pilot, lambda: option_names(app) == ["Edit", "Remove"])
+        await choose(pilot, app, "Remove")
+        await wait_for(pilot, lambda: app.focused is editor(app))
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        assert "› add -p DEMO --type Task -- X   (from board)" in log_text(app)
+
+
+async def test_picker_lists_exactly_optional_fields():
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "OPS-9", "n")
+        await pilot.press("tab")
+        await wait_for_screen(pilot, app, PromptScreen)
+        # Due date is required with no default: the create flow's prompt asks for it, not the picker
+        assert option_names(app) == ["Description", "Priority", "Region", "Labels", "Teams"]
+
+
+async def test_multi_option_and_labels_compose():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Multi")
+
+        def teams(screen):
+            screen.query_one(SelectionList).select_all()
+
+        await add_field(pilot, app, "Teams", teams)
+        await add_field(pilot, app, "Labels", set_text("a b"))
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: creates(fake))
+        line = next(ln for ln in log_text(app).splitlines() if "› add" in ln)
+        assert "--field customfield_10030=id:1,id:2" in line
+        assert "--field labels=a,b" in line
+
+
+async def test_tab_when_fields_read_fails_keeps_card():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Stay")
+        fake.fail_next("create_fields", JbenchError(ExitCode.NETWORK, "network", "boom \x1b[31m[b]x"))
+        await pilot.press("tab")
+        await wait_for(pilot, lambda: "boom" in str(editor(app).border_subtitle))
+        assert not isinstance(app.screen, PromptScreen)
+        assert editor(app).value == "Stay"
+        assert "\x1b" not in str(editor(app).border_subtitle)
+        assert board(app).draft_meta == {}
+
+
+async def test_tab_when_console_busy_shows_busy_note():
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        board(app).run_line = lambda line: False
+        await pilot.press("tab")
+        await wait_for(pilot, lambda: editor(app).border_subtitle == BUSY_NOTE)
+        assert app.focused is editor(app)
+
+
+async def test_enter_without_tab_line_unchanged():
+    app, _ctx, fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"X", "enter")
+        await wait_for(pilot, lambda: creates(fake))
+        assert "› add -p DEMO -- X   (from board)" in log_text(app)
+        assert not list(app.query("#capture-info"))
+
+
+async def test_card_fields_line_at_80x24():
+    long = [mine(hier(3, 0))]
+    app, _ctx, _fake, _ = make(extra=long)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Summary stays visible")
+        await add_field(pilot, app, "Region", set_region)
+        await add_field(pilot, app, "Description", set_text("d"))
+        await add_field(pilot, app, "Labels", set_text("x"))
+        await add_field(pilot, app, "Teams", lambda s: s.query_one(SelectionList).select_all())
+        info = app.query_one("#capture-info")
+        assert info.region.width <= editor(app).region.width
+        assert info.region.right <= editor(app).region.right
+        assert editor(app).value == "Summary stays visible"
+        assert info.region.y > editor(app).region.y
+
+
+async def test_fields_from_board_never_go_through_alias_or_name():
+    """The board holds a Jira key: when the lane's project cannot be read, an alias or a project
+    named like the key must not stand in for it (R1) — the card shows the error, no picker."""
+    cfg = CFG.model_copy(update={"projects": ProjectPrefs(aliases={"demo": "OPS"})})
+    app, _ctx, fake, _ = make(cfg=cfg)
+    fake.projects[:] = [OPS, Project(id="77", key="ZZZ", name="DEMO")]  # DEMO itself unreadable
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press("tab")
+        await wait_for(pilot, lambda: "› fields -p DEMO" in log_text(app)
+                       and editor(app).border_subtitle != "enter create · tab fields · esc keep · ctrl+u clear")
+        assert not isinstance(app.screen, PromptScreen)
+        assert not [c for c in fake.calls if c[0] == "create_fields"]
+        assert board(app).draft_meta == {}
+
+
+async def test_jira_names_are_sanitized_and_literal():
+    from tests.cli.test_fields_command import fm
+    from tests.services.test_destination import TASK
+    evil = fm("customfield_10050", "Evil\x1b[31m [b]name[/b]", "string")
+    app, _ctx, _fake, _ = make(fields={("DEMO", TASK.id): [evil]})
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press("tab")
+        await wait_for_screen(pilot, app, PromptScreen)
+        assert option_names(app) == ["Evil[31m [b]name[/b]"]
+        await choose(pilot, app, "Evil[31m [b]name[/b]")
+        await wait_for_screen(pilot, app, FieldsScreen)
+        app.screen.query_one(Input).value = "v"
+        await pilot.press("ctrl+s")
+        await wait_for(pilot, lambda: app.focused is editor(app))
+        assert board(app).card_line("lane:DEMO") == "Task · + Evil[31m [b]name[/b]"
+
+
+def test_av_helper_importable():
+    assert AllowedValue and pytest

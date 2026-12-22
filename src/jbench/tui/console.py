@@ -25,8 +25,8 @@ from ..executor import Executor
 from ..history import History
 from ..links import sanitize
 from ..models import Issue
-from ..requests import AddRequest, HistoryClearRequest
-from ..results import IssueDetail, Message, Opened, WriteResult
+from ..requests import AddRequest, FieldsRequest, HistoryClearRequest
+from ..results import FieldList, IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete
 from .help import HistorySearchScreen
@@ -36,6 +36,7 @@ from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
 WRITES = {"add", "sub", "reconcile"}
+RESULT_HOOKS = WRITES | {"fields"}
 NEVER_REFILL = {ExitCode.UNKNOWN_OUTCOME, ExitCode.ACKED_DETAILS_UNAVAILABLE}
 
 
@@ -169,6 +170,8 @@ class Console(Widget):
         self.token: Callable[[], float] | None = None
         # Set by the app: told about every finished add/sub/reconcile line (typed or not).
         self.on_write_done: Callable[[str, WriteResult | None, JbenchError | None], None] | None = None
+        # Same for `fields` lines (the board's `tab`): told the FieldList or the error.
+        self.on_fields_done: Callable[[str, FieldList | None, JbenchError | None], None] | None = None
         # The workspace clears under the append lock and forgets the in-memory entries too.
         executor.register(HistoryClearRequest, self._clear_history)
 
@@ -271,7 +274,7 @@ class Console(Widget):
                 self.log_line(parsed.help.text)
                 return
             check_scope(parsed.request, "workspace")  # before the executor: init must never run here
-            if exact_project and isinstance(parsed.request, AddRequest):
+            if exact_project and isinstance(parsed.request, AddRequest | FieldsRequest):
                 parsed.request = parsed.request.model_copy(update={"project_is_key": True})
             started = self.token() if self.token else 0.0
             result = await self.executor.run(parsed.request, TuiUi(self.app))
@@ -285,7 +288,7 @@ class Console(Widget):
                 self.log_line(w)
             if isinstance(result, Opened) and not result.launched:  # console may be hidden
                 self.notify(render(result, "human", site, links=False), markup=False)
-            self._write_done(line, result if isinstance(result, WriteResult) else None, None)
+            self._write_done(line, result, None)
         except asyncio.CancelledError:
             # App shutting down: widgets/screens already gone.
             with contextlib.suppress(NoMatches, NoScreen, ScreenStackError):
@@ -299,9 +302,14 @@ class Console(Widget):
             msg = f"error: {sanitize(str(e))}"
             self._fail(msg, line, worker, typed, JbenchError(ExitCode.INTERNAL, "internal", msg))
 
-    def _write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
-        if self.on_write_done is not None and (line.split() or [''])[0] in WRITES:
-            self.on_write_done(line, result, error)
+    def _write_done(self, line: str, result: object, error: JbenchError | None) -> None:
+        verb = (line.split() or [''])[0]
+        if verb not in RESULT_HOOKS:
+            return
+        if verb in WRITES and self.on_write_done is not None:
+            self.on_write_done(line, result if isinstance(result, WriteResult) else None, error)
+        elif verb == "fields" and self.on_fields_done is not None:
+            self.on_fields_done(line, result if isinstance(result, FieldList) else None, error)
 
     def _fail(self, message: str, line: str, worker: Worker | None, typed: bool,
               error: JbenchError | None = None) -> None:

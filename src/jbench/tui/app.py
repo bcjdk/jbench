@@ -133,6 +133,7 @@ class JbenchApp(App):
         console.on_issue, console.token = self.store.update_issue, self.store.token
         board = self.query_one(Board)
         board.run_line, console.on_write_done = self._run_from_board, board.write_done
+        console.on_fields_done = board.fields_done
         self.run_worker(self._recover, group="recover", exit_on_error=False)
         self.query_one("#console-input", ConsoleInput).sources = lambda: (
             [i.key for i in self.store.issues()],

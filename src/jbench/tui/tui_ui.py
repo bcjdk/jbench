@@ -95,15 +95,17 @@ class FieldsScreen(ModalScreen[tuple[bool, dict]]):
         Binding("ctrl+c", "app.cancel_command", "Cancel command", priority=True),
     ]
 
-    def __init__(self, title: str, specs: list[FieldSpec], values: dict):
+    def __init__(self, title: str, specs: list[FieldSpec], values: dict,
+                 heading: str = "required fields"):
         super().__init__()
         self._title = title
+        self._heading = heading
         self._specs = specs
         self._values = values
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Label(Text(f"{self._title}: required fields (tab next, ctrl+s submit, esc cancel)"))
+            yield Label(Text(f"{self._title}: {self._heading} (tab next, ctrl+s submit, esc cancel)"))
             with VerticalScroll():
                 for i, s in enumerate(self._specs):
                     prev = self._values.get(s.field_id)
