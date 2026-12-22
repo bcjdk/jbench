@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 import respx
@@ -7,6 +10,11 @@ from jbench.jira.rest import RestJira
 
 BASE = "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-000000000001"
 TOKEN = "s3cr3t-token-value"
+FIX = Path(__file__).parent.parent / "fixtures"
+
+
+def load(n):
+    return json.loads((FIX / n).read_text())
 
 
 def client(**kw):
@@ -216,3 +224,92 @@ async def test_authorization_header_forms_rejected(headers):
         with pytest.raises(ValueError):
             await c._request("GET", "/p", idempotent=True, headers=headers)
         assert len(r.calls) == 0
+
+
+async def test_transitions_parses_metadata_and_quotes_key():
+    with respx.mock(assert_all_mocked=True) as r:
+        route = r.get(f"{BASE}/rest/api/3/issue/DEMO%2F1/transitions").respond(
+            200, json=load("transitions.json"))
+        c, _ = client()
+        got = await c.transitions("DEMO/1")
+        req = route.calls[0].request
+    assert req.url.raw_path.startswith(b"/ex/jira/00000000-0000-0000-0000-000000000001/rest/api/3/issue/DEMO%2F1/transitions?")
+    assert req.url.params["expand"] == "transitions.fields"
+    assert [(t.id, t.name, t.to_status, t.to_category) for t in got] == [
+        ("31", "Resolve", "Done", "done"),
+        ("41", "Close", "Done", "done"),
+        ("21", "Back to To Do", "To Do", "new"),
+    ]
+    by = {t.id: t for t in got}
+    assert [(f.field_id, f.name, f.required, f.schema_type, f.system) for f in by["31"].fields] == [
+        ("resolution", "Resolution", True, "resolution", "resolution")]
+    assert [(a.id, a.name) for a in by["31"].fields[0].allowed_values] == [
+        ("1", "Fixed"), ("2", "Won't Do")]
+    assert by["41"].fields == [] and by["21"].fields == []
+
+
+async def _transitions_with(body):
+    with respx.mock(assert_all_mocked=True) as r:
+        r.get(f"{BASE}/rest/api/3/issue/DEMO-1/transitions").respond(200, json=body)
+        c, _ = client()
+        return await c.transitions("DEMO-1")
+
+
+_VALID_TRANSITION = {
+    "id": "11", "name": "Start",
+    "to": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+    "fields": {},
+}
+
+
+def _with_fields(fields):
+    return {**_VALID_TRANSITION, "fields": fields}
+
+
+@pytest.mark.parametrize("bad", [
+    "not a dict",
+    {"name": "Start", "to": {"name": "In Progress"}},
+    {"id": "11", "name": "Start", "to": {}},
+    {"id": 11, "name": "Start", "to": {"name": "In Progress"}},
+    {"id": "11", "name": None, "to": {"name": "In Progress"}},
+    {"id": "11", "name": "Start", "to": {"name": 5}},
+    {"id": "11", "name": "Start", "to": {"name": "In Progress"}, "fields": []},
+    _with_fields({"resolution": "nope"}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": "Fixed"}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": "1", "name": "Fixed"}, {"name": "Won't Do"}]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": "1", "name": "Fixed"}, "Won't Do"]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": "1"}]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "allowedValues": [{"id": 1, "name": "Fixed"}]}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": "resolution"},
+                                "required": "yes"}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": "resolution"}}),
+    _with_fields({"resolution": {"name": "Resolution", "schema": {"type": 5}}}),
+])
+async def test_malformed_transition_entry_makes_list_unreadable(bad):
+    with pytest.raises(JbenchError) as e:
+        await _transitions_with({"transitions": [_VALID_TRANSITION, bad]})
+    assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+    assert e.value.message == "Jira returned an unreadable response"
+
+
+@pytest.mark.parametrize("body", [{}, {"transitions": "x"}, {"transitions": 5}])
+async def test_malformed_transitions_envelope_is_bad_response(body):
+    with pytest.raises(JbenchError) as e:
+        await _transitions_with(body)
+    assert (e.value.code, e.value.category) == (ExitCode.NETWORK, "bad_response")
+
+
+@pytest.mark.parametrize("to", [
+    {"name": "Done"},
+    {"name": "Done", "statusCategory": {}},
+    {"name": "Done", "statusCategory": {"key": "weird"}},
+    {"name": "Done", "statusCategory": None},
+])
+async def test_missing_or_unknown_status_category_is_unknown(to):
+    got = await _transitions_with({"transitions": [{"id": "31", "name": "Resolve", "to": to}]})
+    assert got[0].to_category == "unknown"

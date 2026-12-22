@@ -190,6 +190,54 @@ def test_exit_code_acked_is_12():
     assert _exit_code(_wr(state="acked-inaccessible", key=None)) == 12
 
 
+def _tr(**kw):
+    from jbench.results import TransitionResult
+    base = {"op": "0123456789ABC", "state": "confirmed", "key": "DEMO-123",
+            "url": f"https://{SITE}/browse/DEMO-123", "project": "DEMO",
+            "from_status": "In Progress", "to_status": "Done", "status": "Done"}
+    return TransitionResult(**(base | kw))
+
+
+def test_transition_result_json_shape_no_escapes():
+    out = render(_tr(notes=["n"], warnings=["w"]), "json", SITE, False)
+    d = json.loads(out)
+    assert d == {"op": "0123456789ABC", "state": "confirmed", "key": "DEMO-123",
+                 "url": f"https://{SITE}/browse/DEMO-123", "project": "DEMO",
+                 "from": "In Progress", "to": "Done", "status": "Done"}
+    assert set(d) == {"op", "state", "key", "url", "project", "from", "to", "status"}
+    assert "\x1b" not in out
+    evil = _tr(from_status="A\x1b[2J", to_status="B\x1b]8;;x\x07", status="C\x1b[0m")
+    assert "\x1b" not in render(evil, "json", SITE, True)
+
+
+def test_transition_result_human_states_links_and_notes():
+    out = render(_tr(notes=["Jira moved it on to Closed"]), "human", SITE, True)
+    assert sorted(m.group(1) for m in OSC.finditer(out)) == [
+        f"https://{SITE}/browse/DEMO-123"]
+    plain = OSC.sub(lambda m: m.group(2), out)
+    assert plain.splitlines() == ["DEMO-123  In Progress → Done", "Jira moved it on to Closed"]
+    assert "\x1b" not in render(_tr(), "human", SITE, False)
+    for state in ("acked", "acked-inaccessible"):
+        assert render(_tr(state=state), "human", SITE, False) == (
+            f"DEMO-123  In Progress → Done ({state})")
+    observed = render(_tr(state="observed", status="Done"), "human", SITE, False)
+    assert observed == "DEMO-123 is Done (observed — jbench cannot prove its own change did it)"
+
+
+def test_transition_result_warnings_rendered_sanitized():
+    from jbench.cli.render import render_warnings
+    assert render_warnings(_tr(warnings=["ok"])) == ["warning: ok"]
+    assert all("\x1b" not in w for w in render_warnings(_tr(warnings=["a\x1b[2Jb"])))
+
+
+def test_exit_code_transition_states():
+    from jbench.cli.main import _exit_code
+    assert _exit_code(_tr()) == 0
+    assert _exit_code(_tr(state="observed", status="Done")) == 0
+    assert _exit_code(_tr(state="acked", status=None)) == 12
+    assert _exit_code(_tr(state="acked-inaccessible", status=None)) == 12
+
+
 def test_unknown_outcome_json_error_has_op_and_candidates():
     from jbench.cli.render import render_error
     from jbench.errors import unknown_outcome
@@ -199,6 +247,17 @@ def test_unknown_outcome_json_error_has_op_and_candidates():
     assert err["code"] == 10 and err["op"] == "0123456789ABC"
     assert err["candidates"] == ["DEMO-1", "DEMO-2"]
     assert "jbench reconcile 0123456789ABC" in render_error(e, False)
+
+
+def test_describe_op_create_and_transition():
+    from jbench.actionlog import OpRecord
+    from jbench.cli.render import describe_op
+    c = OpRecord(op="OP1", action="create", state="unknown", first_ts="t", last_ts="t",
+                 fields={"project": "DEMO", "summary": "Draft rollback"})
+    assert describe_op(c) == 'create "Draft rollback" in DEMO'
+    t = OpRecord(op="OP2", action="transition", state="unknown", first_ts="t", last_ts="t",
+                 fields={"key": "DEMO-123", "from": "In Progress", "transition": "31", "to": "Done"})
+    assert describe_op(t) == 'transition DEMO-123 "In Progress" → Done'
 
 
 def test_pending_and_candidates_render():

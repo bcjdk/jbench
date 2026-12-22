@@ -28,6 +28,7 @@ from ..requests import (
     RefreshRequest,
     SearchRequest,
     ShowRequest,
+    StatusRequest,
     SubRequest,
     VersionRequest,
 )
@@ -169,6 +170,23 @@ def sub_(type_, assignee, new_despite_unknown, parent, summary):
     """Create a sub-task of PARENT (or a child of an epic)."""
     return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
                       new_despite_unknown=new_despite_unknown)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("key")
+@click.argument("target", nargs=-1)
+@common_options(read=True, csv=False)
+def status(key, target):
+    """Change an issue's status using Jira's available transitions."""
+    return StatusRequest(key=key, target=" ".join(target) if target else None)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("key")
+@common_options(read=True, csv=False)
+def done(key):
+    """Move an issue to a Done status."""
+    return StatusRequest(key=key, done=True)
 
 
 @cli.command(name="context", context_settings={"help_option_names": []})

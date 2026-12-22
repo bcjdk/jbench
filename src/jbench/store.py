@@ -30,6 +30,15 @@ class PendingOp(BaseModel, frozen=True):
     message: str = ""
 
 
+class StatusMark(BaseModel, frozen=True):
+    """An in-flight or uncertain transition overlaid on a card's confirmed Jira state (T8)."""
+    op: str
+    key: str
+    state: Literal["sent", "unknown", "acked", "observed"]
+    to_status: str
+    status: str | None = None  # the observed one
+
+
 class BoardStore:
     def __init__(self, clock: Callable[[], float] = time.monotonic,
                  now: Callable[[], datetime] = lambda: datetime.now(UTC)):
@@ -37,6 +46,8 @@ class BoardStore:
         self._records: dict[str, tuple[Issue, float]] = {}  # id -> (issue, produced_at)
         self._acks: dict[str, float] = {}
         self._pending: dict[str, PendingOp] = {}  # op id -> op, insertion order
+        self._marks: dict[str, StatusMark] = {}  # issue key -> mark
+        self._mark_changed: dict[str, float] = {}  # issue key -> last set/drop token
         self._rereads: dict[str, str] = {}  # issue id -> key, queued for a one-time re-read (D10)
         self._reread_done: set[str] = set()
         self._subs: list[Callable[[], None]] = []
@@ -87,6 +98,27 @@ class BoardStore:
 
     def pending(self) -> list[PendingOp]:
         return list(self._pending.values())
+
+    def set_mark(self, m: StatusMark) -> None:
+        self._marks[m.key] = m
+        self._mark_changed[m.key] = self._token()
+        self._notify()
+
+    def drop_mark(self, key: str) -> None:
+        self._mark_changed[key] = self._token()  # a dismissal still blocks older recovery
+        if self._marks.pop(key, None) is not None:
+            self._notify()
+
+    def recover_mark(self, token: float, m: StatusMark) -> bool:
+        """Startup recovery: install m only if its key's mark changed neither at/after `token`
+        nor before a clear() that already invalidated requests started at `token`."""
+        if token <= self._floor or self._mark_changed.get(m.key, _NEVER) >= token:
+            return False
+        self.set_mark(m)
+        return True
+
+    def marks(self) -> dict[str, StatusMark]:
+        return dict(self._marks)
 
     def take_rereads(self) -> list[str]:
         """Keys of issues kept only by ack retention that a complete collection omitted; each
@@ -154,6 +186,9 @@ class BoardStore:
                 self._rereads.pop(iid, None)
                 del self._records[iid]
                 self._acks.pop(iid, None)
+            for key, mark in list(self._marks.items()):  # not a decision: _mark_changed stays
+                if mark.state == "observed":
+                    del self._marks[key]
             self.state, self.synced_at = "complete", self._now()
             self.last_applied_collection_start = started
         else:
@@ -170,6 +205,8 @@ class BoardStore:
         self._records.clear()
         self._acks.clear()
         self._pending.clear()  # R1: a blocked or reset board keeps no operations
+        self._marks.clear()  # per-identity overlay, like pending ops
+        self._mark_changed.clear()
         self._rereads.clear()
         self._reread_done.clear()
         self._floor = self.last_applied_collection_start = self._token()

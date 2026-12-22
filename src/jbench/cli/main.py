@@ -10,11 +10,11 @@ from ..errors import Cancelled, ExitCode, JbenchError, unknown_outcome
 from ..executor import default_executor
 from ..links import issue_url, sanitize
 from ..requests import DoctorRequest, LogRequest
-from ..results import DoctorReport, IssueList, WriteResult
+from ..results import DoctorReport, IssueList, TransitionResult, WriteResult
 from ..services.capture import REJECTED_EXIT
 from ..ui import TtyUi
 from .commands import check_scope, parse_line, wants_json
-from .render import render, render_error, render_target, render_warnings
+from .render import describe_op, render, render_error, render_target, render_warnings
 
 
 def _exit_code(result) -> int:
@@ -22,7 +22,8 @@ def _exit_code(result) -> int:
         return ExitCode.PARTIAL
     if isinstance(result, DoctorReport):
         return result.exit_code
-    if isinstance(result, WriteResult) and result.state in ("acked", "acked-inaccessible"):
+    if isinstance(result, (WriteResult, TransitionResult)) and result.state in (
+            "acked", "acked-inaccessible"):
         return ExitCode.ACKED_DETAILS_UNAVAILABLE
     return ExitCode.OK
 
@@ -44,8 +45,7 @@ def _unresolved_warnings(ctx: AppContext, exclude: str | None = None) -> list[st
         ops = ctx.actionlog().unresolved()
     except Exception:  # noqa: BLE001
         return []
-    return [f'warning: operation {sanitize(r.op)} ({sanitize(r.action)} '
-            f'"{sanitize(r.fields.get("summary", ""))}" in {sanitize(r.fields.get("project", "-"))}) '
+    return [f"warning: operation {sanitize(r.op)} ({describe_op(r)}) "
             f"has an unknown outcome — run jbench reconcile {sanitize(r.op)}" for r in ops
             if r.op != exclude]
 
@@ -66,8 +66,8 @@ async def _execute(ctx: AppContext, request, ui: TtyUi):
     return result
 
 
-def _interrupted_write(ctx: AppContext | None) -> WriteResult | JbenchError | None:
-    """After Ctrl-C: the outcome of the last create this process sent, read from the action log
+def _interrupted_write(ctx: AppContext | None) -> WriteResult | TransitionResult | JbenchError | None:
+    """After Ctrl-C: the outcome of the last write this process sent, read from the action log
     (never 130 once a write was sent). None when nothing was sent or it was definitely rejected."""
     if ctx is None or not ctx.sent_ops:
         return None
@@ -76,6 +76,24 @@ def _interrupted_write(ctx: AppContext | None) -> WriteResult | JbenchError | No
         r = ctx.actionlog().operations().get(op)
     except Exception:  # noqa: BLE001 - unreadable log: the outcome is unknown
         r = None
+    if r is not None and r.action == "transition":
+        if r.state == "rejected":
+            reason = r.fields.get("reason", "")
+            if reason == "not_sent":
+                return None
+            return JbenchError(ExitCode(REJECTED_EXIT.get(reason, ExitCode.REJECTED)), "rejected",
+                               f"Jira rejected the status change ({sanitize(reason)}); nothing changed")
+        if r.state in ("confirmed", "acked", "acked-inaccessible") and r.fields.get("key"):
+            key, cfg = r.fields["key"], ctx.config_or_none()
+            return TransitionResult(
+                op=op, state=r.state, key=key,
+                url=issue_url(cfg.site_host, key) if cfg else None,
+                project=key.rsplit("-", 1)[0],
+                from_status=r.fields.get("from", ""), to_status=r.fields.get("to", ""),
+                status=r.fields.get("status") if r.state == "confirmed" else None)
+        err = unknown_outcome(op)
+        err.extra["op"] = op
+        return err
     if r is not None and r.state == "rejected":
         reason = r.fields.get("reason", "")
         if reason == "not_sent":  # classify's network case: the request never reached Jira
@@ -139,7 +157,7 @@ def main(argv: list[str] | None = None,
         return int(e.code)
     except KeyboardInterrupt:
         outcome = _interrupted_write(ctx)
-        if isinstance(outcome, WriteResult):
+        if isinstance(outcome, (WriteResult, TransitionResult)):
             site, links = render_target(ctx, parsed.links, parsed.output, stdout_tty)
             _out(render(outcome, parsed.output, site, links=links))
             return _exit_code(outcome)

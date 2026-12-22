@@ -26,7 +26,7 @@ Rows marked `verified-live` were checked by hand against one Jira Cloud site on 
 | V11 | JQL fields `creator` and `statusCategoryChangedDate` | assumed | none | `list --created` |
 | V12 | Issue type `hierarchyLevel` (-1 subtask, 0 standard, 1 epic); epic child via `parent` | assumed | none | subtasks (later slices) |
 | V13 | Assignee omitted gives project default; explicit null gives unassigned if allowed | assumed | none | capture (later slices) |
-| V14 | Transitions listable per issue with required fields | assumed | none | transitions (later slices) |
+| V14 | Transitions listable per issue with required fields | assumed | none | `transitions` (slice 4a) |
 | V15 | `/browse/{PROJECTKEY}` reaches the project | assumed | none | project links |
 | V16 | Rate limiting via `429` + `Retry-After` | assumed | none | REST client |
 | V17 | Bulk move across projects | documented; unsupported-deferred | [reference](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-bulk-operations/) | not planned for MVP |
@@ -44,6 +44,9 @@ Rows marked `verified-live` were checked by hand against one Jira Cloud site on 
 | V29 | Relative JQL `created >= -Nm` is evaluated in Jira's own clock/time zone, so a window computed from elapsed minutes needs no local time zone | assumed | none | reconciliation search (`services/reconcile.py`) |
 | V30 | A 400 on create persists nothing, so a rejected create may be resent as a new operation | assumed | none | `rejected` handling in `services/capture.py` |
 | V31 | `GET /rest/api/3/project/search?query=` filters by key or name substring, case-insensitively; jbench treats the answer only as a pre-filter (exact match is decided locally, with a full listing when the query finds no exact match) | verified-live | live 2026-12-16: `-p SANDBOX` / `-p sandbox` resolved to the key-differing project; Unicode twins not exercised | `resolve_project` in `services/destination.py`; `FakeJira.list_projects` |
+| V32 | a successful transition returns 204 with no body | assumed | none | `transition_issue` (slice 4a) |
+| V33 | a transition id that is no longer available is rejected with 400 (`errorMessages`), not 409, and changes nothing | assumed | none | stale transition rejection (`transition_issue`, slice 4a) |
+| V34 | transition `fields` (with `expand=transitions.fields`) is a map keyed by field id with `required`, `schema`, `allowedValues`, `hasDefaultValue` as in createmeta | assumed | none | `transitions` (`RestJira.transitions`, slice 4a) |
 
 ## Performance baseline
 

@@ -1,11 +1,34 @@
 from datetime import UTC, datetime
 
 from jbench.errors import NeedsInput
-from jbench.models import Issue, Project
+from jbench.models import AllowedValue, FieldMeta, Issue, Project, TransitionMeta
 
 ME = "557058:00000000-0000-0000-0000-0000000000aa"
 OTHER = "557058:00000000-0000-0000-0000-0000000000bb"
 DEMO = Project(id="10", key="DEMO", name="Demo")
+
+_RESOLUTION = FieldMeta(
+    field_id="resolution", name="Resolution", required=True, has_default=False,
+    schema_type="resolution", system="resolution",
+    allowed_values=[AllowedValue(id="1", name="Fixed"), AllowedValue(id="2", name="Won't Do")],
+)
+_RESOLVE = TransitionMeta(id="31", name="Resolve", to_status="Done", to_category="done",
+                          fields=[_RESOLUTION])
+DEFAULT_WORKFLOW: dict[str, list[TransitionMeta]] = {
+    "To Do": [
+        TransitionMeta(id="11", name="Start", to_status="In Progress", to_category="indeterminate"),
+    ],
+    "In Progress": [
+        _RESOLVE,
+        TransitionMeta(id="41", name="Close", to_status="Done", to_category="done"),
+        TransitionMeta(id="21", name="Back to To Do", to_status="To Do", to_category="new"),
+    ],
+    "In Review": [
+        _RESOLVE,
+        TransitionMeta(id="21", name="Back to To Do", to_status="To Do", to_category="new"),
+    ],
+    "Done": [],
+}
 
 
 def mk(n, summary="s", assignee=None, creator=None, project=DEMO):

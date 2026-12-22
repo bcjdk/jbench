@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from rich.cells import cell_len
 
+from ..actionlog import OpRecord
 from ..errors import JbenchError
 from ..links import (
     fit,
@@ -32,6 +33,7 @@ from ..results import (
     PendingList,
     ProjectList,
     Result,
+    TransitionResult,
     WriteResult,
 )
 
@@ -122,6 +124,13 @@ def _json(result: Result, site: str | None) -> str:
              "url": (issue_url(site, result.key) if site and result.key else None)
              or (result.url and sanitize(result.url)),
              "project": sanitize(result.project), "assignee": result.assignee}
+    elif isinstance(result, TransitionResult):
+        d = {"op": result.op, "state": result.state, "key": sanitize(result.key),
+             "url": (issue_url(site, result.key) if site else None)
+             or (result.url and sanitize(result.url)),
+             "project": sanitize(result.project),
+             "from": sanitize(result.from_status), "to": sanitize(result.to_status),
+             "status": sanitize(result.status) if result.status is not None else None}
     else:
         d = _clean(result.model_dump(mode="json"))
     return json.dumps(d, ensure_ascii=False)
@@ -184,13 +193,35 @@ def _human_write(r: WriteResult, site, links) -> str:
     return "\n".join([head] + [sanitize(n) for n in r.notes])
 
 
+def _human_transition(r: TransitionResult, site, links) -> str:
+    key = _link(site, links, issue_url, r.key, sanitize(r.key))
+    if r.state == "observed":
+        head = (f"{key} is {sanitize(r.status or r.to_status)} "
+                "(observed — jbench cannot prove its own change did it)")
+    else:
+        head = f"{key}  {sanitize(r.from_status)} → {sanitize(r.to_status)}"
+        if r.state != "confirmed":
+            head += f" ({sanitize(r.state)})"
+    return "\n".join([head] + [sanitize(n) for n in r.notes])
+
+
+def describe_op(r: OpRecord) -> str:
+    f = r.fields
+    if r.action == "transition":
+        return (f'transition {sanitize(f.get("key", "-"))} '
+                f'"{sanitize(f.get("from", "-"))}" → {sanitize(f.get("to", "-"))}')
+    return (f'{sanitize(r.action)} "{sanitize(f.get("summary", ""))}" '
+            f'in {sanitize(f.get("project", "-"))}')
+
+
 def _human_pending(r: PendingList) -> str:
     if not r.ops:
         return "No unresolved operations."
     return "\n".join(
         f"{sanitize(o.op)}  {sanitize(o.state)}  {sanitize(o.action)}  "
         f"{sanitize(o.fields.get('project', '-'))}  \"{sanitize(o.fields.get('summary', ''))}\"  "
-        f"{sanitize(o.fields.get('key', '-'))}" for o in r.ops)
+        f"{sanitize(o.fields.get('key', '-'))}" if o.action == "create" else
+        f"{sanitize(o.op)}  {sanitize(o.state)}  {describe_op(o)}" for o in r.ops)
 
 
 def _human_candidates(r: Candidates, site, links) -> str:
@@ -235,6 +266,8 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
             f"{_link(site, links, project_url, p.key, sanitize(p.name))}" for p in result.projects)
     if isinstance(result, WriteResult):
         return _human_write(result, site, links)
+    if isinstance(result, TransitionResult):
+        return _human_transition(result, site, links)
     if isinstance(result, ContextInfo):
         if result.export_line:
             return result.export_line
@@ -264,7 +297,8 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
 def render_warnings(result: Result) -> list[str]:
     """Warning lines for results that carry them outside their main output (stderr / console)."""
     ws = (result.warnings
-          if isinstance(result, (IssueList, ProjectList, WriteResult, ContextInfo)) else [])
+          if isinstance(result, (IssueList, ProjectList, WriteResult, TransitionResult,
+                                 ContextInfo)) else [])
     return [f"warning: {sanitize(w)}" for w in ws]
 
 

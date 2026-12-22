@@ -53,6 +53,18 @@ def test_render_rich_spans_only_for_valid_keys():
         assert t.plain == render(other, "human", SITE, links=False) and clicks(t) == []
 
 
+def test_render_rich_transition_status_stays_literal_text():
+    from jbench.results import TransitionResult
+    r = TransitionResult(op="0123456789ABC", state="confirmed", key="DEMO-1",
+                         url=f"https://{SITE}/browse/DEMO-1", project="DEMO",
+                         from_status="[b]x[/b]", to_status="[red]Done[/red]",
+                         status="Done", notes=["[i]note[/i]"])
+    t = render_rich(r, SITE)
+    assert t.plain == render(r, "human", SITE, links=False)
+    assert "[b]x[/b] → [red]Done[/red]" in t.plain and "[i]note[/i]" in t.plain
+    assert clicks(t) == [("DEMO-1", "open_ref('DEMO-1')")]
+
+
 async def test_console_list_output_links_clickable(monkeypatch):
     urls = fake_browser(monkeypatch)
     app, *_ = make(issues=[mk(1, summary="hello", assignee=ME)])

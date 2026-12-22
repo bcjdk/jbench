@@ -331,3 +331,26 @@ async def test_create_again_keeps_new_result_when_abandon_cannot_be_logged(r):
     assert (res.state, res.key) == ("confirmed", "DEMO-1") and len(r.creates()) == 1
     assert f"could not mark {OP_X} as abandoned in the action log" in res.warnings
     assert [o.op for o in r.log.unresolved()] == [OP_X]
+
+
+async def test_reconcile_marker_match_log_failure_keeps_key(r):
+    from jbench.cli.main import _exit_code
+    from tests.services.test_capture import _fail_append_on
+    r = r()
+    op = await r.lost()
+    _fail_append_on(r.log, "acked")
+    res = await r.reconcile(op)
+    assert (res.state, res.key) == ("confirmed", "DEMO-1")
+    assert "DEMO-1 found; the action log could not be updated" in res.warnings
+    assert _exit_code(res) == 0 and len(r.creates()) == 1
+
+
+async def test_reconcile_user_pick_log_failure_keeps_key(r):
+    from tests.services.test_capture import _fail_append_on
+    r = r(properties_supported=False)
+    r.issue(8, "Investigate timeout", ago=20)
+    r.sent()
+    _fail_append_on(r.log, "acked")
+    res = await r.reconcile(OP_X, ScriptedUi(choices=[0]))
+    assert (res.state, res.key) == ("confirmed", "DEMO-8")
+    assert "DEMO-8 found; the action log could not be updated" in res.warnings

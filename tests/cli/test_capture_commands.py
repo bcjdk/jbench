@@ -242,6 +242,23 @@ def test_unresolved_ops_warned_on_doctor_and_log(capsys):
         assert "warning: operation 0123456789ABC" in capsys.readouterr().err
 
 
+def test_unresolved_warning_describes_transition(capsys):
+    log().append("0123456789ABC", "transition", "sent", key="DEMO-123",
+                 **{"from": "In Progress"}, transition="31", to="Done")
+    assert main(["add", "-p", "DEMO", "X"], mkctx(fake())) == 0
+    err = capsys.readouterr().err
+    assert ('warning: operation 0123456789ABC (transition DEMO-123 "In Progress" → Done) '
+            "has an unknown outcome — run jbench reconcile 0123456789ABC") in err
+
+
+def test_log_pending_human_shows_transition(capsys):
+    log().append("0123456789ABC", "transition", "sent", key="DEMO-123",
+                 **{"from": "In Progress"}, transition="31", to="Done")
+    assert main(["log", "pending"], mkctx(fake())) == 0
+    line = capsys.readouterr().out.strip()
+    assert line == '0123456789ABC  unknown  transition DEMO-123 "In Progress" → Done'
+
+
 def test_log_pending_lists_unresolved(capsys):
     log().append("0123456789ABC", "create", "sent", project="OPS", type="Task", parent="-",
                  assignee="me", summary="Rotate certs")

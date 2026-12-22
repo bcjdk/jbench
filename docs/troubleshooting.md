@@ -99,12 +99,57 @@ An acknowledged create whose follow-up read failed (exit 12) already has a key;
 for operation OP and sends a new create (OP itself stays unresolved). Use it only
 after `jbench reconcile OP` found no matching issue.
 
+## A status change says "outcome unknown"
+
+jbench sent the status change but never learned whether Jira applied it
+(timeout, dropped connection, quit or ctrl+c mid-request). It exits 10; the
+card shows `? → Done` (with `r reconcile · x dismiss`) and `jbench log pending`
+lists the operation. Do not run the same `status` command again blindly:
+jbench never resends a transition automatically.
+
+1. `jbench reconcile OP` (or `r` on the marked card) reads the issue and never
+   sends anything. If the issue is now in the target status, the operation is
+   `observed` (exit 0) and the card shows `≈ Done`. If the issue is still in
+   its original status, the operation stays `unknown` (exit 10) with `still in
+   "<status>"`.
+2. To change the status again, run `jbench status KEY` (or press `r` and
+   choose "Choose from the current transitions"). reconcile only opens a
+   picker when you ask for it. If the issue moved somewhere else, reconcile
+   marks the operation `observed` with the real status and offers a new
+   choice.
+3. `x` on a marked card only hides the mark; the operation stays in the log
+   and in `log pending` until it is reconciled.
+
+An acknowledged change whose follow-up read failed (exit 12, `→ Done
+unconfirmed`) already reached Jira: `reconcile` only retries the read. Never
+send it again.
+
+An operation in flight in another jbench process (another terminal or window)
+shows as `?` in a newly started workspace until reconciled. jbench does not
+reconcile automatically on start: it would race the other process writing its
+own outcome. When the other command has finished, run `jbench reconcile OP`
+or press `r` on the marked card.
+
+## A status change says "changed in Jira"
+
+Another user moved the issue between jbench reading it and sending the
+transition (exit 7; exit 8 when Jira rejected it as invalid). Nothing was
+changed by the rejected attempt. jbench re-reads the issue, updates the card,
+and re-offers the transitions available now. In a terminal it shows the picker
+again from fresh data (at most three rounds); non-interactive (`--no-input` or
+no terminal) exits 7 listing the now-available transitions. Run `jbench status
+KEY` to choose again.
+
 ## jbench says a project needs fields it can't fill
 
 Some projects require fields (teams, user pickers, custom types) that jbench
 cannot enter. jbench names the fields, sends nothing, and keeps your text.
 Create the issue in Jira with `jbench open KEY` (the project key, for example
 `jbench open DEMO`), or ask a project admin whether the field must be required.
+
+The same applies to a transition screen whose required field jbench can't fill
+(a user picker, or `assignee`/`reporter`): jbench names the field, sends
+nothing (exit 3), and points at `jbench open KEY`.
 
 ## Signing out and removing local data
 

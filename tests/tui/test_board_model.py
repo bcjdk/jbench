@@ -232,3 +232,33 @@ def test_selected_issue_none_on_pending_row():
     lanes = build_lanes([iss(1, project=OPS)], ViewState(), [_op()])
     assert selected_issue(lanes, Selection(0, 0, 0)).key == "OPS-1"
     assert selected_issue(lanes, Selection(0, 0, 0, pending=0)) is None
+
+
+def _mark(key="DEMO-1", state="unknown", op="A", to_status="Done", status=None):
+    from jbench.store import StatusMark
+    return StatusMark(op=op, key=key, state=state, to_status=to_status, status=status)
+
+
+def test_build_lanes_attaches_marks_by_issue_key():
+    marks = {"DEMO-1": _mark("DEMO-1", "unknown"), "DEMO-9": _mark("DEMO-9", "sent")}
+    lanes = build_lanes([iss(1), iss(2, project=OPS)], ViewState(), marks=marks)
+    cards = {c.issue.key: c for la in lanes for col in la.columns for c in col}
+    assert cards["DEMO-1"].mark == marks["DEMO-1"]
+    assert cards["OPS-2"].mark is None
+
+
+def test_signature_changes_with_mark_fields_only_for_visible_cards():
+    sig = lambda issues, marks: build_lanes(issues, ViewState(), marks=marks)[0].signature()
+    base = [iss(1)]
+    plain = sig(base, {})
+    assert sig(base, {}) == plain
+    sent = _mark("DEMO-1", "sent", op="A", to_status="Done")
+    assert sig(base, {"DEMO-1": sent}) != plain
+    unknown = _mark("DEMO-1", "unknown", op="A", to_status="Done", status="Observed")
+    for change in ({"state": "acked"}, {"op": "B"}, {"status": "Done"}, {"to_status": "Closed"}):
+        assert sig(base, {"DEMO-1": unknown.model_copy(update=change)}) != sig(
+            base, {"DEMO-1": unknown}), change
+    assert sig(base, {"DEMO-1": sent}) == sig(base, {"DEMO-1": sent})
+    # a mark on a hidden card does not affect the drawn signature
+    five = many(5)
+    assert sig(five, {"DEMO-5": _mark("DEMO-5")}) == sig(five, {})

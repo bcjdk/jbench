@@ -80,6 +80,19 @@ class WriteResult(BaseModel):
     warnings: list[str] = []
 
 
+class TransitionResult(BaseModel):
+    op: str
+    state: Literal["confirmed", "acked", "acked-inaccessible", "observed"]
+    key: str
+    url: str | None
+    project: str
+    from_status: str
+    to_status: str
+    status: str | None
+    notes: list[str] = []
+    warnings: list[str] = []
+
+
 class PendingList(BaseModel):
     ops: list[OpRecord]
 
@@ -97,4 +110,5 @@ class ContextInfo(BaseModel):
 
 
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
-          | InitDone | HelpText | Message | WriteResult | PendingList | Candidates | ContextInfo)
+          | InitDone | HelpText | Message | WriteResult | TransitionResult | PendingList | Candidates
+          | ContextInfo)

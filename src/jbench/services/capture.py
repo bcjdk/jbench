@@ -53,10 +53,11 @@ def _reject_reason(e: JbenchError) -> str:
     return ",".join(parts)
 
 
-async def _outcome(log: ActionLog, op: str, state: str, **fields: object) -> None:
+async def _outcome(log: ActionLog, op: str, state: str, *, action: str = "create",
+                   **fields: object) -> None:
     """An outcome line that cannot be written leaves the op `sent` in the log: report it unknown."""
     try:
-        await _append(log, op, state, **fields)
+        await _append(log, op, state, action=action, **fields)
     except OSError:
         raise _unknown(op) from None
 
@@ -67,9 +68,10 @@ def _unknown(op: str) -> JbenchError:
     return err
 
 
-async def _append(log: ActionLog, op: str, state: str, **fields: object) -> None:
+async def _append(log: ActionLog, op: str, state: str, *, action: str = "create",
+                  **fields: object) -> None:
     """Append off the loop; a cancellation while appending still waits for the line to land."""
-    fut = asyncio.ensure_future(asyncio.to_thread(log.append, op, "create", state, **fields))
+    fut = asyncio.ensure_future(asyncio.to_thread(log.append, op, action, state, **fields))
     try:
         await asyncio.shield(fut)
     except asyncio.CancelledError:

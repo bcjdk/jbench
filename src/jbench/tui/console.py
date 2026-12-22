@@ -36,6 +36,7 @@ from .tui_ui import TuiUi
 
 BUSY = "busy: a command is running (ctrl+c to cancel)"
 WRITES = {"add", "sub", "reconcile"}
+NEVER_REFILL = {ExitCode.UNKNOWN_OUTCOME, ExitCode.ACKED_DETAILS_UNAVAILABLE}
 
 
 class ConsoleInput(Input):
@@ -310,6 +311,8 @@ class Console(Widget):
             if not self.display or self.screen is not self.app.screen:
                 self.notify(message, severity="error", markup=False)  # message is sanitized
             return
+        if error is not None and error.code in NEVER_REFILL:
+            return  # the write may have happened (10) or did (12): offering it again invites a repeat
         inp = self.query_one("#console-input", Input)
         if self._worker is worker and not inp.value:  # never clobber text typed while it ran
             inp.value = line

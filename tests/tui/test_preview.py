@@ -164,7 +164,7 @@ async def test_preview_escape_returns_focus_to_board():
         assert focus_pane(app) == "board"
 
 
-async def test_context_menu_items_and_disabled(monkeypatch):
+async def test_context_menu_items_all_enabled(monkeypatch):
     urls = fake_browser(monkeypatch)
     app, *_ = make_app()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -174,9 +174,9 @@ async def test_context_menu_items_and_disabled(monkeypatch):
         menu = app.screen.query_one(OptionList)
         opts = [menu.get_option_at_index(i) for i in range(menu.option_count)]
         assert [str(o.prompt) for o in opts] == [
-            "Preview", "Open in Jira", "Change status… (coming)", "New subtask… (coming)"]
-        assert [o.disabled for o in opts] == [False, False, True, True]
-        await pilot.press("down", "down", "down", "enter")  # disabled items are skipped
+            "Preview", "Open in Jira", "Change status…", "New subtask…"]
+        assert [o.disabled for o in opts] == [False] * 4  # slice 4a enabled the last two
+        await pilot.press("down", "enter")
         await wait_for(pilot, lambda: not isinstance(app.screen, ContextMenu))
         await wait_for(pilot, lambda: idle(app, urls, 1))
         assert urls == [SITE + "DEMO-1"]

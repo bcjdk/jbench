@@ -3,7 +3,7 @@ import pytest
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
 from jbench.models import Project
-from tests.helpers import DEMO, ME, OTHER, mk
+from tests.helpers import DEFAULT_WORKFLOW, DEMO, ME, OTHER, mk
 
 ME_DEFAULT = "557058:00000000-0000-0000-0000-0000000000aa"
 
@@ -121,3 +121,82 @@ async def test_fake_properties_keyed_by_prop_and_order_by_created_desc():
     await f.create_issue({"project": {"key": "DEMO"}, "summary": "b"}, None)
     jql = "project = DEMO AND created >= -5m ORDER BY created DESC"
     assert [i.key for i in (await f.search(jql)).issues] == ["DEMO-2", "DEMO-1"]
+
+
+async def test_fake_move_and_transitions_follow_status():
+    f = FakeJira([mk(1)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    assert [(t.id, t.name) for t in await f.transitions("DEMO-1")] == [("11", "Start")]
+    f.move("DEMO-1", "In Progress", "indeterminate")
+    got = await f.get_issue("DEMO-1")
+    assert (got.status, got.status_category) == ("In Progress", "indeterminate")
+    assert [(t.id, t.name, t.to_status) for t in await f.transitions("DEMO-1")] == [
+        ("31", "Resolve", "Done"), ("41", "Close", "Done"), ("21", "Back to To Do", "To Do")]
+    f.move("DEMO-1", "Closed", "done")
+    assert await f.transitions("DEMO-1") == []
+
+
+async def test_fake_transition_rejects_stale_id_and_missing_fields():
+    f = FakeJira([mk(1)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    f.move("DEMO-1", "In Progress", "indeterminate")
+    with pytest.raises(JbenchError) as e:
+        await f.transition_issue("DEMO-1", "11", {})
+    assert e.value.code == ExitCode.REJECTED
+    assert e.value.message == "Jira rejected the request: Transition id '11' is not valid for this issue."
+    assert e.value.extra == {"field_errors": {}}
+    with pytest.raises(JbenchError) as e:
+        await f.transition_issue("DEMO-1", "31", {})
+    assert e.value.code == ExitCode.REJECTED
+    assert e.value.extra["field_errors"] == {"resolution": "Resolution is required"}
+    assert f.transitioned == [] and (await f.get_issue("DEMO-1")).status == "In Progress"
+
+
+async def test_fake_transition_applies_fields_and_post_functions():
+    f = FakeJira([mk(1)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    f.move("DEMO-1", "In Progress", "indeterminate")
+    fields = {"resolution": {"id": "1"}}
+    assert await f.transition_issue("DEMO-1", "31", fields) is None
+    got = await f.get_issue("DEMO-1")
+    assert (got.status, got.status_category, got.updated) == ("Done", "done", f.now)
+    assert f.transitioned == [("DEMO-1", "31", fields)]
+
+    g = FakeJira([mk(2)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    g.move("DEMO-2", "In Progress", "indeterminate")
+    g.post_functions["31"] = {"assignee_account_id": ME}
+    await g.transition_issue("DEMO-2", "31", fields)
+    assert (await g.get_issue("DEMO-2")).assignee_account_id == ME
+
+    h = FakeJira([mk(3)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    h.move("DEMO-3", "In Progress", "indeterminate")
+    h.post_functions["41"] = {"status": "Closed", "status_category": "done"}
+    await h.transition_issue("DEMO-3", "41", {})
+    got = await h.get_issue("DEMO-3")
+    assert (got.status, got.status_category) == ("Closed", "done")
+
+
+async def test_fake_transition_outcomes():
+    fields = {"resolution": {"id": "1"}}
+    f = FakeJira([mk(1)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    f.move("DEMO-1", "In Progress", "indeterminate")
+    f.transition_outcome = "lost_before"
+    with pytest.raises(JbenchError) as e:
+        await f.transition_issue("DEMO-1", "31", fields)
+    assert e.value.code == ExitCode.UNKNOWN_OUTCOME
+    assert (await f.get_issue("DEMO-1")).status == "In Progress"
+    assert f.transitioned == [] and f.transition_outcome == "ok"
+
+    f.transition_outcome = "lost_after"
+    with pytest.raises(JbenchError) as e:
+        await f.transition_issue("DEMO-1", "31", fields)
+    assert e.value.code == ExitCode.UNKNOWN_OUTCOME
+    assert (await f.get_issue("DEMO-1")).status == "Done"
+    assert f.transitioned == [("DEMO-1", "31", fields)] and f.transition_outcome == "ok"
+
+
+async def test_fake_transition_uses_enter_mechanics():
+    f = FakeJira([mk(1)], [DEMO], workflow=DEFAULT_WORKFLOW)
+    boom = JbenchError(ExitCode.NETWORK, "network", "boom")
+    f.fail_next("transition_issue", boom)
+    with pytest.raises(JbenchError) as e:
+        await f.transition_issue("DEMO-1", "11", {})
+    assert e.value is boom
+    assert f.calls == [("transition_issue", "DEMO-1", "11", {})]

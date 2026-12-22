@@ -74,3 +74,11 @@ class FieldMeta(_Frozen):
     system: str | None = None
     custom: str | None = None
     allowed_values: list[AllowedValue] = []
+
+
+class TransitionMeta(_Frozen):
+    id: str
+    name: str
+    to_status: str
+    to_category: Literal["new", "indeterminate", "done", "unknown"]
+    fields: list[FieldMeta] = []

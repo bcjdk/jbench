@@ -142,7 +142,7 @@ class PreviewScreen(RefLinks, ModalScreen[None]):
 
 
 class ContextMenu(ModalScreen[str | None]):
-    """Card menu; dismisses with "preview", "open" or None."""
+    """Card menu; dismisses with "preview", "open", "status", "child" or None."""
 
     DEFAULT_CSS = """
     ContextMenu { align: left top; background: transparent; }
@@ -159,8 +159,8 @@ class ContextMenu(ModalScreen[str | None]):
         menu = OptionList(
             Option("Preview", id="preview"),
             Option("Open in Jira", id="open"),
-            Option("Change status… (coming)", disabled=True),
-            Option("New subtask… (coming)", disabled=True),
+            Option("Change status…", id="status"),
+            Option("New subtask…", id="child"),
         )
         if self.at is not None:
             menu.styles.offset = self.at

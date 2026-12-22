@@ -21,6 +21,7 @@ from ..models import (
     IssueTypeMeta,
     Project,
     SearchPage,
+    TransitionMeta,
 )
 from ..trust import validate_account_id
 
@@ -182,6 +183,58 @@ def field_from_json(d: dict) -> FieldMeta:
                         for a in d.get("allowedValues") or [] if isinstance(a, dict) and "id" in a])
 
 
+def _validate_transition_field(v: Any) -> None:
+    if not isinstance(v, dict):
+        raise _bad_response()
+    if "name" in v and v["name"] is not None and not isinstance(v["name"], str):
+        raise _bad_response()
+    if "required" in v and not isinstance(v["required"], bool):
+        raise _bad_response()
+    if "hasDefaultValue" in v and not isinstance(v["hasDefaultValue"], bool):
+        raise _bad_response()
+    if "schema" in v:
+        sc = v["schema"]
+        if not isinstance(sc, dict):
+            raise _bad_response()
+        for k in ("type", "items", "system", "custom"):
+            if k in sc and sc[k] is not None and not isinstance(sc[k], str):
+                raise _bad_response()
+    if "allowedValues" in v:
+        vals = v["allowedValues"]
+        if not isinstance(vals, list):
+            raise _bad_response()
+        for a in vals:
+            if not isinstance(a, dict) or not isinstance(a.get("id"), str):
+                raise _bad_response()
+            for k in ("name", "value"):
+                if k in a and a[k] is not None and not isinstance(a[k], str):
+                    raise _bad_response()
+            if not (isinstance(a.get("name"), str) or isinstance(a.get("value"), str)):
+                raise _bad_response()
+
+
+@_mapping
+def transition_from_json(d: dict) -> TransitionMeta:
+    if not isinstance(d, dict):
+        raise _bad_response()
+    to = d.get("to")
+    if (not isinstance(d.get("id"), str) or not isinstance(d.get("name"), str)
+            or not isinstance(to, dict) or not isinstance(to.get("name"), str)):
+        raise _bad_response()
+    fields = d.get("fields", {})
+    if not isinstance(fields, dict):
+        raise _bad_response()
+    for v in fields.values():
+        _validate_transition_field(v)
+    sc = to.get("statusCategory")
+    cat = sc.get("key") if isinstance(sc, dict) else None
+    return TransitionMeta(
+        id=_s(d["id"]), name=_s(d["name"]), to_status=_s(to["name"]),
+        to_category=cat if cat in ("new", "indeterminate", "done") else "unknown",
+        fields=[field_from_json({**v, "fieldId": k}) for k, v in fields.items()],
+    )
+
+
 class RestJira:
     def __init__(self, api_base: str, email: str, token: str,
                  transport: httpx.AsyncBaseTransport | None = None,
@@ -279,6 +332,27 @@ class RestJira:
         if not isinstance(v, dict):
             raise _bad_response()
         return v
+
+    async def transitions(self, key: str) -> list[TransitionMeta]:
+        d = _obj(await self._request(
+            "GET", f"/rest/api/3/issue/{quote(key, safe='')}/transitions?expand=transitions.fields",
+            idempotent=True))
+        items = d.get("transitions")
+        if not isinstance(items, list):
+            raise _bad_response()
+        return [transition_from_json(t) for t in items]
+
+    async def transition_issue(self, key: str, transition_id: str, fields: dict) -> None:
+        body: dict[str, Any] = {"transition": {"id": transition_id}}
+        if fields:
+            body["fields"] = fields
+        try:
+            await self._request(
+                "POST", f"/rest/api/3/issue/{quote(key, safe='')}/transitions", idempotent=False, json=body)
+        except JbenchError as e:
+            if e.code == ExitCode.ACKED_DETAILS_UNAVAILABLE:
+                return
+            raise
 
     async def _request(self, method: str, path: str, *, idempotent: bool, **kw) -> Any:
         _check_request(path, kw)

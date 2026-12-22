@@ -24,11 +24,15 @@ When stdin or stdout is not a terminal, or `--no-input` is given, jbench SHALL n
 - **THEN** it exits 3 without prompting and nothing is created
 
 ### Requirement: Output streams
-Result data SHALL go to stdout and diagnostics to stderr. With `--json`, errors SHALL be a JSON object on stderr containing `code`, `category` and `message`, and write commands SHALL return `op`, `state`, `key`, `url`, `project` and `assignee`.
+Result data SHALL go to stdout and diagnostics to stderr. With `--json`, errors SHALL be a JSON object on stderr containing `code`, `category` and `message`, and create commands SHALL return `op`, `state`, `key`, `url`, `project` and `assignee`; status changes (`status`, `done`) SHALL return `op`, `state`, `key`, `url`, `project`, `from`, `to` and `status`.
 
 #### Scenario: JSON error
 - **WHEN** `jbench show NOPE-1 --json` fails with not found
 - **THEN** stdout is empty, stderr holds a JSON error with code 6, and the exit code is 6
+
+#### Scenario: JSON status result
+- **WHEN** `jbench status DEMO-123 Done --json` or `jbench done DEMO-123 --json` succeeds
+- **THEN** stdout is one JSON object with exactly the keys `op`, `state`, `key`, `url`, `project`, `from`, `to` and `status` (no `assignee`)
 
 ### Requirement: Stable exit codes
 Exit codes SHALL be: 0 success, 1 internal error, 2 usage error, 3 input required/ambiguous/unsupported field, 4 authentication or identity mismatch, 5 permission denied, 6 not found, 7 changed in Jira, 8 rejected by Jira validation, 9 partial result, 10 outcome unknown (do not retry blindly), 11 network unavailable before send (safe to retry), 12 acknowledged but details unavailable (do not resubmit). The conventional signal-derived codes SHALL also be used: 130 interrupted by the user (Ctrl-C), with `--json` reported on stderr with category `cancelled`; 141 stdout closed by its reader (broken pipe), exiting quietly without a traceback (best-effort, as platforms report a closed pipe differently).

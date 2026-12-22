@@ -5,7 +5,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from ..errors import ExitCode, JbenchError, unknown_outcome
-from ..models import FieldMeta, Issue, IssueRef, IssueTypeMeta, Project, SearchPage
+from ..models import (
+    FieldMeta,
+    Issue,
+    IssueRef,
+    IssueTypeMeta,
+    Project,
+    SearchPage,
+    TransitionMeta,
+)
 
 _CREATED_RE = re.compile(r"created >= -(\d+)m")
 
@@ -19,7 +27,8 @@ class FakeJira:
                  fields: dict[tuple[str, str], list[FieldMeta]] | None = None,
                  properties_supported: bool = True, default_assignee: dict[str, str | None] | None = None,
                  reject_assignee_me: set[str] | None = None,
-                 required_server_fields: dict[str, list[str]] | None = None, search_lag: int = 0):
+                 required_server_fields: dict[str, list[str]] | None = None, search_lag: int = 0,
+                 workflow: dict[str, list[TransitionMeta]] | None = None):
         self.issues = list(issues)
         self.projects = list(projects)
         self.account_id = account_id
@@ -43,6 +52,10 @@ class FakeJira:
         self.create_outcome: Literal["ok", "lost_after_create", "lost_before_create", "ack_unreadable"] = "ok"
         self.created: list[Issue] = []
         self.properties: dict[tuple[str, str], dict] = {}
+        self.workflow = workflow or {}
+        self.transition_outcome: Literal["ok", "lost_before", "lost_after"] = "ok"
+        self.transitioned: list[tuple[str, str, dict]] = []
+        self.post_functions: dict[str, dict] = {}
         self._lagged: dict[str, int] = {}  # issue key -> searches still hiding it
 
     def fail_next(self, method: str, error: Exception) -> None:
@@ -173,6 +186,46 @@ class FakeJira:
 
     async def aclose(self) -> None:
         self.closed = True
+
+    def _locate(self, key: str) -> tuple[int, Issue]:
+        for idx, i in enumerate(self.issues):
+            if i.key == key:
+                return idx, i
+        raise JbenchError(ExitCode.NOT_FOUND, "not_found", f"issue {key} not found")
+
+    def move(self, key: str, status: str, category: str) -> None:
+        idx, issue = self._locate(key)
+        self.issues[idx] = issue.model_copy(update={"status": status, "status_category": category})
+
+    async def transitions(self, key: str) -> list[TransitionMeta]:
+        await self._enter("transitions", key)
+        _, issue = self._locate(key)
+        return list(self.workflow.get(issue.status, []))
+
+    async def transition_issue(self, key: str, transition_id: str, fields: dict) -> None:
+        await self._enter("transition_issue", key, transition_id, fields)
+        outcome, self.transition_outcome = self.transition_outcome, "ok"
+        if outcome == "lost_before":
+            raise unknown_outcome("?")
+        idx, issue = self._locate(key)
+        t = next((t for t in self.workflow.get(issue.status, []) if t.id == transition_id), None)
+        if t is None:
+            raise JbenchError(
+                ExitCode.REJECTED, "rejected",
+                f"Jira rejected the request: Transition id '{transition_id}' is not valid for this issue.",
+                field_errors={})
+        errors = {f.field_id: f"{f.name} is required" for f in t.fields
+                  if f.required and f.field_id not in fields}
+        if errors:
+            raise JbenchError(ExitCode.REJECTED, "rejected",
+                              "Jira rejected the request: " + "; ".join(f"{k}: {v}" for k, v in errors.items()),
+                              field_errors=errors)
+        update = {"status": t.to_status, "status_category": t.to_category, "updated": self.now}
+        update.update(self.post_functions.get(transition_id, {}))
+        self.issues[idx] = issue.model_copy(update=update)
+        self.transitioned.append((key, transition_id, dict(fields)))
+        if outcome == "lost_after":
+            raise unknown_outcome("?")
 
     async def list_projects(self, start_at: int = 0, query: str | None = None) -> tuple[list[Project], bool]:
         await self._enter("list_projects", start_at, *([query] if query is not None else []))

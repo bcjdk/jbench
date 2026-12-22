@@ -15,17 +15,45 @@ class CommandRequest(BaseModel):
     scope: ClassVar[Literal["any", "standalone", "workspace"]] = "any"
 
 
+def _issue_key(v: str) -> str:  # before any token lookup (Executor.run needs the adapter)
+    key = v.strip().upper()
+    if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):  # "ı".upper() == "I"
+        raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {v!r}")
+    return key
+
+
 class ShowRequest(CommandRequest):
     needs = "adapter"
     key: str
 
-    @field_validator("key")
-    @classmethod
-    def _key(cls, v: str) -> str:  # before any token lookup (Executor.run needs the adapter)
-        key = v.strip().upper()
-        if not (v.strip().isascii() and ISSUE_RE.fullmatch(key)):  # "ı".upper() == "I"
-            raise JbenchError(ExitCode.USAGE, "usage", f"invalid issue key: {v!r}")
-        return key
+    _v_key = field_validator("key")(_issue_key)
+
+
+def _target(v: str | None) -> str | None:
+    if v is None:
+        return None
+    s = v.strip()
+    if not 1 <= len(s) <= 255 or _CONTROL.search(s):
+        raise JbenchError(ExitCode.USAGE, "invalid_target",
+                          "the target status must be 1–255 characters on one line, "
+                          "without control characters")
+    return s
+
+
+class StatusRequest(CommandRequest):
+    needs = "write"
+    key: str
+    target: str | None = None
+    done: bool = False
+
+    _v_key = field_validator("key")(_issue_key)
+    _v_target = field_validator("target")(_target)
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> "StatusRequest":
+        if self.done and self.target is not None:
+            raise JbenchError(ExitCode.USAGE, "usage", "give a target status or --done, not both")
+        return self
 
 
 def _summary(v: str) -> str:

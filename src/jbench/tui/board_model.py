@@ -3,7 +3,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from jbench.models import Issue, Project
-from jbench.store import PendingOp
+from jbench.store import PendingOp, StatusMark
 
 COLUMNS = ("TO DO", "IN PROGRESS", "DONE · last 7 days")
 VISIBLE_ROWS = 3
@@ -21,6 +21,7 @@ class CardModel:
     flagged: bool
     child_of: str | None
     parent_label: str | None
+    mark: StatusMark | None = None
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,9 @@ class LaneModel:
             tuple((p.op, p.state, p.key) for p in self.pending),
             tuple(
                 tuple((c.issue.key, c.issue.summary, c.issue.status, c.issue.issue_type, c.issue.priority,
-                       c.parent_label, c.flagged, c.child_of) for c in self.visible(i))
+                       c.parent_label, c.flagged, c.child_of,
+                       (c.mark.op, c.mark.state, c.mark.to_status, c.mark.status) if c.mark else None)
+                      for c in self.visible(i))
                 for i in range(len(self.columns))
             ),
         ))
@@ -100,7 +103,8 @@ def _order(cards: list[Issue], compact: bool) -> list[tuple[Issue, str | None]]:
 
 
 def build_lanes(issues: Iterable[Issue], view: ViewState, pending: Iterable[PendingOp] = (),
-                names: Mapping[str, str] = {}) -> list[LaneModel]:
+                names: Mapping[str, str] = {},
+                marks: Mapping[str, StatusMark] = {}) -> list[LaneModel]:
     needle = view.filter_text.strip().casefold()
     by_project: dict[str, list[Issue]] = {}
     for i in issues:
@@ -116,7 +120,7 @@ def build_lanes(issues: Iterable[Issue], view: ViewState, pending: Iterable[Pend
         for c in range(len(COLUMNS)):
             ordered = _order([i for i in group if column_of(i) == c], view.compact)
             cols.append(tuple(
-                CardModel(i, c, i.status_category == "unknown", parent, _label(i))
+                CardModel(i, c, i.status_category == "unknown", parent, _label(i), marks.get(i.key))
                 for i, parent in ordered))
         project = group[0].project if group else Project(id="", key=pkey, name=names.get(pkey, pkey))
         lanes.append(LaneModel(

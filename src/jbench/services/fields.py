@@ -10,7 +10,8 @@ from ..models import AllowedValue, FieldMeta
 
 FieldKind = Literal["text", "textarea", "number", "date", "datetime",
                     "option", "multi_option", "labels"]
-JBENCH_SET = {"summary", "project", "issuetype", "parent", "assignee", "reporter"}
+JBENCH_SET: frozenset[str] = frozenset(
+    {"summary", "project", "issuetype", "parent", "assignee", "reporter"})
 _TEXTAREA = "com.atlassian.jira.plugin.system.customfieldtypes:textarea"
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -39,10 +40,11 @@ def _kind(f: FieldMeta) -> FieldKind | None:
     return None
 
 
-def classify(fields: list[FieldMeta]) -> tuple[list[FieldSpec], list[FieldMeta]]:
+def classify(fields: list[FieldMeta],
+             skip: frozenset[str] = JBENCH_SET) -> tuple[list[FieldSpec], list[FieldMeta]]:
     specs, unsupported = [], []
     for f in fields:
-        if not f.required or f.has_default or f.field_id in JBENCH_SET:
+        if not f.required or f.has_default or f.field_id in skip:
             continue
         kind = _kind(f)
         if kind is None:

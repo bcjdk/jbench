@@ -72,6 +72,17 @@ def test_serialize_errors(kind, raw, msg):
     assert str(e.value) == msg
 
 
+def test_classify_without_skip_flags_assignee_unsupported():
+    fields = [
+        fm("assignee", "Assignee", "user", system="assignee"),
+        fm("reporter", "Reporter", "user", system="reporter"),
+    ]
+    assert classify(fields) == ([], [])
+    specs, unsupported = classify(fields, skip=frozenset())
+    assert specs == []
+    assert [f.field_id for f in unsupported] == ["assignee", "reporter"]
+
+
 def test_error_message_sanitizes_field_name():
     with pytest.raises(ValueError) as e:
         serialize(spec("date", name="Due\x1b]8;;http://x\x07"), "bad")
