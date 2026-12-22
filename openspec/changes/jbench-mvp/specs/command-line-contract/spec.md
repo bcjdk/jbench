@@ -57,7 +57,7 @@ The console SHALL provide completion for commands, flags, project keys/aliases a
 - **THEN** no console input is written to disk
 
 ### Requirement: Field listing and project preferences
-`fields` SHALL list the optional fields `--field` accepts for a destination, read-only, with `--json` `{project, type, parent, fields: [{id, name, kind, required, options: [{id, name}]}]}`. `pin`, `unpin` and `alias` SHALL manage `[projects]` and, with `--json`, print `{pins, aliases}`.
+`fields` SHALL list the optional fields `--field` accepts for a destination, read-only, with `--json` `{project, type, parent, fields: [{id, name, kind, required, options: [{id, name}]}]}`. `pin`, `unpin` and `alias` SHALL manage `[projects]` and, with `--json`, print `{pins, aliases}`. An unknown or inaccessible project SHALL exit 6 for `pin` and an `alias` target; `unpin` of a project that is not pinned SHALL succeed with a note.
 
 #### Scenario: Fields as JSON
 - **WHEN** the user runs `fields -p DEMO --json`

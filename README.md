@@ -197,10 +197,12 @@ removes it. `jbench alias front WEB` lets `-p front` (and `list -p front`,
 `context front`, `open front`) mean WEB. A project argument is looked up as a key first, then as
 an alias, then as an exact name. An alias can't be the key of an existing
 project, even one you can't see (exit 2). The picker lists pinned projects,
-then recently used ones, then other relevant ones. `pin`, `unpin` and `alias`
-check the project with Jira (an unknown or inaccessible one exits 6) and refuse
-with exit 4 when the token belongs to another account; removing a stored pin or
-alias and listing them work offline. Both are kept in `config.toml`
+then recently used ones, then other relevant ones. `pin` and `alias`
+check the project with Jira (an unknown or inaccessible one exits 6; for `alias`
+that is the target project). `unpin` of a project that isn't pinned, including an
+unknown or inaccessible one, succeeds and says it is not pinned. All three refuse
+with exit 4 when the token belongs to another account, except removing a stored
+pin or alias and listing them, which work offline. Both are kept in `config.toml`
 (`[projects]`, below).
 
 ### Optional fields
@@ -224,9 +226,10 @@ assignee) are refused, as are unknown, duplicate and ambiguous fields and bad
 values: exit 2, nothing sent or logged. A field of a kind jbench can't fill
 (a user picker) exits 3. On the board, `tab` in the capture card lists the same
 fields, opens a small form, and shows what you added on the card; the card
-sends exactly what the equivalent `add --field` would. Values you type this way
-are kept in the console history like summaries (see below); the action log
-records only the field ids.
+sends exactly what the equivalent `add --field` would. A line typed in the
+console, `--field` values included, is kept in the console history (see below);
+a board capture is only echoed in the console and is not saved to history. The
+action log records only the field ids.
 
 The working context is per shell. `jbench context DEMO` prints a line to
 evaluate (POSIX shells), `--clear` unsets it:
@@ -373,7 +376,7 @@ Settings live in `config.toml` (non-secret):
 |---|---|
 | `[ui] mode`, `console_height`, `compact` | layout restored at the next start (updated when you quit) |
 | `[cache] enabled` | keep a per-account board snapshot for a fast, stale-marked start; `jbench cache clear` deletes it |
-| `[history] enabled`, `max_entries` | console command history per account (task text may be sensitive); `jbench history clear` deletes it |
+| `[history] enabled`, `max_entries` | history of commands typed in the console, per account (task text may be sensitive); board actions are not saved; `jbench history clear` deletes it |
 | `echo_commands` | show the console command equivalent of board actions |
 | `[capture] inbox` | project key that new tasks go to when neither `-p` nor the working context names one, for example `inbox = "OPS"`; checked on every use |
 | `[projects] pins` | project keys the picker lists first, for example `pins = ["OPS"]`; managed with `pin`/`unpin` |
@@ -399,10 +402,12 @@ jbench stores nothing in the repository or working directory. Paths come from
 
 The action log records Jira writes and identity events, including task
 summaries (and, for fields set with `--field` or `tab`, only their ids, never
-the values); treat it as sensitive local data. Field values you type are kept
-in the console history like summaries (0600, per account; `jbench history
-clear`). No telemetry is collected and
-nothing is sent anywhere except your Jira site.
+the values); treat it as sensitive local data. Commands you type in the
+workspace console, including any `--field` values, are kept in the console
+history (0600, per account; `[history] enabled`; `jbench history clear`). Board
+actions, such as a capture card's summary and the fields added with `tab`, are
+shown in the console as an echo but are not saved to history. No telemetry is
+collected and nothing is sent anywhere except your Jira site.
 
 ## Roadmap
 

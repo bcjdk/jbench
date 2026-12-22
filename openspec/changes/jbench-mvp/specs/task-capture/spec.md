@@ -112,7 +112,7 @@ Entered input SHALL never be discarded by a failure, by dismissing an error, or 
 - **THEN** the description reaches Jira with the summary
 
 ### Requirement: Field values stay local and private
-The action log SHALL record the ids of fields sent, never their values. Values typed with `--field` or `tab` MAY appear in the local console history under the same privacy controls as summaries. After an unknown outcome, "create again" SHALL name the fields it will not resend.
+The action log SHALL record the ids of fields sent, never their values. Commands typed in the console, with their `--field` values, are kept in the console history under its privacy controls; board actions are echoed but not saved there. After an unknown outcome, "create again" SHALL name the fields it will not resend.
 
 #### Scenario: Create again drops fields
 - **WHEN** an unknown create was sent with Description and the user chooses create again
