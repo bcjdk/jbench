@@ -63,6 +63,12 @@ to them, `*-design-review.md`, `*-plan-review.md`).
 - **Task 6:** `rich_render` needed no change (literal `Text` already).
 - **Task 7:** only the create-again labels changed; `_create_again`'s safeguards
   (abandon after `sent`, `new_despite_unknown`) are untouched.
+- **History correction (slice-3 D1):** board actions run through `Console.start()` and are
+  echoed in the console but not recorded in console history; only lines typed into the
+  console input go through `_record`. The slice-3 plan's D1 line ("Echo, history and parity
+  come for free") was wrong about history (that executed plan is left as written).
+  README, SECURITY and the OpenSpec deltas were corrected in 4b; the 4b design's Privacy
+  bullet and the 4b plan's Task 9 clause were corrected in place.
 - **Task 8:** a late completion never merges a previous draft's fields into a newer
   draft; fields restored after an unknown outcome follow the draft's identity, not its
   text (retyping identical text is a new draft).
