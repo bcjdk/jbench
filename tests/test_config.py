@@ -211,3 +211,24 @@ def test_update_config_skips_other_account_under_lock():
     other = make(account_id="557058:00000000-0000-0000-0000-0000000000bb")
     assert update_config(other, lambda c: c) is None
     assert config_path().read_bytes() == before
+
+
+def test_project_prefs_roundtrip_and_validation(tmp_path, monkeypatch):
+    from jbench.config import ProjectPrefs, alias_name_problem
+
+    assert make().projects == ProjectPrefs(pins=[], aliases={})
+    cfg = make(projects={"pins": ["OPS", "WEB"], "aliases": {"front": "WEB"}})
+    save_config(cfg)
+    assert load_config().projects.pins == ["OPS", "WEB"]
+    assert load_config().projects.aliases == {"front": "WEB"}
+    for bad in ({"pins": ["ops"]}, {"pins": ["OPS", "OPS"]}, {"aliases": {"Front": "WEB"}},
+                {"aliases": {"front": "web"}}, {"aliases": {"": "WEB"}},
+                {"aliases": {"x" * 33: "WEB"}}, {"aliases": {"demo-1": "WEB"}}):
+        with pytest.raises(ValidationError):
+            make(projects=bad)
+    assert alias_name_problem("front") is None
+    assert alias_name_problem("a_b-c") is None
+    assert alias_name_problem("Front") is None  # lower()-ed before the check
+    assert "issue key" in alias_name_problem("demo-1")
+    assert alias_name_problem("has space") is not None
+    assert alias_name_problem("") is not None

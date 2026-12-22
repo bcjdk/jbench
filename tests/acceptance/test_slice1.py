@@ -14,7 +14,7 @@ from pathlib import Path
 import respx
 
 from jbench.cli.main import main
-from jbench.config import config_path, identity_dir, load_config
+from jbench.config import ProjectPrefs, config_path, identity_dir, load_config
 from jbench.requests import InitRequest
 from jbench.services.init import InitService
 from tests.helpers import ME, OTHER, ScriptedUi
@@ -74,7 +74,9 @@ def test_ac1_init_then_list_without_default_project(monkeypatch, capsys):
     monkeypatch.setattr(shutil, "which", lambda c, *a, **k: asked.append(c) or orig(c, *a, **k))
     monkeypatch.setenv("JBENCH_TEST_TOKEN", TOKEN)
     do_init("example.atlassian.net", CLOUD_A, ME)
-    assert "project" not in config_path().read_text().lower()
+    saved = load_config()  # no default project: no inbox, no pins, no aliases
+    assert saved.capture.inbox is None and saved.projects == ProjectPrefs()
+    assert "default" not in config_path().read_text().lower()
     code, out = run(["list"], "example.atlassian.net", CLOUD_A, ME, capsys)
     assert code == 0 and "DEMO-1" in out and "OPS-10" in out
     assert "jira" not in asked and "acli" not in asked

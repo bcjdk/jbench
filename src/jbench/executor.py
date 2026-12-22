@@ -70,7 +70,8 @@ class Executor:
 
 async def _svc(ctx: AppContext) -> WorkloadService:
     cfg = ctx.config_or_none()
-    return WorkloadService(await ctx.adapter(), cfg.capabilities if cfg else None)
+    return WorkloadService(await ctx.adapter(), cfg.capabilities if cfg else None,
+                           cfg.projects.aliases if cfg else None)
 
 
 async def remember_capabilities[R: (IssueList, ProjectList)](ctx: AppContext, result: R) -> R:
@@ -188,7 +189,9 @@ async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
         if ctx.identity_blocked:
             raise JbenchError(ExitCode.AUTH, "identity_mismatch", ctx.identity_blocked)
         from .services.destination import resolve_project
-        proj, by_key, notes = await resolve_project(await ctx.adapter(), req.key, "context")
+        cfg = ctx.config_or_none()
+        proj, by_key, notes = await resolve_project(
+            await ctx.adapter(), req.key, "context", aliases=cfg.projects.aliases if cfg else {})
         if (by_key and proj.key != req.key) or not PROJECT_RE.fullmatch(proj.key):
             # Jira may canonicalise; the key ends up in a shell line, so refuse rather than guess
             raise JbenchError(ExitCode.NOT_FOUND, "not_found",

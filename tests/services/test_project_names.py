@@ -10,7 +10,7 @@ import respx
 
 from jbench.actionlog import ActionLog
 from jbench.cli.main import main
-from jbench.config import identity_dir
+from jbench.config import ProjectPrefs, identity_dir
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.executor import apply_context
@@ -407,3 +407,79 @@ async def test_non_ascii_issue_lookalike_name_gets_not_found_not_usage():
     with pytest.raises(JbenchError) as e:
         await resolve_project(fake, "dımo-1", "-p")
     assert e.value.code == ExitCode.NOT_FOUND
+
+
+# --- slice 4b task 2: project aliases ---------------------------------------------------------
+WEB = Project(id="40", key="WEB", name="Website")
+FRONT_NAMED = Project(id="41", key="OPS", name="front")
+
+
+def aworld(aliases, projects=(DEMO, WEB, OPS)):
+    fake = FakeJira([mk(1, assignee=ME)], list(projects),
+                    issue_types={p.key: list(STD) for p in projects})
+    ctx = AppContext.for_tests(fake, CFG.model_copy(update={"projects": ProjectPrefs(aliases=aliases)}))
+    ctx.working_context = None
+    return fake, ctx
+
+
+async def test_alias_resolves_after_key_before_name():
+    fake, _ = aworld({"front": "WEB"}, [DEMO, WEB, FRONT_NAMED])
+    r = await resolve_project(fake, "front", "-p", aliases={"front": "WEB"})
+    assert (r.project.key, r.by_key, r.notes) == ("WEB", False, [])
+    r = await resolve_project(fake, " FRONT ", aliases={"front": "WEB"})
+    assert r.project.key == "WEB"
+    # without the alias, the name still resolves
+    assert (await resolve_project(fake, "front", "-p")).project.key == "OPS"
+
+
+async def test_key_shadows_alias_with_warning():
+    fake, _ = aworld({"ops": "WEB"})
+    r = await resolve_project(fake, "ops", "-p", aliases={"ops": "WEB"})
+    assert r.project.key == "OPS" and r.by_key
+    assert r.notes == [('project OPS now exists; alias "ops" (→ WEB) is ignored — '
+                        'remove it with jbench alias --remove ops')]
+
+
+async def test_alias_target_gone_names_alias():
+    fake, _ = aworld({"front": "WEB"}, [DEMO, OPS])
+    for source in ("-p", "context", None):
+        with pytest.raises(JbenchError) as e:
+            await resolve_project(fake, "front", source, aliases={"front": "WEB"})
+        assert e.value.code == ExitCode.NOT_FOUND
+        assert e.value.message.startswith('alias "front" points to WEB, which is not available: ')
+
+
+async def test_exact_key_ignores_aliases():
+    fake, _ = aworld({"front": "WEB", "ops": "WEB"})
+    r = await resolve_project(fake, "OPS", "-p", exact_key=True, aliases={"ops": "WEB"})
+    assert r.project.key == "OPS" and r.notes == []
+    with pytest.raises(JbenchError):
+        await resolve_project(fake, "front", "-p", exact_key=True, aliases={"front": "WEB"})
+    assert not [c for c in fake.calls if c[0] == "get_project" and c[1] == "WEB"]
+
+
+async def test_resolve_dash_p_uses_config_aliases():
+    fake, ctx = aworld({"front": "WEB"})
+    d = await resolve(adapter=fake, cfg=ctx.require_config(), ctx=ctx,
+                      ui=ScriptedUi(interactive=False), project="front", parent=None,
+                      type_name=None, relevant=[])
+    assert d.project.key == "WEB"
+
+
+async def test_open_list_context_accept_alias(monkeypatch):
+    fake, ctx = aworld({"front": "WEB"})
+    info = await apply_context(ContextRequest(key="front"), ctx)
+    assert info.key == "WEB" and ctx.working_context == "WEB"
+    svc = WorkloadService(fake, None, {"front": "WEB"})
+    await svc.list_issues(False, ["front"])
+    assert "project in (WEB)" in [c[1] for c in fake.calls if c[0] == "search"][-1]
+    from jbench.executor import _list, _open
+    r = await _list(ListRequest(projects=["front"]), ctx, ScriptedUi(interactive=False))
+    assert r.issues is not None
+    monkeypatch.setattr("jbench.services.workload.open_url", fake_browser_noop)
+    o = await _open(OpenRequest(ref="front"), ctx, ScriptedUi(interactive=False))
+    assert o.url.endswith("/browse/WEB")
+
+
+async def fake_browser_noop(url, env):
+    return False

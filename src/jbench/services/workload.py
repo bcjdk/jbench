@@ -25,8 +25,10 @@ def board_jql(created: bool, projects: list[str], done_window: str) -> str:
 
 
 class WorkloadService:
-    def __init__(self, adapter: JiraAdapter, capabilities: dict[str, bool] | None = None):
+    def __init__(self, adapter: JiraAdapter, capabilities: dict[str, bool] | None = None,
+                 aliases: Mapping[str, str] | None = None):
         self.adapter = adapter
+        self.aliases = dict(aliases or {})
         self.capabilities = dict(capabilities or {})  # updated when a fallback is learned
 
     async def show(self, key: str) -> IssueDetail:
@@ -55,7 +57,8 @@ class WorkloadService:
 
     async def list_issues(self, created: bool, projects: list[str]) -> IssueList:
         # names -> keys; only Jira-returned keys that pass PROJECT_RE reach the JQL
-        projects = [(await resolve_project(self.adapter, p))[0].key for p in projects]
+        projects = [(await resolve_project(self.adapter, p, aliases=self.aliases))[0].key
+                    for p in projects]
         title = "Created by me" if created else "Assigned to me"
         changed: dict[str, bool] = {}
         window = (DONE_WINDOW if self.capabilities.get("done_window_field", True)
@@ -117,7 +120,8 @@ class WorkloadService:
             await self.adapter.get_issue(key)
             url = issue_url(site, key)
         else:
-            url = project_url(site, (await resolve_project(self.adapter, ref))[0].key)
+            url = project_url(site, (await resolve_project(self.adapter, ref,
+                                                           aliases=self.aliases))[0].key)
         if url is None:
             raise JbenchError(ExitCode.INTERNAL, "internal", "cannot build a Jira URL")
         return Opened(url=url, launched=await open_url(url, env))

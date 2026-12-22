@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 import difflib
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
@@ -86,12 +86,30 @@ class Resolved(NamedTuple):
     notes: list[str]
 
 
+async def _alias_target(adapter: JiraAdapter, name: str, target: str, source: str | None) -> Project:
+    try:
+        return await adapter.get_project(target)
+    except JbenchError as e:
+        if e.code == ExitCode.PERMISSION:
+            reason = "you cannot create issues there" if source else "permission denied"
+        elif e.code == ExitCode.NOT_FOUND:
+            reason = "project not found or not accessible"
+        else:
+            raise
+        raise JbenchError(e.code, "destination_invalid",
+                          f'alias "{name}" points to {target}, which is not available: {reason}') from e
+
+
 async def resolve_project(adapter: JiraAdapter, ref: str,
                           source: Literal["-p", "context"] | None = None,
-                          exact_key: bool = False) -> Resolved:
-    """A project key or its exact whole name (casefold + NFC, outer spaces ignored). A key always
-    wins (Jira's own precedence); a name is looked up only when no project has that key. The name
-    only ever travels as the project/search `query` parameter; equality is decided here.
+                          exact_key: bool = False,
+                          aliases: Mapping[str, str] = {}) -> Resolved:
+    """A project key, a configured alias, or an exact whole project name (casefold + NFC, outer
+    spaces ignored), in that order. A key always wins (Jira's own precedence); an alias or a name
+    is looked up only when no project has that key. The name only ever travels as the
+    project/search `query` parameter; equality is decided here.
+    `aliases` maps lower-case alias names to project keys; `exact_key` never consults them. An
+    alias whose name is also a project key is ignored, with a note.
     `source` marks a write destination: a different project named like the key is then noted, and
     name lookups list every project when Unicode folding could hide a twin from Jira's query.
     `exact_key`: the caller already holds a Jira key (board lane, create again): no name lookup."""
@@ -112,7 +130,13 @@ async def resolve_project(adapter: JiraAdapter, ref: str,
                          f"{sanitize(text)!r} — use {hint} {p.key} for that one"
                          for p in _named(await _all_projects(adapter, text), text)
                          if p.key != proj.key]
+            if not exact_key and (target := aliases.get(text.casefold())):
+                notes.append(f'project {proj.key} now exists; alias "{text.casefold()}" '
+                             f"(→ {target}) is ignored — remove it with "
+                             f"jbench alias --remove {text.casefold()}")
             return Resolved(proj, True, notes)
+    if not exact_key and (target := aliases.get(text.casefold())):
+        return Resolved(await _alias_target(adapter, text.casefold(), target, source), False, [])
     query = unicodedata.normalize("NFC", text)
     seen = await _all_projects(adapter, query)
     hits = _named(seen, text)
@@ -268,7 +292,8 @@ async def resolve(*, adapter: JiraAdapter, cfg: Config, ctx: AppContext, ui: Ui,
                   project: str | None, parent: str | None, type_name: str | None,
                   relevant: list[Project], recent: Sequence[str] = (),
                   project_is_key: bool = False) -> Destination:
-    found = (await resolve_project(adapter, project, "-p", exact_key=project_is_key)
+    found = (await resolve_project(adapter, project, "-p", exact_key=project_is_key,
+                                     aliases=cfg.projects.aliases)
              if project is not None else None)
     explicit_proj = found.project if found else None
     explicit = explicit_proj.key if explicit_proj else None
