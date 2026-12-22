@@ -53,6 +53,7 @@ class _Sent(NamedTuple):
     reopen: bool
     fields: FieldValues | None = None
     meta: FieldList | None = None
+    gen: int = 0  # the draft's identity (Board._draft_gen) when it was submitted
 
 
 def _wire(spec: FieldSpec, raw: str | list[str]) -> str:
@@ -488,6 +489,9 @@ class Board(VerticalScroll, can_focus=True):
         self.draft_fields: dict[str, FieldValues] = {}
         self.draft_meta: dict[str, FieldList] = {}
         self._fields_inflight: dict[str, str] = {}
+        # Draft identity per key: bumped when the user starts over on a key whose create is still
+        # in flight, so a late result can tell its own draft from a replacement.
+        self._draft_gen: dict[str, int] = {}
         self._info: Static | None = None
         self._editor: CaptureEditor | None = None
         self.run_line: Callable[[str], bool] = lambda line: False  # set by the app
@@ -713,7 +717,10 @@ class Board(VerticalScroll, can_focus=True):
         name = next((sanitize(la.project.name) for la in self._lanes if la.project.key == ref), ref)
         return f"NEW · Task in {ref}" + (f" {name}" if name != ref else "")
 
-    def _open(self, draft_key: str) -> None:
+    def _open(self, draft_key: str, resume: bool = False) -> None:
+        """`resume`: the automatic reopen of the same draft after a failed create (not a new one)."""
+        if not resume and any(sent.key == draft_key for sent in self._inflight.values()):
+            self._draft_gen[draft_key] = self._draft_gen.get(draft_key, 0) + 1
         kind, ref = draft_key.split(":", 1)
         lane_key = ref if kind == "lane" else (
             i.project.key if (i := self._issue_by_key(ref)) else ref.rsplit("-", 1)[0])
@@ -798,7 +805,7 @@ class Board(VerticalScroll, can_focus=True):
             return
         # The fields leave the draft with the line; a failed create puts them back.
         self._inflight[line] = _Sent(key, text, True, self.draft_fields.pop(key, None),
-                                     self.draft_meta.pop(key, None))
+                                     self.draft_meta.pop(key, None), self._draft_gen.get(key, 0))
         self.close_editor()
 
     def _command(self, key: str, text: str) -> list[str]:
@@ -826,25 +833,23 @@ class Board(VerticalScroll, can_focus=True):
                 del self.drafts[key]
         else:
             restores_text = reopen and error.code != ExitCode.UNKNOWN_OUTCOME
-            # The fields belong to the submitted draft only: they come back when that draft is
-            # still what the card holds (same text, or the text itself is being restored), never
-            # onto a newer draft. Losing them is recoverable (`tab`); misattaching them is not.
-            open_here = self._editor is not None and self._editor.draft_key == key
-            current = self._editor.value if open_here else self.drafts.get(key)
-            same = current == text or (current is None and restores_text and not open_here)
-            if same and key not in self.draft_fields and key not in self.draft_meta:
+            # The fields belong to the submitted draft only. If the user started over on this key
+            # since (the generation moved on), they are dropped, even when the new text is
+            # identical: losing them is recoverable (`tab`); misattaching them is not.
+            if (got.gen == self._draft_gen.get(key, 0)
+                    and key not in self.draft_fields and key not in self.draft_meta):
                 if got.fields is not None:
                     self.draft_fields[key] = got.fields
                 if got.meta is not None:
                     self.draft_meta[key] = got.meta
-                if open_here:
+                if self._editor is not None and self._editor.draft_key == key:
                     self._sync_info()
             if restores_text:
                 self.drafts.setdefault(key, text)
                 # Reopen only where the user already is: never pull focus out of the console,
                 # the filter or a hidden board (keystrokes would land in an invisible editor).
                 if self._editor is None and self.display and self.app.focused in (None, self):
-                    self._open(key)
+                    self._open(key, resume=True)
                 else:
                     kind, ref = key.split(":", 1)
                     self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "

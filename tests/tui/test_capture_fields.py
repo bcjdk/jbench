@@ -448,3 +448,36 @@ async def test_late_unknown_outcome_with_same_draft_restores_fields_quietly():
         assert editor(app) is None  # exit 10 never reopens
         assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
         assert board(app).draft_meta["lane:DEMO"].type == "Task"
+
+
+@pytest.mark.parametrize("close", [False, True])
+@pytest.mark.parametrize("make_error", [unknown, rejected])
+async def test_retyped_identical_text_is_a_new_draft_and_gets_no_fields(make_error, close):
+    """Same summary text is not the same draft: identity, not text, decides (round 2)."""
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        line = await submit_first(pilot, app)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press("ctrl+u", *"First")
+        if close:
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: editor(app) is None)
+        board(app).write_done(line, None, make_error())
+        await settle(pilot)
+        assert board(app).card_line("lane:DEMO") == ""
+        b = board(app)
+        assert b.draft_fields == {} and b.draft_meta == {}
+        assert b._command("lane:DEMO", "First") == ["add", "-p", "DEMO", "--", "First"]
+
+
+async def test_failure_reopen_of_the_same_draft_keeps_its_fields():
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        line = await submit_first(pilot, app)
+        board(app).write_done(line, None, rejected())
+        await wait_for(pilot, lambda: editor(app) is not None)
+        assert editor(app).value == "First"
+        assert board(app).card_line("lane:DEMO") == "Task · + Region"
+        assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
