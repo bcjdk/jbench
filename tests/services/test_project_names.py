@@ -473,7 +473,7 @@ async def test_open_list_context_accept_alias(monkeypatch):
     svc = WorkloadService(fake, None, {"front": "WEB"})
     await svc.list_issues(False, ["front"])
     assert "project in (WEB)" in [c[1] for c in fake.calls if c[0] == "search"][-1]
-    from jbench.executor import _list, _open
+    from jbench.executor import _list
     r = await _list(ListRequest(projects=["front"]), ctx, ScriptedUi(interactive=False))
     assert r.issues is not None
     monkeypatch.setattr("jbench.services.workload.open_url", fake_browser_noop)
@@ -483,3 +483,52 @@ async def test_open_list_context_accept_alias(monkeypatch):
 
 async def fake_browser_noop(url, env):
     return False
+
+
+# --- review fixes: shadow warning on list/open; alias target 403 on a write path ---------------
+SHADOW = ('project OPS now exists; alias "ops" (→ WEB) is ignored — '
+          'remove it with jbench alias --remove ops')
+
+
+async def test_alias_target_permission_on_write_path_keeps_create_wording():
+    fake, _ = aworld({"front": "WEB"})
+    real = fake.get_project
+
+    async def deny_web(key):  # the key FRONT is looked up first and is simply absent
+        if key == "WEB":
+            raise JbenchError(ExitCode.PERMISSION, "permission", "no")
+        return await real(key)
+    fake.get_project = deny_web
+    with pytest.raises(JbenchError) as e:
+        await resolve_project(fake, "front", "-p", aliases={"front": "WEB"})
+    assert e.value.code == ExitCode.PERMISSION
+    assert e.value.message == ('alias "front" points to WEB, which is not available: '
+                               'project WEB: you cannot create issues there')
+
+
+async def test_list_and_open_carry_the_shadow_warning():
+    fake, ctx = aworld({"ops": "WEB"})
+    from jbench.executor import _list
+    ui = ScriptedUi(interactive=False)
+    r = await _list(ListRequest(projects=["ops"]), ctx, ui)
+    assert r.warnings == [SHADOW]
+    r = await WorkloadService(fake, None, {"ops": "WEB"}).open("ops", "example.atlassian.net", {})
+    assert r.warnings == [SHADOW]
+
+
+def test_cli_list_and_open_show_shadow_warning_on_stderr_only(capsys, monkeypatch):
+    fake, _ = aworld({"ops": "WEB"})
+    cfg = CFG.model_copy(update={"projects": ProjectPrefs(aliases={"ops": "WEB"})})
+
+    def make():
+        c = AppContext.for_tests(fake, config=cfg)
+        c.working_context = None
+        return c
+    monkeypatch.setattr("jbench.services.workload.open_url", fake_browser_noop)
+    for argv in (["list", "-p", "ops", "--json"], ["open", "ops"]):
+        assert main(argv, make) == 0
+        cap = capsys.readouterr()
+        assert "alias" not in cap.out
+        assert f"warning: {SHADOW}" in cap.err
+    assert main(["list", "-p", "ops", "--json"], make) == 0
+    assert list(json.loads(capsys.readouterr().out)) == ["complete", "truncated", "issues"]

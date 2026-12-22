@@ -29,6 +29,7 @@ class ProjectList(BaseModel):
 class Opened(BaseModel):
     url: str
     launched: bool = True
+    warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
 
 
 class Check(BaseModel):

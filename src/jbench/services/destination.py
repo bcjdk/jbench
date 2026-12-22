@@ -88,16 +88,13 @@ class Resolved(NamedTuple):
 
 async def _alias_target(adapter: JiraAdapter, name: str, target: str, source: str | None) -> Project:
     try:
-        return await adapter.get_project(target)
+        return await (_validated(adapter, target, source) if source else adapter.get_project(target))
     except JbenchError as e:
-        if e.code == ExitCode.PERMISSION:
-            reason = "you cannot create issues there" if source else "permission denied"
-        elif e.code == ExitCode.NOT_FOUND:
-            reason = "project not found or not accessible"
-        else:
+        if e.code not in (ExitCode.PERMISSION, ExitCode.NOT_FOUND):
             raise
         raise JbenchError(e.code, "destination_invalid",
-                          f'alias "{name}" points to {target}, which is not available: {reason}') from e
+                          f'alias "{name}" points to {target}, which is not available: '
+                          f"{e.message}") from e
 
 
 async def resolve_project(adapter: JiraAdapter, ref: str,
