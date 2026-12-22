@@ -2,7 +2,7 @@
 import asyncio
 from collections.abc import Callable, Sequence
 
-from ..config import Config, alias_name_problem, update_config
+from ..config import Config, alias_name_problem, load_config, update_config
 from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..links import PROJECT_RE, sanitize
@@ -77,12 +77,25 @@ class PrefsService:
         new = await self._save(change)
         return self._result(new, notes, resolved.notes)
 
+    async def _on_disk(self) -> Config:
+        """The preferences as they are now (this context's copy may be stale). Falls back to the
+        context's copy when the file cannot be read or names another account: the locked update
+        that follows then refuses with the usual `config_changed`."""
+        running = self.ctx.require_config()
+        try:
+            disk = await asyncio.to_thread(load_config)
+        except JbenchError:
+            return running
+        if disk is None or (disk.cloud_id, disk.account_id) != (running.cloud_id, running.account_id):
+            return running
+        return disk
+
     async def unpin(self, req: UnpinRequest) -> ProjectPrefsResult:
-        cfg = self.ctx.require_config()
-        pins = cfg.projects.pins
-        stored = next((p for p in pins if p.casefold() == req.project.casefold()), None)
+        cfg = await self._on_disk()
+        target = next((p for p in cfg.projects.pins if p.casefold() == req.project.casefold()), None)
+        label = target or sanitize(req.project)
         warnings: list[str] = []
-        if stored is None:
+        if target is None:  # not stored under that text: it may be a name or an alias
             self._require_identity()
             try:
                 resolved = await self._resolve(await self.ctx.adapter(), req.project,
@@ -90,35 +103,40 @@ class PrefsService:
             except JbenchError as e:
                 if e.code != ExitCode.NOT_FOUND:
                     raise
-                return self._result(cfg, [f"{sanitize(req.project)} is not pinned"])
+                return self._result(cfg, [f"{label} is not pinned"])
             warnings = list(resolved.notes)
-            key = self._key(resolved.project, req.project)
-            stored = next((p for p in pins if p.casefold() == key.casefold()), None)
-            if stored is None:
-                return self._result(cfg, [f"{key} is not pinned"], warnings)
+            target = label = self._key(resolved.project, req.project)
+            if not any(p.casefold() == target.casefold() for p in cfg.projects.pins):
+                return self._result(cfg, [f"{label} is not pinned"], warnings)
+        notes: list[str] = []
 
-        def change(current: Config) -> Config:
-            rest = [p for p in current.projects.pins if p.casefold() != stored.casefold()]
+        def change(current: Config) -> Config:  # decided on the file as it is under the lock
+            rest = [p for p in current.projects.pins if p.casefold() != target.casefold()]
+            if len(rest) == len(current.projects.pins):
+                notes.append(f"{label} is not pinned")
+                return current
             return current.model_copy(update={"projects": current.projects.model_copy(
                 update={"pins": rest})})
         new = await self._save(change)
-        return self._result(new, warnings=warnings)
+        return self._result(new, notes, warnings)
 
     async def alias(self, req: AliasRequest) -> ProjectPrefsResult:
         cfg = self.ctx.require_config()
         prefs = cfg.projects
         if req.remove:
             name = (req.name or "").lower()
-            if not any(n.lower() == name for n in prefs.aliases):
-                return self._result(cfg, [f'no alias "{sanitize(name)}"'])
+            notes: list[str] = []
 
-            def remove(current: Config) -> Config:
+            def remove(current: Config) -> Config:  # decided on the file as it is under the lock
                 aliases = {n: k for n, k in current.projects.aliases.items()
                            if n.lower() != name}
+                if len(aliases) == len(current.projects.aliases):
+                    notes.append(f'no alias "{sanitize(name)}"')
+                    return current
                 return current.model_copy(update={"projects": current.projects.model_copy(
                     update={"aliases": aliases})})
             new = await self._save(remove)
-            return self._result(new)
+            return self._result(new, notes)
 
         if req.name is None:
             return self._result(cfg)

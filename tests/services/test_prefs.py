@@ -1,7 +1,13 @@
 """Task 3: pin / unpin / alias preferences, stored through update_config."""
 import pytest
 
-from jbench.config import ProjectPrefs, config_path, load_config, save_config
+from jbench.config import (
+    ProjectPrefs,
+    config_path,
+    load_config,
+    save_config,
+    update_config,
+)
 from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
@@ -277,3 +283,85 @@ async def test_config_changed_on_disk_is_exit_2():
     assert e.value.code == ExitCode.USAGE and e.value.category == "config_changed"
     assert e.value.message == ("the configuration changed on disk; nothing saved — "
                                "run the command again")
+
+
+# -- decisions use the preferences on disk now, not the context's cached copy (final review F2) --
+def out_of_band(ctx, **changes):
+    """Another process edits the preferences after this context loaded them."""
+    def change(current):
+        return current.model_copy(update={"projects": current.projects.model_copy(update=changes)})
+    assert update_config(ctx.require_config(), change) is not None
+
+
+async def test_alias_remove_sees_an_alias_added_since_the_context_loaded():
+    fake, ctx, svc = world()
+    out_of_band(ctx, aliases={"front": "WEB"})
+    assert ctx.require_config().projects.aliases == {}  # the stale copy
+    no_calls(fake)
+    r = await svc.alias(AliasRequest(name="front", remove=True))
+    assert r.aliases == {} and r.notes == []
+    assert load_config().projects.aliases == {}
+    assert ctx.require_config().projects.aliases == {}
+
+
+async def test_alias_remove_reports_the_aliases_actually_left():
+    fake, ctx, svc = world(aliases={"front": "WEB"})
+    out_of_band(ctx, aliases={"front": "WEB", "ops2": "OPS"})
+    no_calls(fake)
+    r = await svc.alias(AliasRequest(name="front", remove=True))
+    assert r.aliases == {"ops2": "OPS"} and load_config().projects.aliases == {"ops2": "OPS"}
+
+
+async def test_alias_remove_of_an_alias_deleted_since_is_not_present():
+    fake, ctx, svc = world(aliases={"front": "WEB"})
+    out_of_band(ctx, aliases={})
+    no_calls(fake)
+    r = await svc.alias(AliasRequest(name="front", remove=True))
+    assert r.aliases == {} and r.notes == ['no alias "front"']
+
+
+async def test_unpin_removes_a_pin_stored_since_the_context_loaded_without_jira():
+    fake, ctx, svc = world()
+    out_of_band(ctx, pins=["OPS"])
+    no_calls(fake)
+    r = await svc.unpin(UnpinRequest(project="ops"))
+    assert r.pins == [] and r.notes == [] and fake.calls == []
+    assert load_config().projects.pins == []
+    assert ctx.require_config().projects.pins == []
+
+
+async def test_unpin_by_name_removes_a_pin_stored_since_the_context_loaded():
+    fake, ctx, svc = world()
+    out_of_band(ctx, pins=["OPS", "WEB"])
+    r = await svc.unpin(UnpinRequest(project="Operations"))
+    assert r.pins == ["WEB"] and load_config().projects.pins == ["WEB"]
+    assert [c[0] for c in fake.calls]
+
+
+async def test_unpin_of_a_pin_removed_since_is_not_pinned():
+    _fake, ctx, svc = world(pins=["OPS"])
+    out_of_band(ctx, pins=[])
+    r = await svc.unpin(UnpinRequest(project="OPS"))
+    assert r.pins == [] and r.notes == ["OPS is not pinned"]
+
+
+async def test_unpin_decides_again_under_the_lock(monkeypatch):
+    """The pin vanishes between the first read and the locked update: still a clean no-op."""
+    _fake, ctx, svc = world(pins=["OPS"])
+    real = svc._on_disk
+
+    async def read_then_lose_the_pin():
+        cfg = await real()
+        out_of_band(ctx, pins=[])
+        return cfg
+    monkeypatch.setattr(svc, "_on_disk", read_then_lose_the_pin)
+    r = await svc.unpin(UnpinRequest(project="OPS"))
+    assert r.pins == [] and r.notes == ["OPS is not pinned"]
+    assert load_config().projects.pins == []
+
+
+async def test_unpin_reports_current_pins_when_nothing_matches():
+    fake, ctx, svc = world()
+    out_of_band(ctx, pins=["OPS"])
+    r = await svc.unpin(UnpinRequest(project="WEB"))
+    assert r.pins == ["OPS"] and r.notes == ["WEB is not pinned"]

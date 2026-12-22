@@ -187,7 +187,7 @@ def _write(cfg: Config) -> None:
 def update_config(running: Config, change: Callable[[Config], Config]) -> Config | None:
     """Apply `change` to the config file as it is on disk now (it may have been edited since
     `running` was loaded) and save it. Skipped (None) when the file is missing, invalid or
-    names another account than `running`. The whole load -> change -> write holds the
+    names another account than `running`. A `change` that returns its argument writes nothing. The whole load -> change -> write holds the
     exclusive config lock, so concurrent processes cannot overwrite each other's change."""
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -199,7 +199,8 @@ def update_config(running: Config, change: Callable[[Config], Config]) -> Config
         if current is None or (current.cloud_id, current.account_id) != (running.cloud_id, running.account_id):
             return None
         new = change(current)
-        _write(new)
+        if new is not current:  # unchanged: nothing to write
+            _write(new)
         return new
 
 
