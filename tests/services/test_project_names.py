@@ -473,7 +473,7 @@ async def test_open_list_context_accept_alias(monkeypatch):
     svc = WorkloadService(fake, None, {"front": "WEB"})
     await svc.list_issues(False, ["front"])
     assert "project in (WEB)" in [c[1] for c in fake.calls if c[0] == "search"][-1]
-    from jbench.executor import _list
+    from jbench.executor import _list, _open
     r = await _list(ListRequest(projects=["front"]), ctx, ScriptedUi(interactive=False))
     assert r.issues is not None
     monkeypatch.setattr("jbench.services.workload.open_url", fake_browser_noop)
