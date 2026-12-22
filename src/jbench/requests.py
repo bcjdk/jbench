@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from typing import ClassVar, Literal
 
 from pydantic import BaseModel, field_validator, model_validator
@@ -73,13 +74,14 @@ def _op(v: str | None) -> str | None:
     return op
 
 
-_FIELD_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+def _has_control(s: str) -> bool:  # same notion as links.sanitize (category Cc), minus \n \r \t
+    return any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in s)
 
 
 def _field_args(v: list[str]) -> list[str]:
     for a in v:
         name, eq, value = a.partition("=")
-        if not eq or not name.strip() or len(value) > 32768 or _FIELD_CONTROL.search(a):
+        if not eq or not name.strip() or len(value) > 32768 or _has_control(a):
             raise JbenchError(ExitCode.USAGE, "invalid_field_arg",
                               f"--field takes NAME=VALUE (value up to 32768 characters, no control "
                               f"characters): {sanitize(a[:60])!r}")

@@ -123,7 +123,7 @@ def test_offerable_includes_required_with_default():
     assert ids[:2] == ["description", "priority"]
 
 
-@pytest.mark.parametrize("bad", ["x", "=x", " =x", "a=b\x00", "a=b\x1b", "a=" + "x" * 32769])
+@pytest.mark.parametrize("bad", ["x", "=x", " =x", "a=b\x00", "a=b\x1b", "a=b\u009bc", "a=b\u0080", "a=b\u009f", "a=" + "x" * 32769])
 def test_request_validates_field_args(bad):
     for make in (lambda: AddRequest(summary="s", fields=[bad]),
                  lambda: SubRequest(parent="DEMO-1", summary="s", fields=[bad])):

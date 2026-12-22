@@ -664,3 +664,11 @@ async def test_sent_line_records_field_ids_not_values(w):
     w2 = W(w.log.path.parent / "n", fields={("DEMO", TASK.id): []})
     await w2.run(add())
     assert "fields" not in w2.lines()[0]
+
+
+async def test_c1_control_in_field_value_nothing_logged_or_sent(w):
+    w = w(fields={("DEMO", TASK.id): _opt_meta()})
+    with pytest.raises(JbenchError) as e:
+        add(fields=["description=a\u009bb", "duedate=2026-01-31"])
+    assert (e.value.code, e.value.category) == (ExitCode.USAGE, "invalid_field_arg")
+    assert not w.log.path.exists() and w.creates() == []
