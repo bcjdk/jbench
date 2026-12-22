@@ -110,6 +110,13 @@ class ContextInfo(BaseModel):
     warnings: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
 
 
+class ProjectPrefsResult(BaseModel):
+    pins: list[str]
+    aliases: dict[str, str]
+    notes: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
+    warnings: list[str] = Field(default=[], exclude=True)
+
+
 Result = (IssueDetail | IssueList | ProjectList | Opened | DoctorReport | LogLines
           | InitDone | HelpText | Message | WriteResult | TransitionResult | PendingList | Candidates
-          | ContextInfo)
+          | ContextInfo | ProjectPrefsResult)

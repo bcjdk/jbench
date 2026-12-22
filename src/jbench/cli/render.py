@@ -32,6 +32,7 @@ from ..results import (
     Opened,
     PendingList,
     ProjectList,
+    ProjectPrefsResult,
     Result,
     TransitionResult,
     WriteResult,
@@ -275,6 +276,10 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
             return "No working context"
         name = f" {sanitize(result.project_name)}" if result.project_name else ""
         return f"Working context: {sanitize(result.key)}{name}"
+    if isinstance(result, ProjectPrefsResult):
+        lines = [sanitize(p) for p in result.pins] or ["no pins"]
+        lines += [f"{sanitize(n)} → {sanitize(k)}" for n, k in result.aliases.items()] or ["no aliases"]
+        return "\n".join(lines)
     if isinstance(result, PendingList):
         return _human_pending(result)
     if isinstance(result, Candidates):
@@ -296,9 +301,12 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
 
 def render_warnings(result: Result) -> list[str]:
     """Warning lines for results that carry them outside their main output (stderr / console)."""
-    ws = (result.warnings
-          if isinstance(result, (IssueList, ProjectList, WriteResult, TransitionResult,
-                                 ContextInfo, Opened)) else [])
+    if isinstance(result, ProjectPrefsResult):
+        ws = [*result.notes, *result.warnings]
+    else:
+        ws = (result.warnings
+              if isinstance(result, (IssueList, ProjectList, WriteResult, TransitionResult,
+                                     ContextInfo, Opened)) else [])
     return [f"warning: {sanitize(w)}" for w in ws]
 
 

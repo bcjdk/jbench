@@ -216,6 +216,52 @@ class ContextRequest(CommandRequest):
         return self
 
 
+class PinRequest(CommandRequest):
+    needs = "config"  # the adapter is taken lazily, only when pinning
+    project: str | None = None  # None -> list
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+
+class UnpinRequest(CommandRequest):
+    needs = "config"  # local first: a stored pin is removed without any Jira call
+    project: str
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str) -> str:
+        from .services.destination import normalise_project
+        return normalise_project(v)
+
+
+class AliasRequest(CommandRequest):
+    needs = "config"  # local first: removal/list need no Jira call
+    name: str | None = None
+    project: str | None = None
+    remove: bool = False
+
+    @field_validator("project")
+    @classmethod
+    def _project(cls, v: str | None) -> str | None:
+        from .services.destination import normalise_project
+        return v if v is None else normalise_project(v)
+
+    @model_validator(mode="after")
+    def _shape(self) -> "AliasRequest":
+        if self.remove:
+            if self.name is None or self.project is not None:
+                raise JbenchError(ExitCode.USAGE, "usage",
+                                  "give --remove with an alias name, and no project")
+        elif (self.name is None) != (self.project is None):
+            raise JbenchError(ExitCode.USAGE, "usage",
+                              "give an alias name and a project, or --remove NAME, or nothing to list")
+        return self
+
+
 class RefreshRequest(CommandRequest):
     scope = "workspace"
 

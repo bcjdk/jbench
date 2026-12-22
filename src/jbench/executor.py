@@ -9,6 +9,7 @@ from .errors import ExitCode, JbenchError
 from .links import PROJECT_RE, sanitize
 from .requests import (
     AddRequest,
+    AliasRequest,
     CacheClearRequest,
     CommandRequest,
     ContextRequest,
@@ -21,12 +22,14 @@ from .requests import (
     LogPendingRequest,
     LogRequest,
     OpenRequest,
+    PinRequest,
     ProjectsRequest,
     ReconcileRequest,
     SearchRequest,
     ShowRequest,
     StatusRequest,
     SubRequest,
+    UnpinRequest,
     VersionRequest,
 )
 from .results import (
@@ -178,6 +181,16 @@ async def _logout(req: LogoutRequest, ctx: AppContext, ui: Ui) -> Result:
     return await logout(req, ctx, ui)
 
 
+async def _prefs(req: PinRequest | UnpinRequest | AliasRequest, ctx: AppContext, ui: Ui) -> Result:
+    from .services.prefs import PrefsService
+    svc = PrefsService(ctx)
+    if isinstance(req, PinRequest):
+        return await svc.pin(req)
+    if isinstance(req, UnpinRequest):
+        return await svc.unpin(req)
+    return await svc.alias(req)
+
+
 async def apply_context(req: ContextRequest, ctx: AppContext) -> ContextInfo:
     """Set, clear or show the session's working context (never written to config).
     Clearing needs no token; the adapter is taken only to validate or to name the project."""
@@ -240,4 +253,7 @@ def default_executor(ctx: AppContext) -> Executor:
     ex.register(SubRequest, _capture)
     ex.register(StatusRequest, _status)
     ex.register(ContextRequest, _context)
+    ex.register(PinRequest, _prefs)
+    ex.register(UnpinRequest, _prefs)
+    ex.register(AliasRequest, _prefs)
     return ex

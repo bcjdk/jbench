@@ -9,6 +9,7 @@ import click
 from ..errors import ExitCode, JbenchError
 from ..requests import (
     AddRequest,
+    AliasRequest,
     CacheClearRequest,
     CommandRequest,
     ContextRequest,
@@ -22,6 +23,7 @@ from ..requests import (
     LogRequest,
     ModeRequest,
     OpenRequest,
+    PinRequest,
     ProjectsRequest,
     QuitRequest,
     ReconcileRequest,
@@ -30,6 +32,7 @@ from ..requests import (
     ShowRequest,
     StatusRequest,
     SubRequest,
+    UnpinRequest,
     VersionRequest,
 )
 from ..results import HelpText
@@ -202,6 +205,32 @@ def context_(key, clear):
     --clear prints `unset JBENCH_CONTEXT`. Inside the workspace it changes
     the session only."""
     return ContextRequest(key=key, clear=clear)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("project", required=False)
+@common_options(read=True, csv=False)
+def pin(project):
+    """Pin a project so it comes first when choosing one (no PROJECT: list pins)."""
+    return PinRequest(project=project)
+
+
+@cli.command(context_settings={"help_option_names": []})
+@click.argument("project")
+@common_options(read=True, csv=False)
+def unpin(project):
+    """Unpin a project (a stored pin key works offline)."""
+    return UnpinRequest(project=project)
+
+
+@cli.command(name="alias", context_settings={"help_option_names": []})
+@click.argument("name", required=False)
+@click.argument("project", required=False)
+@click.option("--remove", is_flag=True, help="Remove an alias.")
+@common_options(read=True, csv=False)
+def alias_(name, project, remove):
+    """Give a project a short alias NAME for PROJECT (no arguments: list aliases)."""
+    return AliasRequest(name=name, project=project, remove=remove)
 
 
 @cli.command(name="open", context_settings={"help_option_names": []})
