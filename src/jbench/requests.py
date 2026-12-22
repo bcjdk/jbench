@@ -73,13 +73,28 @@ def _op(v: str | None) -> str | None:
     return op
 
 
+_FIELD_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _field_args(v: list[str]) -> list[str]:
+    for a in v:
+        name, eq, value = a.partition("=")
+        if not eq or not name.strip() or len(value) > 32768 or _FIELD_CONTROL.search(a):
+            raise JbenchError(ExitCode.USAGE, "invalid_field_arg",
+                              f"--field takes NAME=VALUE (value up to 32768 characters, no control "
+                              f"characters): {sanitize(a[:60])!r}")
+    return v
+
+
 class _CreateRequest(CommandRequest):
     needs = "write"
     summary: str
     type: str | None = None
     assignee: Literal["me", "default", "none"] = "me"
     new_despite_unknown: str | None = None
+    fields: list[str] = []
 
+    _v_fields = field_validator("fields")(_field_args)
     _v_summary = field_validator("summary")(_summary)
     _v_op = field_validator("new_despite_unknown")(_op)
 

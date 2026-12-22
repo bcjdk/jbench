@@ -14,6 +14,7 @@ from ..results import WriteResult
 from ..store import PendingOp
 from ..ui import Ui
 from .destination import Destination, create_fields, issue_types, resolve
+from .field_args import UnknownOption, parse_field_args, resolve_field_args
 from .fields import FieldSpec, serialize
 from .fields import classify as classify_fields
 
@@ -182,10 +183,22 @@ class CaptureService:
 
         proj, type_id = dest.project.key, dest.issuetype.id
         meta = await create_fields(adapter, ctx, proj, type_id)
+        args = parse_field_args(req.fields)
+        try:
+            given = resolve_field_args(args, meta)
+        except UnknownOption:  # an option added in Jira since the cache was filled: refetch once
+            meta = await create_fields(adapter, ctx, proj, type_id, refresh=True)
+            given = resolve_field_args(args, meta)
+        try:  # all validation happens here, before anything is asked, logged or sent
+            supplied = {sp.field_id: serialize(sp, raw) for sp, raw in given}
+        except ValueError as e:
+            raise JbenchError(ExitCode.USAGE, "invalid_field", str(e)) from None
         specs, unsupported = classify_fields(meta)
         if unsupported:
             raise _unsupported(proj, [f.name for f in unsupported])
-        extra = await self._ask(ui, proj, type_id, specs) if specs else {}
+        specs = [sp for sp in specs if sp.field_id not in supplied]
+        extra = {**supplied, **(await self._ask(ui, proj, type_id, specs) if specs else {})}
+        field_ids = ",".join(sorted(supplied))
 
         mode = req.assignee
         marker = cfg.capabilities.get("create_properties") is not False
@@ -202,7 +215,8 @@ class CaptureService:
                 fields["assignee"] = None
             op = new_op_id()
             try:
-                issue_id, key = await self._send(op, gen, dest, req.summary, mode, fields, marker)
+                issue_id, key = await self._send(op, gen, dest, req.summary, mode, fields, marker,
+                                                 field_ids)
             except JbenchError as e:
                 errs = e.extra.get("field_errors") or {}
                 if e.code != ExitCode.REJECTED or not errs:
@@ -291,7 +305,7 @@ class CaptureService:
             await asyncio.to_thread(update_config, cfg, change)
 
     async def _send(self, op: str, gen: int, dest: Destination, summary: str, mode: str,
-                    fields: dict, marker: bool) -> tuple[str, str]:
+                    fields: dict, marker: bool, field_ids: str = "") -> tuple[str, str]:
         """Lock held only from `sent` to the outcome line; no prompts in here."""
         ctx = self.ctx
         async with ctx.write_lock:
@@ -305,7 +319,8 @@ class CaptureService:
             log = await asyncio.to_thread(ctx.actionlog)
             try:
                 await _append(log, op, "sent", project=dest.project.key, type=dest.issuetype.name,
-                              parent=dest.parent_key, assignee=mode, summary=summary)
+                              parent=dest.parent_key, assignee=mode, summary=summary,
+                              **({"fields": field_ids} if field_ids else {}))
             except asyncio.CancelledError:  # the line landed, the POST never started
                 await _append(log, op, "rejected", reason="not_sent")
                 raise

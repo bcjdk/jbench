@@ -303,3 +303,19 @@ def test_add_confirmed_log_failure_exits_12_with_key(capsys, monkeypatch):
     assert json.loads(out.out)["key"] == "DEMO-6"
     assert "created DEMO-6; the action log could not be updated" in out.err
     assert len([c for c in f.calls if c[0] == "create_issue"]) == 1
+
+
+def test_cli_add_field_repeatable(capsys):
+    from jbench.models import AllowedValue, FieldMeta
+    from tests.services.test_destination import SUB, TASK
+    meta = [FieldMeta(field_id="description", name="Description", required=False, has_default=False,
+                      schema_type="string"),
+            FieldMeta(field_id="priority", name="Priority", required=False, has_default=False,
+                      schema_type="priority", allowed_values=[AllowedValue(id="1", name="High")])]
+    f = fake(fields={("DEMO", TASK.id): meta})
+    code = main(["add", "-p", "DEMO", "--field", "Description=x", "--field", "Priority=High", "X"], mkctx(f))
+    assert code == 0
+    c = next(c for c in f.calls if c[0] == "create_issue")
+    assert c[1]["priority"] == {"id": "1"} and c[1]["description"]["type"] == "doc"
+    f2 = fake(fields={("DEMO", SUB.id): meta})
+    assert main(["sub", "demo-5", "--field", "Priority=id:1", "Y"], mkctx(f2)) == 0

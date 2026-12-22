@@ -146,6 +146,8 @@ def projects_(all_):
 
 
 def _create_options(f):
+    f = click.option("--field", "fields", multiple=True, metavar="NAME=VALUE",
+                     help="Set a field (repeatable): a field name or id; options by name or id:<id>.")(f)
     f = click.option("--new-despite-unknown", metavar="OP",
                      help="Create even though operation OP (same task) has an unknown outcome.")(f)
     f = click.option("--assignee", type=click.Choice(["me", "default", "none"]), default="me",
@@ -158,10 +160,10 @@ def _create_options(f):
 @_create_options
 @click.argument("summary")
 @common_options(read=True, csv=False)
-def add(project, type_, assignee, new_despite_unknown, summary):
+def add(project, type_, assignee, new_despite_unknown, fields, summary):
     """Create a task."""
     return AddRequest(summary=summary, project=project, type=type_, assignee=assignee,
-                      new_despite_unknown=new_despite_unknown)
+                      new_despite_unknown=new_despite_unknown, fields=list(fields))
 
 
 @cli.command(name="sub", context_settings={"help_option_names": []})
@@ -169,10 +171,10 @@ def add(project, type_, assignee, new_despite_unknown, summary):
 @click.argument("parent")
 @click.argument("summary")
 @common_options(read=True, csv=False)
-def sub_(type_, assignee, new_despite_unknown, parent, summary):
+def sub_(type_, assignee, new_despite_unknown, fields, parent, summary):
     """Create a sub-task of PARENT (or a child of an epic)."""
     return SubRequest(parent=parent, summary=summary, type=type_, assignee=assignee,
-                      new_despite_unknown=new_despite_unknown)
+                      new_despite_unknown=new_despite_unknown, fields=list(fields))
 
 
 @cli.command(context_settings={"help_option_names": []})
