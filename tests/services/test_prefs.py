@@ -365,3 +365,34 @@ async def test_unpin_reports_current_pins_when_nothing_matches():
     out_of_band(ctx, pins=["OPS"])
     r = await svc.unpin(UnpinRequest(project="WEB"))
     assert r.pins == ["OPS"] and r.notes == ["WEB is not pinned"]
+
+
+# -- every "is not pinned" is decided under the lock (residual round F2) ------------------
+async def test_unpin_removes_a_pin_written_during_jira_resolution(monkeypatch):
+    fake, ctx, svc = world()
+    real = fake.get_project
+
+    async def get_project(key):
+        out = await real(key)
+        out_of_band(ctx, pins=["WEB"])  # another process pins WEB while Jira is being asked
+        return out
+    monkeypatch.setattr(fake, "get_project", get_project)
+    r = await svc.unpin(UnpinRequest(project="WEB"))
+    assert r.pins == [] and r.notes == []
+    assert load_config().projects.pins == [] and ctx.require_config().projects.pins == []
+
+
+async def test_unpin_with_a_missing_config_is_config_changed():
+    _fake, _ctx, svc = world()
+    config_path().unlink()
+    with pytest.raises(JbenchError) as e:
+        await svc.unpin(UnpinRequest(project="WEB"))
+    assert e.value.code == ExitCode.USAGE and e.value.category == "config_changed"
+
+
+async def test_unpin_of_an_unknown_project_with_nothing_pinned_is_a_note():
+    _fake, _ctx, svc = world()
+    before = config_path().read_bytes()
+    r = await svc.unpin(UnpinRequest(project="NOPE"))
+    assert r.pins == [] and r.notes == ["NOPE is not pinned"]
+    assert config_path().read_bytes() == before

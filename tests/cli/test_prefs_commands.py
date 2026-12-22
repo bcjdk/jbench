@@ -196,3 +196,18 @@ def test_new_commands_have_help(capsys):
     for name in ("pin", "unpin", "alias"):
         assert main(["help", name]) == 0
         assert "Usage:" in capsys.readouterr().out
+
+
+def test_unpin_with_a_missing_config_exits_2(capsys):
+    _fake, make_ctx = world(pins=["OPS"])
+    ctx = make_ctx()
+    config_path().unlink()
+    assert main(["unpin", "WEB"], lambda: ctx) == 2
+    assert "configuration changed on disk" in capsys.readouterr().err
+
+
+def test_unpin_unknown_project_nothing_pinned_exits_0(capsys):
+    _fake, make_ctx = world()
+    assert main(["unpin", "NOPE"], make_ctx) == 0
+    cap = capsys.readouterr()
+    assert "NOPE is not pinned" in cap.err + cap.out

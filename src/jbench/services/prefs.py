@@ -103,11 +103,11 @@ class PrefsService:
             except JbenchError as e:
                 if e.code != ExitCode.NOT_FOUND:
                     raise
-                return self._result(cfg, [f"{label} is not pinned"])
-            warnings = list(resolved.notes)
-            target = label = self._key(resolved.project, req.project)
-            if not any(p.casefold() == target.casefold() for p in cfg.projects.pins):
-                return self._result(cfg, [f"{label} is not pinned"], warnings)
+                target = req.project  # no key to compare beyond what was typed
+            else:
+                warnings = list(resolved.notes)
+                target = label = self._key(resolved.project, req.project)
+        # Whether it is pinned is decided below, on the file as it is under the lock.
         notes: list[str] = []
 
         def change(current: Config) -> Config:  # decided on the file as it is under the lock
