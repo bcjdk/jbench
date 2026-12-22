@@ -492,6 +492,9 @@ async def lose_first(pilot, app, fake, store, outcome="lost_after_create"):
     await add_field(pilot, app, "Region", set_region)
     await pilot.press("enter")
     await wait_for(pilot, lambda: [p.state for p in store.pending()] == ["unknown"])
+    # The store turns `unknown` inside the create; the board restores the fields only when
+    # the console reports the finished command, which can come later on a slow runner.
+    await wait_for(pilot, lambda: "lane:DEMO" in board(app).draft_fields)
     await settle(pilot)
     assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
 
@@ -524,6 +527,7 @@ async def test_reconcile_by_marker_clears_the_draft_fields(monkeypatch):
         await select_pending(pilot, app)
         await pilot.press("r")
         await wait_for(pilot, lambda: store.pending() == [])
+        await wait_for(pilot, lambda: not board(app)._inflight)  # the board saw the outcome
         await settle(pilot)
         b = board(app)
         assert b.draft_fields == {} and b.draft_meta == {} and b.drafts == {}
@@ -541,6 +545,7 @@ async def test_create_again_clears_the_draft_fields(monkeypatch):
         await wait_for(pilot, lambda: len(app.screen_stack) > 1)
         await pilot.press("enter")
         await wait_for(pilot, lambda: len(creates(fake)) == 2 and store.pending() == [])
+        await wait_for(pilot, lambda: not board(app)._inflight)  # the board saw the outcome
         await settle(pilot)
         b = board(app)
         assert b.draft_fields == {} and b.draft_meta == {} and b.drafts == {}
