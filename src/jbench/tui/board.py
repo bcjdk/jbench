@@ -763,8 +763,9 @@ class Board(VerticalScroll, can_focus=True):
         ed.styles.width = width
         if (info := self._info) is not None and info.is_attached:
             ed.styles.height, ed.styles.padding = 4, (0, 2, 1, 2)
-            info.styles.offset, info.styles.width = (1, y + 2), max(width - 2, 1)
-            info.update(Text(fit(self.card_line(ed.draft_key), max(width - 4, 1)).rstrip()))
+            # inside the border (1) and padding (2), where the summary text starts
+            info.styles.offset, info.styles.width = (3, y + 2), max(width - 6, 1)
+            info.update(Text(fit(self.card_line(ed.draft_key), max(width - 6, 1)).rstrip()))
         else:
             ed.styles.height, ed.styles.padding = 3, (0, 2)
         if reveal:  # only on open: a store update must not fight the user's scrolling

@@ -181,7 +181,7 @@ async def test_picker_pinned_then_recent_then_relevant():
     assert p.count("OPS") == 1
 
 
-async def test_picker_without_pins_unchanged_order():
+async def test_picker_without_pins_recent_then_relevant():
     fake, conf, ctx = world()
     ui = ScriptedUi(choices=[1])
     d = await go(fake, conf, ctx, ui, relevant=[DEMO, OPS], recent=["WEB"])

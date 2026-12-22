@@ -361,7 +361,7 @@ async def test_unpin_decides_again_under_the_lock(monkeypatch):
 
 
 async def test_unpin_reports_current_pins_when_nothing_matches():
-    fake, ctx, svc = world()
+    _fake, ctx, svc = world()
     out_of_band(ctx, pins=["OPS"])
     r = await svc.unpin(UnpinRequest(project="WEB"))
     assert r.pins == ["OPS"] and r.notes == ["WEB is not pinned"]

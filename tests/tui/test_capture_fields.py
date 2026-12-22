@@ -568,3 +568,22 @@ async def test_newer_draft_keeps_its_fields_when_reconcile_completes(monkeypatch
         b = board(app)
         assert b.draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
         assert b.draft_meta["lane:DEMO"].type == "Task" and editor(app).value == "Second"
+
+
+@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+async def test_fields_row_lines_up_with_the_summary_text(size):
+    app, _ctx, _fake, _ = make()
+    async with app.run_test(size=size) as pilot:
+        await settle(pilot)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"Aligned")
+        await add_field(pilot, app, "Region", set_region)
+        await settle(pilot)
+        info = board(app)._info
+        assert info is not None and info.is_attached
+        assert board(app).card_line("lane:DEMO") == "Task · + Region"
+        assert info.content_region.x == editor(app).content_region.x
+        rows = [strip.text for strip in app.screen._compositor.render_strips()]
+        line = next(r for r in rows if "Task · + Region" in r)
+        text = next(r for r in rows if "Aligned" in r)
+        assert line.index("Task") == text.index("Aligned")
