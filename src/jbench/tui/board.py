@@ -492,8 +492,6 @@ class Board(VerticalScroll, can_focus=True):
         # Draft identity per key: bumped when the user starts over on a key whose create is still
         # in flight, so a late result can tell its own draft from a replacement.
         self._draft_gen: dict[str, int] = {}
-        # key -> the draft generation whose fields an unresolved (unknown) create left on the key
-        self._op_gen: dict[str, int] = {}
         self._info: Static | None = None
         self._editor: CaptureEditor | None = None
         self.run_line: Callable[[str], bool] = lambda line: False  # set by the app
@@ -721,15 +719,8 @@ class Board(VerticalScroll, can_focus=True):
 
     def _open(self, draft_key: str, resume: bool = False) -> None:
         """`resume`: the automatic reopen of the same draft after a failed create (not a new one)."""
-        if not resume:
-            stale = self._op_gen.get(draft_key) == self._draft_gen.get(draft_key, 0) \
-                and draft_key in self._op_gen
-            if stale:  # an unresolved create's fields: they stay with it, never with a new draft
-                del self._op_gen[draft_key]
-                self.draft_fields.pop(draft_key, None)
-                self.draft_meta.pop(draft_key, None)
-            if stale or any(sent.key == draft_key for sent in self._inflight.values()):
-                self._draft_gen[draft_key] = self._draft_gen.get(draft_key, 0) + 1
+        if not resume and any(sent.key == draft_key for sent in self._inflight.values()):
+            self._draft_gen[draft_key] = self._draft_gen.get(draft_key, 0) + 1
         kind, ref = draft_key.split(":", 1)
         lane_key = ref if kind == "lane" else (
             i.project.key if (i := self._issue_by_key(ref)) else ref.rsplit("-", 1)[0])
@@ -841,13 +832,6 @@ class Board(VerticalScroll, can_focus=True):
         if created:
             if self.drafts.get(key) == text:  # never drop text edited since the submit
                 del self.drafts[key]
-            if got.gen == self._draft_gen.get(key, 0) and not reopen:
-                # a reconcile settled the operation whose draft is still the key's draft
-                self.draft_fields.pop(key, None)
-                self.draft_meta.pop(key, None)
-                self._op_gen.pop(key, None)
-                if self._editor is not None and self._editor.draft_key == key:
-                    self._sync_info()
         else:
             restores_text = reopen and error.code != ExitCode.UNKNOWN_OUTCOME
             # The fields belong to the submitted draft only. If the user started over on this key
@@ -859,8 +843,6 @@ class Board(VerticalScroll, can_focus=True):
                     self.draft_fields[key] = got.fields
                 if got.meta is not None:
                     self.draft_meta[key] = got.meta
-                if error.code == ExitCode.UNKNOWN_OUTCOME:
-                    self._op_gen[key] = got.gen
                 if self._editor is not None and self._editor.draft_key == key:
                     self._sync_info()
             if restores_text:
@@ -1040,9 +1022,13 @@ class Board(VerticalScroll, can_focus=True):
         if p.state in ("unknown", "acked"):
             line = shlex.join(["reconcile", p.op])
             if self.run_line(line):
-                # The operation's draft is the key's draft only while no newer draft started
-                # (opening the editor on an unresolved create starts one): -1 matches nothing.
-                self._inflight[line] = _Sent(key, p.summary, False, gen=self._op_gen.get(key, -1))
+                # Like a submit: the fields travel with the operation, so a confirmed or recreated
+                # create settles them with its summary; an unresolved one puts them back.
+                self._inflight[line] = _Sent(key, p.summary, False, self.draft_fields.pop(key, None),
+                                             self.draft_meta.pop(key, None),
+                                             self._draft_gen.get(key, 0))
+                if self._editor is not None and self._editor.draft_key == key:
+                    self._sync_info()
             else:
                 self.notify(BUSY_NOTE, severity="warning")
         elif p.state == "sent":

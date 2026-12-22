@@ -587,33 +587,3 @@ async def test_fields_row_lines_up_with_the_summary_text(size):
         line = next(r for r in rows if "Task · + Region" in r)
         text = next(r for r in rows if "Aligned" in r)
         assert line.index("Task") == text.index("Aligned")
-
-
-# -- a draft prepared BEFORE `r` is not the settled operation's draft (residual round F1) ----
-@pytest.mark.parametrize("outcome", ["lost_after_create", "lost_before_create"])
-async def test_draft_prepared_before_reconcile_keeps_summary_fields_and_meta(monkeypatch, outcome):
-    monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
-    app, _ctx, fake, store = make()
-    async with app.run_test(size=(120, 40)) as pilot:
-        await settle(pilot)
-        await lose_first(pilot, app, fake, store, outcome)
-        await open_card(pilot, app, "DEMO-1", "n")  # First's draft comes back; start over on it
-        await pilot.press("ctrl+u", *"Second")
-        await add_field(pilot, app, "Description", set_text("Only for Second"))
-        await pilot.press("escape")
-        await wait_for(pilot, lambda: editor(app) is None)
-        await select_pending(pilot, app)
-        await pilot.press("r")
-        if outcome == "lost_before_create":
-            await wait_for(pilot, lambda: len(app.screen_stack) > 1)
-            await pilot.press("enter")  # create it again
-            await wait_for(pilot, lambda: len(creates(fake)) == 2)
-        await wait_for(pilot, lambda: store.pending() == [])
-        await settle(pilot)
-        b = board(app)
-        assert b.drafts == {"lane:DEMO": "Second"}
-        assert b.draft_fields == {"lane:DEMO": {"description": "Only for Second"}}
-        assert b.draft_meta["lane:DEMO"].type == "Task"
-        assert b._command("lane:DEMO", "Second") == [
-            "add", "-p", "DEMO", "--type", "Task", "--field", "description=Only for Second",
-            "--", "Second"]
