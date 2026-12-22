@@ -137,8 +137,6 @@ cancelled re-offered picker; unknown → exit 10.
 - `tests/tui/test_board_model.py:257–258` uses statuses "Observed"/"Closed" outside
   the global synthetic example list (synthetic, not a privacy issue; the plan itself
   uses Closed).
-- `tests/services/test_transition_reconcile.py:131–146` uses `mkdtemp()` directories
-  that are not cleaned up (use `tmp_path`).
 - Slice-3 carry-over still open for 4b/4c: at 80×24 the pending-create card hint is
   truncated (status-mark readability at 80×24 is tested); show the assignee's display
   name in the "not on your board" note; optional fields at capture (D2) with a CLI
@@ -176,7 +174,9 @@ cancelled re-offered picker; unknown → exit 10.
   V10, V13, V27–V30 still await the same kind of approved live check. V09 and V26
   are `verified-live` only for what the register records (V09: creates with
   `properties` succeeded; V26: issue types and fields were read, required-field
-  prompts were not exercised).
+  prompts were not exercised). Still open for V09: how Jira Cloud rejects an unsupported
+  `properties` payload on create (`errors["properties"]` vs `errorMessages`; FakeJira
+  assumes `errors["properties"]`), carried from the slice-3 entry conditions.
 - **README screenshots:** regenerate when the default board look or a shown screen
   changes (see above); the demo workflow in `scripts/demo_workspace.py` already has
   Start/Close/Back to To Do for `s`.
