@@ -342,9 +342,11 @@ class CaptureService:
                               parent=dest.parent_key, assignee=mode, summary=summary,
                               **({"fields": field_ids} if field_ids else {}))
             except asyncio.CancelledError:  # the line landed, the POST never started
-                report.sent(op)
-                await _append(log, op, "rejected", reason="not_sent")
-                report.rejected(op)
+                try:  # nothing reached Jira: no attempt, unless the log cannot say so
+                    await _append(log, op, "rejected", reason="not_sent")
+                except BaseException:
+                    report.sent(op)
+                    raise
                 raise
             report.sent(op)
             ctx.sent_ops.append(op)
@@ -365,15 +367,11 @@ class CaptureService:
                     reason = _reject_reason(e) or reason
                 if state == "unknown":
                     _pending(ctx, op, dest, summary, "unknown", message="outcome unknown")
-                try:
-                    await outcome(state, reason=reason)
-                except BaseException:  # the log still says `sent`: that is an unknown outcome
-                    report.unknown(op)
-                    raise
+                # Jira's answer is a fact even if the log line for it cannot be written
+                (report.unknown if state == "unknown" else report.rejected)(op)
+                await outcome(state, reason=reason)
                 if state == "unknown":
-                    report.unknown(op)
                     raise _unknown(op) from None
-                report.rejected(op)
                 if ctx.store is not None:
                     ctx.store.drop_pending(op)
                 rejections.append(e)

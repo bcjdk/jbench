@@ -323,3 +323,83 @@ async def test_error_json_has_no_report_keys(w, rep):
     body = json.loads(render_error(e, True))["error"]
     assert set(body) == {"code", "category", "message", "op"}
     assert set(e.extra) == {"op"}
+
+
+# ---- fix round 1 ----
+
+async def test_rejection_stays_rejected_when_its_journal_line_fails(w, rep):
+    w = w()
+    w.fake.fail_next("create_issue", JbenchError(ExitCode.PERMISSION, "permission_denied", "no"))
+    _fail_append_on(w.log, "rejected")
+    e = await w.fail(add())
+    assert e.code == ExitCode.UNKNOWN_OUTCOME  # public behaviour unchanged
+    c = rep.create
+    assert (c.kind, c.op, c.failure) == ("not_created", None, "other")
+    assert list(c.attempts.values()) == ["rejected"]
+
+
+def _gate_sent_append(log):
+    """Hold the *next* `sent` line until released, so a cancel lands while it is journaled."""
+    import threading
+    gate, entered = threading.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    orig = log.append
+
+    def slow_append(op, action, state, **kw):
+        if state == "sent":
+            loop.call_soon_threadsafe(entered.set)
+            gate.wait(5)
+        orig(op, action, state, **kw)
+
+    log.append = slow_append
+    return gate, entered
+
+
+async def test_cancel_while_journaling_sent_is_not_created(w, rep):
+    w = w()
+    gate, entered = _gate_sent_append(w.log)
+    task = asyncio.create_task(w.run(add()))
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0.01)
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert w.states() == ["sent", "rejected"] and w.creates() == []
+    c = rep.create
+    assert (c.kind, c.attempts, c.failure) == ("not_created", {}, "cancelled")
+
+
+async def test_reconcile_again_cancelled_while_journaling_sent_is_not_sent(r, rep):
+    r = r()
+    r.sent()
+    gate, entered = _gate_sent_append(r.log)
+    task = asyncio.create_task(rec.run(OP_X, r.ctx, ScriptedUi(choices=[0])))
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0.01)
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert r.creates() == []
+    assert rep.reconcile.kind == "again_not_sent"
+    assert [(o.op, o.state) for o in r.log.unresolved() if o.op == OP_X] == [(OP_X, "unknown")]
+
+
+@pytest.mark.parametrize("how", ["created", "rejected", "uncertain"])
+async def test_reconcile_again_abandon_log_failure_has_no_kind(r, rep, how):
+    from tests.services.test_capture import _fail_append_on
+    r = r()
+    r.sent()
+    if how == "rejected":
+        r.fake.fail_next("create_issue", JbenchError(ExitCode.PERMISSION, "permission_denied", "no"))
+    elif how == "uncertain":
+        r.fake.create_outcome = "lost_after_create"
+    _fail_append_on(r.log, "abandoned")
+    try:
+        await rec.run(OP_X, r.ctx, ScriptedUi(choices=[0]))
+    except JbenchError:
+        pass
+    assert len(r.creates()) == 1
+    assert [o.op for o in r.log.unresolved() if o.op == OP_X] == [OP_X]
+    assert (rep.reconcile.kind, rep.reconcile.new_op, rep.reconcile.new_key) == (None, None, None)

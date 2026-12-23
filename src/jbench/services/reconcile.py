@@ -220,7 +220,6 @@ async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) ->
         res = await CaptureService(ctx).create(req, ui)
     finally:
         REPORT.reset(token)
-        _mark_again(child)
         if len(ctx.sent_ops) > sent_before:
             log = await asyncio.to_thread(ctx.actionlog)
             try:
@@ -229,6 +228,8 @@ async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) ->
                     ctx.store.drop_pending(op.op)
             except OSError:  # the old op stays unresolved; never lose the new create's result
                 warning = f"could not mark {op.op} as abandoned in the action log"
+        if warning is None:  # an unresolved A keeps its snapshot: no positive kind then
+            _mark_again(child)
     if warning:
         res.warnings.append(warning)
     return res
