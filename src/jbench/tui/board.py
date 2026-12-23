@@ -19,8 +19,17 @@ from textual.timer import Timer
 from textual.widgets import Input, Static
 
 from jbench.errors import JbenchError
-from jbench.links import ISSUE_RE, PROJECT_RE, click_style, fit, is_ref, sanitize
+from jbench.links import (
+    ISSUE_RE,
+    PROJECT_RE,
+    click_style,
+    fit,
+    is_ref,
+    sanitize,
+    visible,
+)
 from jbench.models import Issue
+from jbench.outcome import ReconcileReport
 from jbench.results import FieldList, WriteResult
 from jbench.services.fields import FieldSpec
 from jbench.store import BoardStore, PendingOp, StatusMark
@@ -493,6 +502,8 @@ class Board(VerticalScroll, can_focus=True):
         # `_kept`: snapshots of creates whose outcome is uncertain, by operation id.
         self._submitted: dict[int, tuple[Execution, Snapshot]] = {}
         self._kept: dict[str, Snapshot] = {}
+        self._dismissed: set[str] = set()  # `?` cards hidden with `x` (op ids)
+        self._early: dict[str, ReconcileReport] = {}  # reconcile results that beat the outcome
         self._removals: list[AwaitRemove] = []  # a closed editor leaves the DOM a moment later
         # `tab` (slice 4b): optional fields added to a draft (field id -> raw value as the form
         # gives it, option ids), the FieldList they were picked from, and `fields` lines in flight.
@@ -830,17 +841,82 @@ class Board(VerticalScroll, can_focus=True):
                     or (self._editor is not None and self._editor.draft_key == key))
 
     def _returned(self, snapshot: Snapshot, ops: tuple[str, ...]) -> None:
-        """A not-created submission whose card is no longer empty. (Task 4 replaces the body.)"""
-        self._console_note(f"returned: {snapshot.summary}")
+        """A not-created submission whose card is no longer empty: shown in the console."""
+        self._note("not restored — this card has a newer draft", snapshot, ops)
 
     def _settle_uncertain(self, op: str, snapshot: Snapshot) -> None:
+        """An unknown outcome: keep the snapshot, unless a reconcile already settled `op` (its
+        buffered result is consumed here, once). A card dismissed meanwhile gets its note now."""
+        keep = True
+        if (early := self._early.pop(op, None)) is not None:
+            keep = self._apply_reconcile(op, early, snapshot)
+        if not keep:
+            return
         self._kept[op] = snapshot
+        if op in self._dismissed:
+            self._note("what you entered", snapshot, (op,))
 
-    def _console_note(self, text: str) -> None:
+    def _note(self, title: str, snap: Snapshot, ops: tuple[str, ...]) -> None:
+        """What the user entered, in the console scrollback only (never history, log or cache).
+        Plain `Text`; control and bidi characters shown escaped. Not gated by `echo_commands`."""
+        escaped = False
+
+        def v(text: str) -> str:
+            nonlocal escaped
+            out, hit = visible(text)
+            escaped = escaped or hit
+            return out
+
+        head = f"{title} — {snap.where}" + (f" · {snap.type}" if snap.type else "")
+        if ops:
+            head += " · op " + ", ".join(ops)
+        lines = [v(head), v(f"summary: {snap.summary}")]
+        specs = {f.field_id: f for f in snap.meta.fields} if snap.meta is not None else {}
+        order = {fid: n for n, fid in enumerate(specs)}
+        for fid in sorted(snap.fields, key=lambda f: order.get(f, len(order))):
+            raw = snap.fields[fid]
+            values = [raw] if isinstance(raw, str) else list(raw)
+            spec = specs.get(fid)
+            if spec is not None and spec.kind in ("option", "multi_option"):
+                names = {o.id: o.name for o in spec.options}
+                values = [names.get(x, x) for x in values]
+            lines.append(v(f"{spec.name if spec is not None else fid}: {', '.join(values)}"))
+        if escaped:
+            lines.append("(control characters shown escaped)")
         try:
-            self.app.query_one("#console").log_line(Text(text))
+            self.app.query_one("#console").log_line(Text("\n".join(lines)))
         except NoMatches:
             pass
+
+    def _apply_reconcile(self, op: str, rep: ReconcileReport, snap: Snapshot) -> bool:
+        """The design's reconcile table for one snapshot; True: keep it. Notes name the operation(s)."""
+        kind = rep.kind
+        if kind in (None, "unresolved", "again_not_sent"):
+            return True
+        if kind == "again_created":
+            self._note(f"not carried over automatically to {rep.new_key}", snap, (op,))
+        elif kind == "again_uncertain":
+            self._note(f"not carried over automatically (replacement {rep.new_op}: outcome unknown)",
+                       snap, (op, rep.new_op) if rep.new_op else (op,))
+        elif kind == "again_rejected":
+            self._note("the replacement was rejected; nothing was created by that attempt — "
+                       "what you entered", snap, (op,))
+        elif kind == "already_failed":
+            self._note("what you entered", snap, (op,))
+        return False  # found, already_created: nothing to show
+
+    def _on_reconcile(self, rep: ReconcileReport) -> None:
+        """A finished reconcile of `rep.op` (typed or board): settle its kept snapshot, or, while
+        the create that made it has not been delivered yet, remember the result for then."""
+        op = rep.op
+        if (snap := self._kept.get(op)) is not None:
+            if not self._apply_reconcile(op, rep, snap):
+                del self._kept[op]
+        elif any(op in ex.report.create.attempts for ex, _ in self._submitted.values()
+                 if ex.report.create is not None):
+            old = self._early.get(op)
+            if old is None or old.kind in (None, "unresolved", "again_not_sent"):
+                self._early[op] = rep  # a buffered drop is final; a keep is replaceable
 
     def _command(self, key: str, text: str) -> list[str]:
         """The console line for a draft: today's `add`/`sub` unless `tab` resolved a FieldList."""
@@ -859,9 +935,13 @@ class Board(VerticalScroll, can_focus=True):
                    error: JbenchError | None) -> None:
         """Console callback for every finished add/sub/reconcile run. Only a create this board
         submitted settles here, once, from its own execution's report (never from the draft that
-        is on the card now); reconcile runs and typed commands are not ours (Task 4 adds reconcile)."""
+        is on the card now); a reconcile run (typed or not) settles the kept snapshot of its operation."""
         got = self._submitted.pop(execution.id, None)
-        if got is None or not self.is_attached:
+        if not self.is_attached:
+            return
+        if (rec := execution.report.reconcile) is not None:
+            self._on_reconcile(rec)
+        if got is None:
             return
         snapshot = got[1]
         created = execution.report.create
@@ -1081,4 +1161,7 @@ class Board(VerticalScroll, can_focus=True):
             return
         p = self.selected_pending()
         if p is not None and p.state != "sent":
+            if (snap := self._kept.get(p.op)) is not None:
+                self._note("what you entered", snap, (p.op,))  # before the card goes
+            self._dismissed.add(p.op)  # an outcome still to come prints it then
             self.store.drop_pending(p.op)
