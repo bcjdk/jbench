@@ -8,8 +8,11 @@ uv run pytest
 uv run ruff check
 ```
 
-CI runs both on Linux, macOS and Windows with Python 3.12 and 3.13, plus
-`openspec validate --all`. Locally: `openspec validate jbench-mvp`. Run the
+CI runs both on Linux and Windows with Python 3.12 and 3.13, plus
+`openspec validate --all`. GitHub's macOS runners are often unavailable, so pull
+requests don't wait for them: run the suite locally on macOS before opening one.
+macOS (Python 3.13) runs in CI after a merge to `main`, or on demand with
+`gh workflow run ci --ref BRANCH`. Locally: `openspec validate jbench-mvp`. Run the
 tests for documentation-only changes too: `tests/test_hygiene.py` scans every
 committed file, docs included.
 

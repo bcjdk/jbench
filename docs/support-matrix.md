@@ -1,8 +1,9 @@
 # Support matrix
 
 Only rows marked verified are claimed to work. Automated tests use synthetic
-fixtures and a fake adapter and run in CI on macOS, Linux and Windows with
-Python 3.12 and 3.13 (see [verification-register.md](verification-register.md)).
+fixtures and a fake adapter and run in CI on Linux and Windows with Python 3.12
+and 3.13 for every pull request, and on macOS (Python 3.13) after each merge to
+`main` (see [verification-register.md](verification-register.md)).
 Manual checks so far: one maintainer session on 2026-12-15, macOS with iTerm2,
 against one live Jira Cloud site (read-only commands). On 2026-12-16 a second
 maintainer session ran task capture against one live Jira Cloud site (macOS):

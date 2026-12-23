@@ -3,22 +3,21 @@
 Read this first, then `CLAUDE.md` (the product requirements and non-negotiables;
 it applies to every agent, not only Claude).
 
-## Where things stand (2026-12-22)
+## Where things stand (2026-12-23)
 
-- Slices 0–3 and 4a (status transitions from the board) are done and on `main`:
-  read-only CLI, the split board/console workspace, task capture with safe
-  recovery, and `status`.
-- Slice 4b (project pins and aliases, optional fields at capture with `--field`
-  and the board's `tab`) is complete on branch `jbench-slice-4b`: all nine
-  tasks reviewed and the final-review fixes applied. It awaits human review,
-  a PR and CI. One known issue is open (board draft fields when a card has a
-  pending create; see "Known issue" in the 4b carry-over).
+- Slices 0–3, 4a (status transitions) and 4b (project pins and aliases,
+  optional fields at capture with `--field` and the board's `tab`) are done and
+  on `main`: read-only CLI, the split board/console workspace, task capture
+  with safe recovery, `status`, `pin`/`unpin`/`alias`, `fields`.
+- One known issue is open: board draft fields when a card has a pending create
+  (see "Known issue" in the 4b carry-over). The fix (drafts tracked per
+  operation, not per card) is planned with slice 4c.
 - Live Jira has not been used for 4a or 4b: V14 and V32–V37 in
   `docs/verification-register.md` are still `assumed`.
-- **Next step, after 4b merges:** tracker task 5.5 in
-  `openspec/changes/jbench-mvp/tasks.md` — write the slice 4c plan (`jb`
-  shorthand). The plan must be reviewed and approved by the human before any
-  implementation.
+- **Next step:** tracker task 5.5 in `openspec/changes/jbench-mvp/tasks.md` —
+  write the slice 4c plan (`jb` shorthand, the known-issue fix, then a version
+  bump; 4c is the last of slice 4). The plan must be reviewed and approved by
+  the human before any implementation.
 
 ## Read in this order
 
@@ -37,7 +36,7 @@ it applies to every agent, not only Claude).
 
 ```sh
 uv sync --group dev
-uv run pytest            # ~960 tests, ~2 min
+uv run pytest            # ~1,325 tests, ~3.5 min
 uv run ruff check
 openspec validate jbench-mvp
 ```
@@ -45,6 +44,10 @@ openspec validate jbench-mvp
 Run all three before saying anything is done, and report their actual output.
 This includes documentation-only changes: `tests/test_hygiene.py` scans every
 committed file for real hosts and emails.
+
+Pull-request CI runs Linux and Windows only (GitHub's macOS runners are often
+unavailable); macOS runs after merge to `main`. So run the full suite on macOS
+locally before opening a PR, or trigger it with `gh workflow run ci --ref BRANCH`.
 
 ## Working rules
 
