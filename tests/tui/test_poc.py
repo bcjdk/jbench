@@ -13,7 +13,7 @@ from jbench.results import IssueDetail, Message
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
 from jbench.tui.board import Board
-from jbench.tui.console import Console
+from jbench.tui.console import Console, Execution
 from tests.helpers import DEMO, ME, mk
 
 SIZE = (100, 24)
@@ -314,7 +314,7 @@ async def test_failure_restores_its_own_line_not_shared_state():
     async with app.run_test(size=SIZE):
         console = app.query_one(Console)
         console._line = "something else"  # e.g. a later submission overwrote the shared field
-        await console._run("show NOPE-1", typed=True)
+        await console._run(Execution(1, "show NOPE-1", True))
         assert input_value(app) == "show NOPE-1"
 
 

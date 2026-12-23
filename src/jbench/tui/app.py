@@ -25,7 +25,7 @@ from ..results import ContextInfo, Message
 from ..store import BoardStore, PendingOp, StatusMark
 from .board import Board
 from .board_model import ViewState
-from .console import BUSY, Console, ConsoleInput
+from .console import BUSY, Console, ConsoleInput, Execution
 from .help import HelpScreen
 from .preview import ContextMenu, PreviewScreen
 from .sync import IDENTITY_FAILED, Syncer
@@ -396,13 +396,13 @@ class JbenchApp(App):
         if event.input.id == "filter":
             self.query_one(Board).set_filter(event.value)
 
-    def _run_from_board(self, line: str) -> bool:
+    def _run_from_board(self, line: str) -> Execution | None:
         """Board capture runs the console command a user would type (D1); echoed if started.
         Board lines carry Jira keys (lane project, card, op), so `-p` skips the name lookup."""
-        if not self.query_one(Console).start(line, exact_project=True):
-            return False
-        self._echo(line)
-        return True
+        ex = self.query_one(Console).start(line, exact_project=True)
+        if ex is not None:
+            self._echo(line)
+        return ex
 
     async def _recover(self) -> None:
         """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create or mid-status

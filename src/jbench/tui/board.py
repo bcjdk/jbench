@@ -2,7 +2,7 @@
 import shlex
 from collections.abc import Callable
 from dataclasses import replace
-from typing import ClassVar, NamedTuple
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from rich.cells import cell_len, chop_cells
 from rich.style import Style
@@ -42,6 +42,9 @@ from jbench.tui.board_model import (
 from jbench.tui.capture import BUSY_NOTE, HINT, UNKNOWN_NOTE, CaptureEditor
 from jbench.tui.theme import role_styles
 from jbench.tui.tui_ui import FieldsScreen, PromptScreen
+
+if TYPE_CHECKING:
+    from jbench.tui.console import Execution
 
 FieldValues = dict[str, str | list[str]]
 
@@ -494,7 +497,7 @@ class Board(VerticalScroll, can_focus=True):
         self._draft_gen: dict[str, int] = {}
         self._info: Static | None = None
         self._editor: CaptureEditor | None = None
-        self.run_line: Callable[[str], bool] = lambda line: False  # set by the app
+        self.run_line: Callable[[str], Execution | None] = lambda line: None  # set by the app
 
     def on_mount(self) -> None:
         self.mount(self._header)
@@ -822,9 +825,10 @@ class Board(VerticalScroll, can_focus=True):
         # `--`: a summary starting with `-` is never an option
         return [*argv, "--", text]
 
-    def write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
-        """Console callback for every finished add/sub/reconcile line; only ours matter."""
-        got = self._inflight.pop(line, None)
+    def write_done(self, execution: "Execution", result: WriteResult | None,
+                   error: JbenchError | None) -> None:
+        """Console callback for every finished add/sub/reconcile run; only ours matter."""
+        got = self._inflight.pop(execution.line, None)
         if got is None or not self.is_attached:
             return
         key, text, reopen = got.key, got.text, got.reopen
