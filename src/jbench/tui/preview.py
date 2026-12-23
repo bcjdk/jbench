@@ -141,6 +141,34 @@ class PreviewScreen(RefLinks, ModalScreen[None]):
             items[n - 1].action_open()
 
 
+class _ScrollBox(VerticalScroll, can_focus=True):
+    pass
+
+
+class PendingPreviewScreen(ModalScreen[None]):
+    """What you entered for a `?` card: plain `Text` (no markup, no links), scrollable."""
+
+    DEFAULT_CSS = """
+    PendingPreviewScreen { align: center middle; }
+    PendingPreviewScreen > _ScrollBox { width: 90%; max-width: 110; height: auto; max-height: 90%;
+                                        border: round $accent; background: $surface; padding: 0 1; }
+    PendingPreviewScreen Static { height: auto; }
+    PendingPreviewScreen #pending-head { text-style: bold; }
+    PendingPreviewScreen #pending-body { margin: 1 0; }
+    """
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "dismiss", "Close")]
+
+    def __init__(self, title: str, body: Text):
+        super().__init__()
+        self.title_text, self.body = title, body
+
+    def compose(self) -> ComposeResult:
+        with _ScrollBox():
+            yield Static(Text(self.title_text), id="pending-head", markup=False)
+            yield Static(self.body, id="pending-body", markup=False)
+            yield Static(Text("↑↓ pgup/pgdn scroll · esc close", style="dim"), markup=False)
+
+
 class ContextMenu(ModalScreen[str | None]):
     """Card menu; dismisses with "preview", "open", "status", "child" or None."""
 

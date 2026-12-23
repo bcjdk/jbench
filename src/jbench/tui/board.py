@@ -71,6 +71,49 @@ class Snapshot:
     meta: FieldList | None
 
 
+def _shown(lines: list[str]) -> str:
+    """Untrusted lines as plain text: control and bidi characters escaped visibly, `\\n` kept."""
+    out, escaped = [], False
+    for line in lines:
+        text, hit = visible(line)
+        out.append(text)
+        escaped = escaped or hit
+    if escaped:
+        out.append("(control characters shown escaped)")
+    return "\n".join(out)
+
+
+def describe(title: str, snap: Snapshot, ops: tuple[str, ...]) -> str:
+    """What the user entered, for a console note and the `?` preview (one rendering)."""
+    head = f"{title} — {snap.where}" + (f" · {snap.type}" if snap.type else "")
+    if ops:
+        head += " · op " + ", ".join(ops)
+    lines = [head, f"summary: {snap.summary}"]
+    specs = {f.field_id: f for f in snap.meta.fields} if snap.meta is not None else {}
+    order = {fid: n for n, fid in enumerate(specs)}
+    for fid in sorted(snap.fields, key=lambda f: order.get(f, len(order))):
+        raw = snap.fields[fid]
+        values = [raw] if isinstance(raw, str) else list(raw)
+        spec = specs.get(fid)
+        if spec is not None and spec.kind in ("option", "multi_option"):
+            names = {o.id: o.name for o in spec.options}
+            values = [names.get(x, x) for x in values]
+        lines.append(f"{spec.name if spec is not None else fid}: {', '.join(values)}")
+    return _shown(lines)
+
+
+def describe_log(p: PendingOp, logged: dict[str, str] | None) -> str:
+    """The `?` preview without a snapshot: the card's summary and the field ids of the `sent`
+    line (never values). `logged` None: the log could not be read."""
+    where = p.project_key + (f" under {p.parent_key}" if p.parent_key else "")
+    lines = [f"From the action log — {where} · op {p.op}", f"summary: {p.summary}"]
+    if logged is None:
+        lines.append("(the action log could not be read)")
+    elif logged.get("fields"):
+        lines.append(f"fields: {logged['fields']}")
+    return _shown(lines)
+
+
 def _wire(spec: FieldSpec, raw: str | list[str]) -> str:
     """A field's raw form value as `--field` VALUE: options always by id, labels as typed."""
     if spec.kind == "option":
@@ -472,6 +515,11 @@ class Board(VerticalScroll, can_focus=True):
             super().__init__()
             self.issue_id = issue_id
 
+    class PendingPreviewRequested(Message):
+        def __init__(self, op: str):
+            super().__init__()
+            self.op = op
+
     class OpenRequested(Message):
         def __init__(self, ref: str):
             super().__init__()
@@ -661,6 +709,8 @@ class Board(VerticalScroll, can_focus=True):
     def action_preview(self) -> None:
         if self.selection and self.selection.row < 0:
             self.action_toggle_lane()
+        elif (p := self.selected_pending()) is not None:
+            self.post_message(self.PendingPreviewRequested(p.op))
         elif (i := self.selected_issue()):
             self.post_message(self.PreviewRequested(i.id))
 
@@ -859,34 +909,15 @@ class Board(VerticalScroll, can_focus=True):
     def _note(self, title: str, snap: Snapshot, ops: tuple[str, ...]) -> None:
         """What the user entered, in the console scrollback only (never history, log or cache).
         Plain `Text`; control and bidi characters shown escaped. Not gated by `echo_commands`."""
-        escaped = False
-
-        def v(text: str) -> str:
-            nonlocal escaped
-            out, hit = visible(text)
-            escaped = escaped or hit
-            return out
-
-        head = f"{title} — {snap.where}" + (f" · {snap.type}" if snap.type else "")
-        if ops:
-            head += " · op " + ", ".join(ops)
-        lines = [v(head), v(f"summary: {snap.summary}")]
-        specs = {f.field_id: f for f in snap.meta.fields} if snap.meta is not None else {}
-        order = {fid: n for n, fid in enumerate(specs)}
-        for fid in sorted(snap.fields, key=lambda f: order.get(f, len(order))):
-            raw = snap.fields[fid]
-            values = [raw] if isinstance(raw, str) else list(raw)
-            spec = specs.get(fid)
-            if spec is not None and spec.kind in ("option", "multi_option"):
-                names = {o.id: o.name for o in spec.options}
-                values = [names.get(x, x) for x in values]
-            lines.append(v(f"{spec.name if spec is not None else fid}: {', '.join(values)}"))
-        if escaped:
-            lines.append("(control characters shown escaped)")
         try:
-            self.app.query_one("#console").log_line(Text("\n".join(lines)))
+            self.app.query_one("#console").log_line(Text(describe(title, snap, ops)))
         except NoMatches:
             pass
+
+    def entered_text(self, op: str) -> Text | None:
+        """The `?` preview body for `op` when this session kept its snapshot, else None."""
+        snap = self._kept.get(op)
+        return Text(describe("What you entered (this session)", snap, (op,))) if snap else None
 
     def _apply_reconcile(self, op: str, rep: ReconcileReport, snap: Snapshot) -> bool:
         """The design's reconcile table for one snapshot; True: keep it. Notes name the operation(s)."""

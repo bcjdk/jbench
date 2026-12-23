@@ -23,11 +23,11 @@ from ..links import ISSUE_RE, PROJECT_RE, sanitize
 from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
 from ..results import ContextInfo, Message
 from ..store import BoardStore, PendingOp, StatusMark
-from .board import Board
+from .board import Board, describe_log
 from .board_model import ViewState
 from .console import BUSY, Console, ConsoleInput, Execution
 from .help import HelpScreen
-from .preview import ContextMenu, PreviewScreen
+from .preview import ContextMenu, PendingPreviewScreen, PreviewScreen
 from .sync import IDENTITY_FAILED, Syncer
 from .theme import resolve, variables
 
@@ -456,6 +456,24 @@ class JbenchApp(App):
 
     def on_board_preview_requested(self, message: Board.PreviewRequested) -> None:
         self._preview(message.issue_id)
+
+    async def on_board_pending_preview_requested(self, message: Board.PendingPreviewRequested) -> None:
+        """Enter on a `?` card: this session's snapshot if the board kept one, else what the action
+        log says (summary and field ids only), read off the event loop."""
+        board, op = self.query_one(Board), message.op
+        body = board.entered_text(op)
+        if body is None:
+            p = next((p for p in self.store.pending() if p.op == op), None)
+            if p is None:
+                return
+            logged: dict[str, str] | None = None
+            if self.ctx.config_or_none() is not None:
+                with contextlib.suppress(Exception):
+                    log = await asyncio.to_thread(self.ctx.actionlog)
+                    rec = (await asyncio.to_thread(log.operations)).get(op)
+                    logged = rec.fields if rec is not None else {}
+            body = board.entered_text(op) or Text(describe_log(p, logged))  # the outcome may have come
+        self.push_screen(PendingPreviewScreen(f"Pending create · op {op}", body))
 
     def on_board_context_menu_requested(self, message: Board.ContextMenuRequested) -> None:
         iid = message.issue_id
