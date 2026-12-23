@@ -17,7 +17,7 @@ from jbench.tui.tui_ui import PromptScreen
 from tests.cli.test_fields_command import fm
 from tests.tui.test_app_layout import settle
 from tests.tui.test_board_render import wait_for, wait_for_screen
-from tests.tui.test_capture_detach import is_empty, select_demo1, submit
+from tests.tui.test_capture_detach import select_demo1, submit
 from tests.tui.test_capture_fields import board, editor, log_text, make
 from tests.tui.test_console_history import disk
 
@@ -563,17 +563,39 @@ async def test_note_markup_and_controls_literal():
         assert text.rstrip().endswith("(control characters shown escaped)")
 
 
-async def test_notes_never_persisted(tmp_path):
-    secret = "ZQ-secret-value-8731"
-    app, _ctx, _fake, _store = make()
+async def test_notes_never_persisted(tmp_path, monkeypatch):
+    """A real unknown create, `x` (prints the note), then a typed reconcile: every file under
+    `tmp_path` (the conftest redirects data, cache and config there) — action log, history, any
+    cache — holds none of the note's text."""
+    monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
+    app, _ctx, fake, store = make()
+    fake.create_outcome = "lost_after_create"
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        b, _ = await keep(pilot, app, text=secret)
-        await reconciled(pilot, app, b, rexec("opA", "already_failed"))
-        assert secret in log_text(app)
-        inp = app.query_one("#console-input")
-        assert all(secret not in e for e in inp.entries) and disk() == []
-    for path in tmp_path.rglob("*"):
-        if path.is_file():
-            assert secret.encode() not in path.read_bytes(), path
-    assert is_empty(b, "lane:DEMO")
+        await submit(pilot, app, stub=False)
+        b = board(app)
+        console = app.query_one(Console)
+        await wait_for(pilot, lambda: b._kept and not b._submitted)
+        (op,) = b._kept
+        await select_demo1(pilot, app)
+        await pilot.press("up", "x")
+        await wait_for(pilot, lambda: store.pending() == [])
+        await _type_reconcile(pilot, app, op)
+        await wait_for(pilot, lambda: not console.busy and "reconcile" in " ".join(disk()))
+        await settle(pilot)
+        text = log_text(app)
+        assert "what you entered" in text and shown(text)
+        entries = app.query_one("#console-input").entries
+        assert entries == [f"reconcile {op}"] and disk() == entries
+    files = [p for p in tmp_path.rglob("*") if p.is_file()]
+    by_name = {p.name: p.read_text() for p in files}
+    # the files really exist and hold what they should (so the scan below cannot be vacuous);
+    # this flow writes no cache file, any that did appear is scanned too
+    assert op in by_name["actions.log"] and "summary" in by_name["actions.log"]
+    assert f"reconcile {op}" in by_name["history"]
+    note_only = (b"what you entered", b"summary: First", b"Region: North, South",
+                 b"control characters shown escaped")
+    for path in files:
+        data = path.read_bytes()
+        for needle in note_only:
+            assert needle not in data, (path, needle)
