@@ -333,7 +333,7 @@ async def test_unknown_outcome_keeps_draft_without_reopening():
         await wait_for(pilot, lambda: "? outcome unknown" in lane_text(app, "DEMO"))
         await settle(pilot)
         assert editor(app) is None and app.focused is board(app)
-        assert board(app).drafts == {"lane:DEMO": "Maybe"}
+        assert board(app).drafts == {}  # the draft left with the submit; the unknown create holds it
         assert [p.state for p in store.pending()] == ["unknown"]
 
 
