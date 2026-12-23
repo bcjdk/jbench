@@ -59,7 +59,11 @@ Early, and honest about it:
   Jira Cloud site, including recovery after an interrupted create; status
   changes, pins, aliases and optional fields so far only against a mock Jira.
 - **Next:** the `jb` shorthand. See the [roadmap](#roadmap).
-- **Tested:** over 1,100 automated tests against a mock Jira, on macOS, Linux
+- **Known issue:** on the board, if a create's outcome is unknown and you add
+  fields to a new draft on the same card before settling the old create with
+  `r`, settling it clears the new draft's fields (its summary stays; nothing
+  wrong is sent to Jira; `tab` adds them again).
+- **Tested:** over 1,300 automated tests against a mock Jira, on macOS, Linux
   and Windows in CI; used by hand against a live Jira Cloud site. Details in
   the [verification register](docs/verification-register.md) and
   [support matrix](docs/support-matrix.md).
