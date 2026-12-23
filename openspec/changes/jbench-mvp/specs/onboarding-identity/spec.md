@@ -1,12 +1,12 @@
 # Spec Delta
 
 ## Purpose
-Initialize jbench against a Jira Cloud site safely, store credentials securely, bind all local data to a verified Jira identity, diagnose problems, and optionally install the `jb` shorthand without disturbing existing commands.
+Initialize jbench against a Jira Cloud site safely, store credentials securely, bind all local data to a verified Jira identity, and diagnose problems.
 
 ## ADDED Requirements
 
 ### Requirement: Initialization without a default project
-`jbench init` SHALL configure a Jira Cloud site, authenticate, verify identity and discover capabilities without requiring the user to choose a default project at any step. Optional steps (pins, aliases, inbox project, `jb` shorthand, jira-cli import) SHALL be skippable.
+`jbench init` SHALL configure a Jira Cloud site, authenticate, verify identity and discover capabilities without requiring the user to choose a default project at any step. Optional steps (pins, aliases, inbox project, jira-cli import) SHALL be skippable.
 
 #### Scenario: Minimal interactive init
 - **WHEN** a user runs `jbench init`, enters a valid `*.atlassian.net` site, email and API token, and skips all optional steps
@@ -62,14 +62,3 @@ Init SHALL offer to import only the server URL, login and auth type from an exis
 #### Scenario: Import with token present in jira-cli
 - **WHEN** the user imports a jira-cli config whose token is in the environment or keychain
 - **THEN** jbench imports the server and login only and asks the user for the token or environment variable
-
-### Requirement: Safe optional jb shorthand
-The `jb` shorthand SHALL be opt-in, SHALL detect existing `jb` executables, aliases, functions and builtins defined via startup files in the target shell, SHALL show the exact change before installing, and SHALL be removable. Existing commands SHALL never be shadowed or overwritten. Session-only aliases are outside detection and this limitation SHALL be documented.
-
-#### Scenario: Existing jb alias
-- **WHEN** the user's zsh startup files define `alias jb=...` and the user requests installation
-- **THEN** jbench leaves it untouched and offers an alternative name or skipping
-
-#### Scenario: Idempotent install and protected uninstall
-- **WHEN** install runs twice, and the user later edits the jbench block and runs uninstall
-- **THEN** only one block exists, and uninstall refuses to remove the modified block without `--force`

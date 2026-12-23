@@ -83,11 +83,27 @@ jbench SHALL support prompting for required text, number, date/datetime, single-
 - **THEN** jbench names the field as unsupported, keeps the input, and offers to open the project in Jira
 
 ### Requirement: Input preservation
-Entered input SHALL never be discarded by a failure, by dismissing an error, or by closing an editor; it SHALL remain available for the session until the user clears it or the capture succeeds.
+Entered input SHALL never be discarded silently: it stays on the card until submitted; a submission that was certainly not created SHALL come back to the card if it is empty, otherwise it SHALL be printed in the console's scrollback; an uncertain submission SHALL be viewable on its `?` card for the session and shown in scrollback by `x`.
 
 #### Scenario: Escape and reopen
 - **WHEN** the user types a summary in the OPS lane editor, presses Escape, then presses `n` in OPS again
 - **THEN** the summary is still there
+
+#### Scenario: Not created on an empty card
+- **WHEN** a board capture is rejected by Jira and the card has no newer draft
+- **THEN** what was entered (summary, fields and issue type) is back on the card
+
+#### Scenario: Not created with a newer draft
+- **WHEN** a board capture fails definitely after a newer draft was started on the same card
+- **THEN** the newer draft is unchanged and the failed submission is printed in the console scrollback
+
+#### Scenario: Uncertain input on the ? card
+- **WHEN** a board create's outcome is unknown and the user previews its `?` card
+- **THEN** the preview shows what was entered this session (destination, summary and field values), or only the action log's summary and field ids after a restart or before the outcome arrived
+
+#### Scenario: Dismissed uncertain card
+- **WHEN** the user presses `x` on a `?` card whose submission is still kept
+- **THEN** what was entered is printed in the console scrollback before the card is hidden
 
 ### Requirement: Pinned projects and aliases
 `[projects]` config SHALL hold `pins` (project keys) and `aliases` (name to key). A project argument SHALL resolve as key first, then alias, then exact name. An alias SHALL NOT be an existing project key. The picker SHALL list pinned, then recent, then other relevant projects.

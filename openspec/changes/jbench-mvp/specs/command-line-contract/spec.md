@@ -1,12 +1,12 @@
 # Spec Delta
 
 ## Purpose
-Guarantee that the standalone CLI, the optional `jb` shorthand and the integrated console share commands and semantics, and give scripts a stable, non-interactive contract.
+Guarantee that the standalone CLI and the integrated console share commands and semantics, and give scripts a stable, non-interactive contract.
 
 ## ADDED Requirements
 
 ### Requirement: Command parity
-Every applicable command SHALL be available as `jbench <cmd>`, `jb <cmd>` (when installed) and `<cmd>` inside the TUI console, with the same arguments, validation and results. Exceptions SHALL be documented: standalone-only (`init`, `logout`, `shell install|uninstall`, `--version`, launching the TUI) and workspace-only (layout/mode commands, `quit`).
+Every applicable command SHALL be available as `jbench <cmd>` and `<cmd>` inside the TUI console, with the same arguments, validation and results. Exceptions SHALL be documented: standalone-only (`init`, `logout`, `--version`, launching the TUI) and workspace-only (layout/mode commands, `quit`).
 
 #### Scenario: Equivalent list
 - **WHEN** `jbench list` and `list` in the console run against the same data

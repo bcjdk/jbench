@@ -118,7 +118,7 @@ to them, `*-design-review.md`, `*-plan-review.md`).
   unknown-outcome draft dropped its fields) and an unfixed case (two pending creates on
   one card).
 
-## Known issue: board draft fields and pending creates (open)
+## Known issue: board draft fields and pending creates (resolved in slice 4c)
 
 Board drafts (summary, added fields, `FieldList`) are kept per card, while a card can
 hold several pending creates. Remaining case: after a create's outcome is unknown, if a
@@ -127,6 +127,10 @@ or "create it again" outcome clears that draft's fields and `FieldList` (its sum
 stays). Nothing wrong is sent to Jira: the fields are lost from the draft and `tab`
 adds them again. Proper fix: track drafts per operation, not per card — a design change
 to the board's draft model, to be planned and reviewed on its own.
+
+**Resolved in slice 4c (2026-12-23):** a submitted draft leaves the card and outcomes
+never change a newer draft; see
+`docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.
 
 ## Documentation and screenshots
 

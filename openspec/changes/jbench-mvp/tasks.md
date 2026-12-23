@@ -38,7 +38,7 @@ Plan for groups 1–2: `docs/superpowers/plans/2026-12-13-jbench-slices-0-1.md`
 
 Deferred from slice 3 to slice 4 (decision D2, accepted 2026-12-15): capture-time optional fields (`tab` in the board editor, with a matching `--field` option on `add`/`sub`); required fields are supported now.
 
-## 5. Slice 4 — Transitions, project selection, `jb`
+## 5. Slice 4 — Transitions, project selection, `jb` shorthand (dropped 2026-12-23; see the 4c design)
 
 Split into three plans, each reviewed, approved and merged on its own (decided by the human 2026-12-20).
 
@@ -46,5 +46,6 @@ Split into three plans, each reviewed, approved and merged on its own (decided b
 - [x] 5.2 Execute slice 4a — verify AC10 tests pass
 - [x] 5.3 Write the slice 4b plan (pins, aliases, recents ranking; optional fields at capture with `--field`, decision D2) — verify it is reviewed and approved by the human
 - [x] 5.4 Execute slice 4b
-- [ ] 5.5 Write the slice 4c plan (`jb` shorthand) from design §8.3 — verify it is reviewed and approved by the human
-- [ ] 5.6 Execute slice 4c — verify AC11 tests pass and the manual shell matrix is recorded in `docs/support-matrix.md`
+- [x] 5.5 Write the slice 4c plan (board-draft fix, acceptance test, 0.2.0; `jb` dropped 2026-12-23) — `docs/superpowers/plans/2026-12-23-jbench-slice-4c.md`; verify it is reviewed and approved by the human
+- [ ] 5.6 Execute slice 4c plan tasks 1–6 (board draft handling, `jb` withdrawal, carry-over) — verify tests, ruff and `openspec validate jbench-mvp` pass
+- [ ] 5.7 Run the maintainer's acceptance test (FUT) on the release candidate, record the results in `docs/verification-register.md` and `docs/support-matrix.md`, and release 0.2.0 (version bump, tag, GitHub release)

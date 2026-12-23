@@ -2,6 +2,8 @@
 
 Status: approved by the human 2026-12-21. builder check done, its five questions settled (four as builder calls marked below, one by the human: re-create choice A). Adversarial review by GPT Sol 2026-12-21: two MAJOR and three MINOR findings, all accepted and fixed here; second pass: one MAJOR and one MINOR, both accepted and fixed (record: `2026-12-21-jbench-slice-4b-design-review.md`). Extends the approved design `2026-12-13-jbench-design.md` (§3.6, §4.4, §6.6, §8); section numbers below refer to it. Risk: **Critical** (decides where a create goes and what it writes), so the plan gets an adversarial review and the human's approval before implementation.
 
+Note (2026-12-23): slice 4c replaced the board's draft handling: a submitted draft leaves the card, and a submission that was definitely not created reopens the card only when it is empty (otherwise it is printed in the console); see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.
+
 ## Intent
 
 The user captures into three projects run by three different teams. Choosing among three projects is not the bottleneck; the teams' differing expectations about what goes into a task are. 4b therefore keeps project selection small (what the spec already promises) and puts its weight on letting a capture carry more than a summary — above all a Description — from the board and the CLI alike.

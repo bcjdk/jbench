@@ -35,14 +35,11 @@ its marker has only been exercised against the mock.
 | F1-F8 keys inside tmux and in each terminal above | not yet verified |
 | Windows Terminal / Windows console | not yet verified |
 
-## Shells (`jb` shorthand, not yet implemented)
+## Shells
 
-| Shell | Detection and install |
-|---|---|
-| zsh | not yet verified |
-| bash | not yet verified |
-| fish | not yet verified |
-| PowerShell | not yet verified |
+The optional `jb` shorthand and its shell matrix were dropped by the maintainer on
+2026-12-23 (see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`);
+users who want `jb` set their own alias. No shell row is claimed.
 
 ## Jira
 

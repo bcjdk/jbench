@@ -5,19 +5,21 @@ it applies to every agent, not only Claude).
 
 ## Where things stand (2026-12-23)
 
-- Slices 0–3, 4a (status transitions) and 4b (project pins and aliases,
-  optional fields at capture with `--field` and the board's `tab`) are done and
-  on `main`: read-only CLI, the split board/console workspace, task capture
-  with safe recovery, `status`, `pin`/`unpin`/`alias`, `fields`.
-- One known issue is open: board draft fields when a card has a pending create
-  (see "Known issue" in the 4b carry-over). The fix (drafts tracked per
-  operation, not per card) is planned with slice 4c.
+- Slices 0–4 are done on the branch `jbench-slice-4c` (slices 0–3 and 4a/4b
+  are on `main`): read-only CLI, the split board/console workspace, task
+  capture with safe recovery, `status`, `pin`/`unpin`/`alias`, `fields`, and
+  4c's board draft handling (a submitted draft leaves the card; a definite
+  failure returns it to an empty card or shows it in the console; an unknown
+  outcome stays viewable on its `?` card). The 4b known issue (board draft
+  fields when a card has a pending create) is resolved. The `jb` shorthand was
+  dropped by the maintainer on 2026-12-23; see
+  `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.
 - Live Jira has not been used for 4a or 4b: V14 and V32–V37 in
   `docs/verification-register.md` are still `assumed`.
-- **Next step:** tracker task 5.5 in `openspec/changes/jbench-mvp/tasks.md` —
-  write the slice 4c plan (`jb` shorthand, the known-issue fix, then a version
-  bump; 4c is the last of slice 4). The plan must be reviewed and approved by
-  the human before any implementation.
+- **Next step:** the maintainer's hands-on acceptance test (FUT) on the
+  release candidate, then 0.2.0. See
+  `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md` and tracker
+  5.7 in `openspec/changes/jbench-mvp/tasks.md`.
 
 ## Read in this order
 

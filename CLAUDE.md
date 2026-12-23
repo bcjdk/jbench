@@ -22,7 +22,7 @@ Jira remains the authoritative system of record for shared work. jbench is a per
 
 ## Naming and command entry points
 
-The product and canonical executable are `jbench`. `jb` is an optional shorthand with identical behavior. Initialization must safely detect executable, alias and function conflicts where technically possible in the user's shell. Preserve existing commands; never shadow or overwrite them silently. Offer an alternative or skip the shorthand if availability cannot be established. Shell integration must be opt-in, reversible and idempotent. Document `jbench` as the canonical command. Do not require the shorthand for any feature.
+The product and canonical executable are `jbench`. (`jb`, previously an optional shorthand with identical behavior, safe conflict detection and opt-in reversible shell integration, was dropped by the maintainer on 2026-12-23; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.) Document `jbench` as the canonical command. Do not require a shorthand for any feature.
 
 ## Unified CLI and TUI
 
@@ -33,7 +33,7 @@ Running `jbench` without arguments launches the interactive workspace after init
 
 Both panes must be usable simultaneously. Support board-only, split and console-only modes; resize, collapse, expand and maximize the console. Preserve command input, history, selection, scroll position and relevant layout preferences across view changes. Adapt to terminal dimensions and provide a usable fallback for small terminals.
 
-All applicable standalone commands must also run inside the console without the executable prefix. For example, `jbench list` and `jb list` externally correspond to `list` internally. The same command definitions, argument validation, application services and semantics must be used. Document exceptions for process lifecycle, shell integration, installation and workspace-only operations. The standalone CLI must work independently of the TUI and support scripting.
+All applicable standalone commands must also run inside the console without the executable prefix. For example, `jbench list` externally corresponds to `list` internally (`jb` dropped 2026-12-23 by the maintainer; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`). The same command definitions, argument validation, application services and semantics must be used. Document exceptions for process lifecycle, shell integration, installation and workspace-only operations. The standalone CLI must work independently of the TUI and support scripting.
 
 The board and console share live application state within the TUI. A successful command mutation updates the board without a manual refresh; a visual action uses the same application services and produces equivalent feedback. External Jira changes and writes made by a separate CLI process must be reconciled via an explicit refresh/synchronization policy, not assumed to be automatically shared in memory.
 
