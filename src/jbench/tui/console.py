@@ -288,6 +288,7 @@ class Console(Widget):
             parsed = parse_line(split_line("help" if line == "?" else line))
             if parsed.help is not None:
                 self.log_line(parsed.help.text)
+                self._write_done(ex, None, None)  # a help run settles like any other
                 return
             check_scope(parsed.request, "workspace")  # before the executor: init must never run here
             if exact_project and isinstance(parsed.request, AddRequest | FieldsRequest):
