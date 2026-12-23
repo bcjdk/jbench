@@ -1,6 +1,6 @@
 # jbench slice 4c — board-draft fix, acceptance test, 0.2.0
 
-Status: for approval (2026-12-23), revision 4 — adversarial review: approve with changes (applied). Builds on the approved design
+Status: approved by the maintainer 2026-12-23 (revision 4; adversarial review: approve with changes, applied). Builds on the approved design
 `2026-12-13-jbench-design.md` and the slice 4b design and carry-over.
 
 Revision 2 followed the adversarial review of revision 1 (verdict: rework); revision 3 followed the review of revision 2 (verdict: rework); revision 4 completes revision 3 after its review (approach kept, specification completed). The maintainer
