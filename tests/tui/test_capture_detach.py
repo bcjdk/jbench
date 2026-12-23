@@ -7,6 +7,7 @@ import pytest
 from jbench.actionlog import new_op_id
 from jbench.errors import Cancelled, ExitCode, JbenchError
 from jbench.outcome import CreateReport, ExecReport
+from jbench.results import WriteResult
 from jbench.tui.board import Board
 from jbench.tui.board_model import reselect
 from jbench.tui.console import Console, Execution
@@ -484,3 +485,25 @@ async def test_cancelled_error_before_start_is_not_created():
         b.write_done(stub.sent[0], None, Cancelled())
         await wait_for(pilot, lambda: editor(app) is not None)
         assert editor(app).value == "First"
+
+
+async def test_missing_report_with_a_write_result_counts_as_created():
+    """No create report but a WriteResult came back: an issue exists, so nothing is restored
+    (restoring would invite a duplicate). The same missing report with an error is not created."""
+    app, *_ = make()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        draft, stub = await submit(pilot, app)
+        b = board(app)
+        done = WriteResult(op="op0", state="confirmed", key="DEMO-101", url=None, project="DEMO",
+                           assignee="me")
+        assert stub.sent[0].report.create is None
+        b.write_done(stub.sent[0], done, None)
+        await settle(pilot)
+        assert b._submitted == {} and b._kept == {} and is_empty(b, draft) and editor(app) is None
+        # counterpart: no report, no result, an error -> restored
+        b.run_line = app._run_from_board  # the real console runs the `fields` request
+        draft, stub = await submit(pilot, app, text="Again")
+        b.write_done(stub.sent[0], None, rejected())
+        await wait_for(pilot, lambda: editor(app) is not None)
+        assert editor(app).value == "Again" and b.draft_fields[draft] == {"customfield_10010": "1"}

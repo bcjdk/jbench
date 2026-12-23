@@ -866,6 +866,8 @@ class Board(VerticalScroll, can_focus=True):
         snapshot = got[1]
         created = execution.report.create
         if created is None:  # cancelled before it started, or refused before any capture
+            # A returned WriteResult proves an issue exists: restoring the draft would invite a
+            # duplicate in Jira. Only a missing report with no result is `not_created`.
             kind = "created" if (result is not None and error is None) else "not_created"
         else:
             kind = created.kind
