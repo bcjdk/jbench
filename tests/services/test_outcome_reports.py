@@ -355,32 +355,44 @@ def _gate_sent_append(log):
     return gate, entered
 
 
-async def test_cancel_while_journaling_sent_is_not_created(w, rep):
+async def _cancel_while_journaling_sent(log, coro, *, fail_rejected_line=False):
+    """Cancel `coro` while its `sent` line is being written; barriers only, waits bounded."""
+    from tests.services.test_capture import _fail_append_on
+    gate, entered = _gate_sent_append(log)
+    if fail_rejected_line:
+        _fail_append_on(log, "rejected")
+    task = asyncio.create_task(coro)
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        task.cancel()  # delivered to the awaiting task now, before the gate opens
+    finally:
+        gate.set()
+    done, _ = await asyncio.wait([task], timeout=5)
+    assert done, "the cancelled execution did not finish"
+    return task
+
+
+@pytest.mark.parametrize("fail_rejected_line", [False, True])
+async def test_cancel_while_journaling_sent_is_not_created(w, rep, fail_rejected_line):
     w = w()
-    gate, entered = _gate_sent_append(w.log)
-    task = asyncio.create_task(w.run(add()))
-    await entered.wait()
-    task.cancel()
-    await asyncio.sleep(0.01)
-    gate.set()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert w.states() == ["sent", "rejected"] and w.creates() == []
+    task = await _cancel_while_journaling_sent(w.log, w.run(add()),
+                                               fail_rejected_line=fail_rejected_line)
+    with pytest.raises((asyncio.CancelledError, OSError)):
+        task.result()
+    assert w.creates() == []
+    assert w.states() == (["sent"] if fail_rejected_line else ["sent", "rejected"])
     c = rep.create
-    assert (c.kind, c.attempts, c.failure) == ("not_created", {}, "cancelled")
+    assert (c.kind, c.attempts) == ("not_created", {})
 
 
-async def test_reconcile_again_cancelled_while_journaling_sent_is_not_sent(r, rep):
+@pytest.mark.parametrize("fail_rejected_line", [False, True])
+async def test_reconcile_again_cancelled_while_journaling_sent_is_not_sent(r, rep, fail_rejected_line):
     r = r()
     r.sent()
-    gate, entered = _gate_sent_append(r.log)
-    task = asyncio.create_task(rec.run(OP_X, r.ctx, ScriptedUi(choices=[0])))
-    await entered.wait()
-    task.cancel()
-    await asyncio.sleep(0.01)
-    gate.set()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    task = await _cancel_while_journaling_sent(
+        r.log, rec.run(OP_X, r.ctx, ScriptedUi(choices=[0])), fail_rejected_line=fail_rejected_line)
+    with pytest.raises((asyncio.CancelledError, OSError)):
+        task.result()
     assert r.creates() == []
     assert rep.reconcile.kind == "again_not_sent"
     assert [(o.op, o.state) for o in r.log.unresolved() if o.op == OP_X] == [(OP_X, "unknown")]

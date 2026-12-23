@@ -342,11 +342,8 @@ class CaptureService:
                               parent=dest.parent_key, assignee=mode, summary=summary,
                               **({"fields": field_ids} if field_ids else {}))
             except asyncio.CancelledError:  # the line landed, the POST never started
-                try:  # nothing reached Jira: no attempt, unless the log cannot say so
-                    await _append(log, op, "rejected", reason="not_sent")
-                except BaseException:
-                    report.sent(op)
-                    raise
+                # nothing reached Jira, so no attempt, even if the log cannot say so
+                await _append(log, op, "rejected", reason="not_sent")
                 raise
             report.sent(op)
             ctx.sent_ops.append(op)
