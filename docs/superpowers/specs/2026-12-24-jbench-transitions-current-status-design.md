@@ -1,6 +1,6 @@
 # jbench — transitions to the current status, and picker labels (design note)
 
-Date: 2026-12-24 · Status: **draft, revision 3** (rev 1 rework; rev 2 approve with changes;
+Date: 2026-12-24 · Status: **approved, revision 3** (maintainer, 2026-12-24; rev 1 rework; rev 2 approve with changes;
 this revision applies those changes) ·
 Classification: **critical** (decides which transition is sent to Jira). Found by the
 maintainer's functional test of the 0.2.0 release candidate (steps 4A-02, 4A-04, 4A-05, 4A-06,
