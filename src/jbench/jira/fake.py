@@ -30,6 +30,8 @@ class FakeJira:
                  required_server_fields: dict[str, list[str]] | None = None, search_lag: int = 0,
                  workflow: dict[str, list[TransitionMeta]] | None = None,
                  names: dict[str, str] | None = None, status_ids: bool = True):
+        """`status_ids=False` stops the fake from *generating* status ids (a site that sends none);
+        ids supplied explicitly on issues or transitions are always kept."""
         self.status_ids = status_ids  # False: behave like a site that sends no status ids
         self._ids: dict[str, str] = {}  # status name -> id, for issues/transitions without one
         for i in issues:
@@ -72,7 +74,13 @@ class FakeJira:
     def _sid(self, name: str) -> str | None:
         if not self.status_ids:
             return None
-        return self._ids.setdefault(name, f"s{len(self._ids) + 1}")
+        if name not in self._ids:
+            used = set(self._ids.values())
+            n = len(used) + 1
+            while f"s{n}" in used:  # never collide with an explicit id
+                n += 1
+            self._ids[name] = f"s{n}"
+        return self._ids[name]
 
     def _fill(self, i: Issue) -> Issue:
         if i.status_id is not None or not self.status_ids:

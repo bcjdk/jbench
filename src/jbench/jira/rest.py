@@ -22,6 +22,7 @@ from ..models import (
     Project,
     SearchPage,
     TransitionMeta,
+    valid_status_id,
 )
 from ..trust import validate_account_id
 
@@ -69,9 +70,8 @@ def _s(v: Any) -> str:
 
 
 def _status_id(d: Any) -> str | None:
-    """A status id only if Jira sent a non-empty string; anything else is unknown, never guessed."""
-    v = d.get("id") if isinstance(d, dict) else None
-    return _s(v) or None if isinstance(v, str) else None
+    """A status id only if it is well-formed (`valid_status_id`); anything else is unknown."""
+    return valid_status_id(d.get("id")) if isinstance(d, dict) else None
 
 
 def _bad_response() -> JbenchError:

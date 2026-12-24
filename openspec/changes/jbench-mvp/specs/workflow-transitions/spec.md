@@ -33,7 +33,15 @@ Status changes SHALL use the transitions Jira reports as available for the issue
 - **THEN** jbench exits 6 saying none are available to the user (permission may be the cause) and changes nothing
 
 ### Requirement: Same-status comparison
-"The same status" SHALL be decided by status id when both the issue and the transition (or the two issue reads) carry one; otherwise by status name, and such a name-only comparison SHALL never permit an unattended send (interactive: the picker; non-interactive: exit 3, `ambiguous_transition`).
+"The same status" SHALL be decided by status id when both the issue and the transition (or the two issue reads) carry a well-formed one (letters, digits, `_`, `-`, at most 64; anything else counts as absent); otherwise by status name, and such a name-only comparison SHALL never permit an unattended send.
+
+#### Scenario: Ids absent at the first reads
+- **WHEN** the issue or transitions carry no well-formed status id
+- **THEN** interactive jbench shows the picker; non-interactive exits 3 (`ambiguous_transition`, "could not verify the status identity") and sends nothing
+
+#### Scenario: Id lost at the pre-send re-read
+- **WHEN** the issue and transitions carried ids but the re-read before an unattended send carries none
+- **THEN** jbench exits 7 (changed in Jira), sends nothing and logs no operation
 
 #### Scenario: Renamed status
 - **WHEN** the issue is In Progress (id 3) and a transition leads to "Doing" (id 3)
@@ -55,7 +63,7 @@ Given a target, exactly one matching transition SHALL execute directly; several 
 - **THEN** it exits 3 listing both
 
 ### Requirement: Done shortcut
-`done KEY` SHALL consider only transitions whose destination is in the Done status category: exactly one SHALL execute, several SHALL open the picker (interactive) or exit 3 (non-interactive), none SHALL exit 6. If any available transition has an unrecognised status category, `done` SHALL always require a choice and never run unattended; this check SHALL be made on Jira's full list of transitions, including those not offered because they lead to the current status. `done` on an issue whose own status category is Done SHALL exit 6 and send nothing, whatever Done-category transitions Jira offers.
+`done KEY` SHALL consider only transitions whose destination is in the Done status category: exactly one SHALL execute, several SHALL open the picker (interactive) or exit 3 (non-interactive), none SHALL exit 6. If any available transition has an unrecognised status category, `done` SHALL always require a choice and never run unattended. `done` on an issue already in a Done-category status SHALL exit 6 and send nothing.
 
 #### Scenario: One Done transition
 - **WHEN** `jbench done DEMO-123` finds exactly one available transition to Done and all categories are known
@@ -68,6 +76,10 @@ Given a target, exactly one matching transition SHALL execute directly; several 
 #### Scenario: Unknown status category
 - **WHEN** any available transition has an unrecognised status category
 - **THEN** `done` offers the transitions and never runs without a choice, even when only one is available
+
+#### Scenario: Unknown category on a self-transition
+- **WHEN** the only unrecognised-category transition leads to the issue's current status and one other transition leads to Done
+- **THEN** `done` still never runs unattended (the check uses Jira's full list)
 
 ### Requirement: Required transition fields
 Fields required by a transition SHALL be requested using the same bounded field support as capture.

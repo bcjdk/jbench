@@ -171,8 +171,36 @@ def test_missing_or_odd_status_ids_are_none():
     d = load("issue_full.json")
     del d["fields"]["status"]["id"]
     assert issue_from_json(d).status_id is None
-    d["fields"]["status"]["id"] = 3  # not a string: unknown, never guessed
+    d["fields"]["status"]["id"] = {"n": 3}  # not a token (a JSON int is now accepted: see below)
     assert issue_from_json(d).status_id is None
     tr = load("transitions.json")["transitions"][0]
     del tr["to"]["id"]
     assert transition_from_json(tr).to_status_id is None
+
+
+@pytest.mark.parametrize("bad", ["3\n", " 3", "3 ", "  ", "", "3\x1b", "3\x00", "a b", "x" * 65,
+                                 {"a": 1}, ["3"], True, False, None, 3.5])
+def test_malformed_status_ids_are_unknown_not_repaired(bad):
+    from jbench.jira.rest import transition_from_json
+    d = load("issue_full.json")
+    d["fields"]["status"]["id"] = bad
+    assert issue_from_json(d).status_id is None
+    tr = load("transitions.json")["transitions"][0]
+    tr["to"]["id"] = bad
+    assert transition_from_json(tr).to_status_id is None
+
+
+def test_wellformed_status_ids_are_kept():
+    d = load("issue_full.json")
+    for ok, want in (("10001", "10001"), (7, "7"), ("a_b-C9", "a_b-C9"), ("x" * 64, "x" * 64)):
+        d["fields"]["status"]["id"] = ok
+        assert issue_from_json(d).status_id == want
+
+
+def test_models_never_trust_a_malformed_status_id():
+    from jbench.models import Issue, TransitionMeta
+    i = issue_from_json(load("issue_full.json"))
+    assert Issue.model_validate({**i.model_dump(), "status_id": "3\n"}).status_id is None
+    t = TransitionMeta.model_validate({"id": "1", "name": "n", "to_status": "s",
+                                       "to_category": "new", "to_status_id": " 3"})
+    assert t.to_status_id is None

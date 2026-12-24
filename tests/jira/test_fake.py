@@ -239,3 +239,14 @@ async def test_fake_explicit_ids_win():
     f = FakeJira([i], [DEMO], workflow=wf)
     assert (await f.get_issue("DEMO-1")).status_id == "3"
     assert (await f.transitions("DEMO-1"))[0].to_status_id == "3"
+
+
+async def test_fake_generated_ids_never_collide_with_explicit_ones():
+    from jbench.models import TransitionMeta
+    i = mk(1).model_copy(update={"status": "To Do", "status_id": "s2"})
+    wf = {"To Do": [TransitionMeta(id="1", name="Go", to_status="In Progress",
+                                   to_category="indeterminate")]}
+    f = FakeJira([i], [DEMO], workflow=wf)
+    (t,) = await f.transitions("DEMO-1")
+    assert (await f.get_issue("DEMO-1")).status_id == "s2"
+    assert t.to_status_id not in (None, "s2")
