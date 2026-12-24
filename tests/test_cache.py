@@ -50,6 +50,17 @@ def test_entry_without_status_id_loads_with_none():
     assert got is not None and got.issues[0].status_id is None
 
 
+@pytest.mark.parametrize("bad", ["3\u0000", "3\u202e", "3\n", " 3", 3])
+def test_damaged_cached_status_id_loads_as_none(bad):
+    # the cache sanitizes strings before validating; a damaged id must be dropped, not repaired
+    save_snapshot(ID, snap(mk(1, assignee=ME).model_copy(update={"status_id": "3"})))
+    d = json.loads(snapshot_path(ID).read_text())
+    d["issues"][0]["status_id"] = bad
+    snapshot_path(ID).write_text(json.dumps(d))
+    got = load_snapshot(ID)
+    assert got is not None and got.issues[0].status_id is None
+
+
 def test_missing_snapshot_is_none():
     assert load_snapshot(ID) is None
 

@@ -351,7 +351,7 @@ def bad_id(model, value, **kw):
         model, "status_id") else "to_status_id": value, **kw})
 
 
-@pytest.mark.parametrize("bad", ["3\n", "3 ", "  ", "3\x1b"])
+@pytest.mark.parametrize("bad", ["3\n", "3 ", "  ", "3\x1b", 3])
 async def test_malformed_issue_id_never_sends_unattended(w, bad):
     wf = {"In Progress": [TransitionMeta(id="41", name="Close", to_status="Done",
                                          to_status_id="5", to_category="done")]}
@@ -363,7 +363,7 @@ async def test_malformed_issue_id_never_sends_unattended(w, bad):
     assert w.posts() == [] and w.lines() == []
 
 
-@pytest.mark.parametrize("bad", ["3\n", "3 ", "  "])
+@pytest.mark.parametrize("bad", ["3\n", "3 ", "  ", 5])
 async def test_malformed_transition_id_never_sends_unattended(w, bad):
     t = TransitionMeta.model_validate({"id": "41", "name": "Close", "to_status": "Done",
                                        "to_category": "done", "to_status_id": bad})

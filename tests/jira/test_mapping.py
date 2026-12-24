@@ -179,7 +179,7 @@ def test_missing_or_odd_status_ids_are_none():
 
 
 @pytest.mark.parametrize("bad", ["3\n", " 3", "3 ", "  ", "", "3\x1b", "3\x00", "a b", "x" * 65,
-                                 {"a": 1}, ["3"], True, False, None, 3.5])
+                                 {"a": 1}, ["3"], True, False, None, 3.5, 3, 0, 10001])  # ints: Jira documents string ids
 def test_malformed_status_ids_are_unknown_not_repaired(bad):
     from jbench.jira.rest import transition_from_json
     d = load("issue_full.json")
@@ -192,7 +192,7 @@ def test_malformed_status_ids_are_unknown_not_repaired(bad):
 
 def test_wellformed_status_ids_are_kept():
     d = load("issue_full.json")
-    for ok, want in (("10001", "10001"), (7, "7"), ("a_b-C9", "a_b-C9"), ("x" * 64, "x" * 64)):
+    for ok, want in (("10001", "10001"), ("a_b-C9", "a_b-C9"), ("x" * 64, "x" * 64)):
         d["fields"]["status"]["id"] = ok
         assert issue_from_json(d).status_id == want
 

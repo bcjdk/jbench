@@ -8,11 +8,9 @@ _STATUS_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def valid_status_id(v: Any) -> str | None:
-    """A status id is trusted only if it is a conservative token (Jira's are numeric strings): 1-64
-    of letters, digits, `_`, `-`. A JSON integer is accepted as its decimal text. Anything else is
-    unknown (None) — validated, never repaired, so a damaged id can't match another."""
-    if isinstance(v, int) and not isinstance(v, bool):
-        v = str(v)
+    """A status id is trusted only if it is a string token (Jira documents ids as strings): 1-64 of
+    letters, digits, `_`, `-`. Anything else — integers included — is unknown (None): validated,
+    never repaired, so a damaged id can't match another."""
     return v if isinstance(v, str) and _STATUS_ID.fullmatch(v) else None
 
 
