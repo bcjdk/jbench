@@ -171,7 +171,7 @@ def test_missing_or_odd_status_ids_are_none():
     d = load("issue_full.json")
     del d["fields"]["status"]["id"]
     assert issue_from_json(d).status_id is None
-    d["fields"]["status"]["id"] = {"n": 3}  # not a token (a JSON int is now accepted: see below)
+    d["fields"]["status"]["id"] = {"n": 3}  # not a string token
     assert issue_from_json(d).status_id is None
     tr = load("transitions.json")["transitions"][0]
     del tr["to"]["id"]
