@@ -50,6 +50,7 @@ Rows marked `verified-live` were checked by hand against one Jira Cloud site on 
 | V35 | createmeta marks optional fields `required: false`; Priority may be `required: true` with `hasDefaultValue: true` | assumed | none | `offerable`, `fields`, `--field`, board `tab` (slice 4b) |
 | V36 | `fields.assignee.displayName` is present in issue reads | assumed | none | assignee name in the not-on-your-board note (slice 4b) |
 | V37 | a textarea field accepts ADF with several paragraphs and `hardBreak` | assumed | none | multi-paragraph `--field` text (`services/fields.py`, slice 4b) |
+| V38 | `fields.status.id` (issue read) and `transitions[].to.id` are present on a live site; observable: an unattended `jbench status KEY "<other status>" --no-input` succeeds (exit 0) only when both ids were present, otherwise it exits 3 with the status-identity message | assumed | none | `Issue.status_id`, `TransitionMeta.to_status_id`, current-status filtering (`services/transition.py`, slice 4c) |
 
 ## Performance baseline
 

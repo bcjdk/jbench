@@ -8,7 +8,14 @@ from jbench.errors import ExitCode, JbenchError
 from jbench.models import TransitionMeta
 from jbench.services.transition import label
 from tests.helpers import ScriptedUi
-from tests.services.test_transition import KEY, OP_X, HookUi, W, conflict_on_post, old_op
+from tests.services.test_transition import (
+    KEY,
+    OP_X,
+    HookUi,
+    W,
+    conflict_on_post,
+    old_op,
+)
 
 CAT = {"To Do": "new", "In Progress": "indeterminate", "Done": "done", "Closed": "done"}
 

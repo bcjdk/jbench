@@ -65,6 +65,12 @@ Early, and honest about it:
   the [verification register](docs/verification-register.md) and
   [support matrix](docs/support-matrix.md).
 - **Jira Cloud only** (`*.atlassian.net`). Data Center is not supported.
+- **Known limitation:** transitions that lead to the issue's current status
+  (Jira's team-managed projects allow them, as do some company-managed
+  "log work" loops) are never offered or sent, by `status`, `done` or the
+  board; `done` on an issue that is already Done and `status KEY <its status>`
+  exit 6 and change nothing. To make such a transition, use Jira
+  (`jbench open KEY`).
 
 | Issue preview | Same commands in the console |
 |---|---|
