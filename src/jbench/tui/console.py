@@ -27,7 +27,13 @@ from ..history import History
 from ..links import sanitize
 from ..models import Issue
 from ..outcome import REPORT, ExecReport
-from ..requests import AddRequest, FieldsRequest, HistoryClearRequest, ReconcileRequest, SubRequest
+from ..requests import (
+    AddRequest,
+    FieldsRequest,
+    HistoryClearRequest,
+    ReconcileRequest,
+    SubRequest,
+)
 from ..results import FieldList, IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete

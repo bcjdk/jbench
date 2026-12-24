@@ -253,7 +253,7 @@ async def _typed(pilot, app, line):
 async def test_quoted_reconcile_settles_like_plain(word, monkeypatch):
     """Routing follows the parsed command, not the raw first word (echo off: no echoed line)."""
     monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
-    app, _ctx, fake, store = make(cfg=_echo_off())
+    app, _ctx, fake, _store = make(cfg=_echo_off())
     fake.create_outcome = "lost_before_create"
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
@@ -274,7 +274,7 @@ async def test_quoted_reconcile_settles_like_plain(word, monkeypatch):
 
 
 async def test_quoted_add_runs_and_leaves_the_board_alone():
-    app, _ctx, fake, store = make(cfg=_echo_off())
+    app, _ctx, fake, _store = make(cfg=_echo_off())
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await _typed(pilot, app, '"add" -p DEMO -- Quoted')
