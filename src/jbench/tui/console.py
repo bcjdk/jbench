@@ -180,10 +180,12 @@ class ConsoleLog(RefLinks, RichLog):
         if sel is not None and (span := sel.get_span(y)) is not None:
             # ponytail: character offsets used as cells, like Textual's Log; wide glyphs skew it
             start, end = span
-            end = strip.cell_length if end == -1 else end
-            head, mid, tail = strip.divide([start, end, strip.cell_length])
-            style = self.screen.get_component_rich_style("screen--selection")
-            strip = Strip.join([head, mid.apply_style(style), tail])
+            size = strip.cell_length
+            start, end = min(max(start, 0), size), size if end == -1 else min(max(end, 0), size)
+            if start < end:  # a span wholly past the line's end highlights nothing
+                head, mid, tail = strip.divide([start, end, size])
+                style = self.screen.get_component_rich_style("screen--selection")
+                strip = Strip.join([head, mid.apply_style(style), tail])
         # max_lines is never set here, so _start_line stays 0 and (y, scroll_x, width) is unique.
         elif (y, scroll_x, width) in self._line_cache:
             return self._line_cache[(y, scroll_x, width)]
