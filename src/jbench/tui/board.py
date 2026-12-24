@@ -650,6 +650,13 @@ class Board(VerticalScroll, can_focus=True):
         self._sync_lanes()
         self.call_after_refresh(self._reveal)
         self.call_after_refresh(self._place_editor)
+        self.call_after_refresh(self._width_settled)
+
+    def _width_settled(self) -> None:
+        """A scrollbar that appears (or goes) after a draw changes the content width without a
+        Resize; lanes must render at the width they actually get, or `[+]` wraps off the header."""
+        if self.is_attached and (w := self.scrollable_content_region.width) and w != self._width:
+            self._draw()
 
     def _sync_lanes(self) -> None:
         """Mount/remove/update lanes; only lanes within one screen of the viewport render."""
