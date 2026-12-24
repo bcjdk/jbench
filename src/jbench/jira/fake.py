@@ -29,8 +29,17 @@ class FakeJira:
                  reject_assignee_me: set[str] | None = None,
                  required_server_fields: dict[str, list[str]] | None = None, search_lag: int = 0,
                  workflow: dict[str, list[TransitionMeta]] | None = None,
-                 names: dict[str, str] | None = None):
-        self.issues = list(issues)
+                 names: dict[str, str] | None = None, status_ids: bool = True):
+        self.status_ids = status_ids  # False: behave like a site that sends no status ids
+        self._ids: dict[str, str] = {}  # status name -> id, for issues/transitions without one
+        for i in issues:
+            if i.status_id is not None:
+                self._ids.setdefault(i.status, i.status_id)
+        for ts in (workflow or {}).values():
+            for t in ts:
+                if t.to_status_id is not None:
+                    self._ids.setdefault(t.to_status, t.to_status_id)
+        self.issues = [self._fill(i) for i in issues]
         self.projects = list(projects)
         self.account_id = account_id
         self.display_name = display_name
@@ -60,6 +69,16 @@ class FakeJira:
         self.post_functions: dict[str, dict] = {}
         self._lagged: dict[str, int] = {}  # issue key -> searches still hiding it
 
+    def _sid(self, name: str) -> str | None:
+        if not self.status_ids:
+            return None
+        return self._ids.setdefault(name, f"s{len(self._ids) + 1}")
+
+    def _fill(self, i: Issue) -> Issue:
+        if i.status_id is not None or not self.status_ids:
+            return i
+        return i.model_copy(update={"status_id": self._sid(i.status)})
+
     def fail_next(self, method: str, error: Exception) -> None:
         self._fail[method] = error
 
@@ -83,7 +102,7 @@ class FakeJira:
         await self._enter("get_issue", key)
         for i in self.issues:
             if i.key == key:
-                return i
+                return self._fill(i)
         raise JbenchError(ExitCode.NOT_FOUND, "not_found", f"issue {key} not found")
 
     async def get_project(self, key: str) -> Project:
@@ -124,7 +143,8 @@ class FakeJira:
             raise err
         end = start + self.page_size
         last = end >= len(found)
-        return SearchPage(issues=[i.model_copy(update={"subtasks": [], "links": []}) for i in found[start:end]],
+        return SearchPage(issues=[self._fill(i).model_copy(update={"subtasks": [], "links": []})
+                                for i in found[start:end]],
                           next_page_token=None if last else f"tok{end}", is_last=last)
 
     async def issue_types(self, project_key: str) -> list[IssueTypeMeta]:
@@ -169,7 +189,7 @@ class FakeJira:
         proj = next((p for p in self.projects if p.key == project), Project(id="0", key=project, name=project))
         issue = Issue(
             id=str(n_id), key=f"{project}-{n}", summary=fields.get("summary", ""), status="To Do",
-            status_category="new", issue_type=meta.name if meta else "Task",
+            status_category="new", status_id=self._sid("To Do"), issue_type=meta.name if meta else "Task",
             hierarchy_level=meta.hierarchy_level if meta else 0, project=proj,
             parent=IssueRef(key=parent["key"], relation="parent") if isinstance(parent, dict) else None,
             assignee_account_id=who, assignee_name=self.names.get(who) if who else None,
@@ -198,12 +218,18 @@ class FakeJira:
 
     def move(self, key: str, status: str, category: str) -> None:
         idx, issue = self._locate(key)
-        self.issues[idx] = issue.model_copy(update={"status": status, "status_category": category})
+        self.issues[idx] = issue.model_copy(update={"status": status, "status_category": category,
+                                                    "status_id": self._sid(status)})
 
     async def transitions(self, key: str) -> list[TransitionMeta]:
         await self._enter("transitions", key)
         _, issue = self._locate(key)
-        return list(self.workflow.get(issue.status, []))
+        return [self._fill_to(t) for t in self.workflow.get(issue.status, [])]
+
+    def _fill_to(self, t: TransitionMeta) -> TransitionMeta:
+        if t.to_status_id is not None or not self.status_ids:
+            return t
+        return t.model_copy(update={"to_status_id": self._sid(t.to_status)})
 
     async def transition_issue(self, key: str, transition_id: str, fields: dict) -> None:
         await self._enter("transition_issue", key, transition_id, fields)
@@ -223,8 +249,12 @@ class FakeJira:
             raise JbenchError(ExitCode.REJECTED, "rejected",
                               "Jira rejected the request: " + "; ".join(f"{k}: {v}" for k, v in errors.items()),
                               field_errors=errors)
-        update = {"status": t.to_status, "status_category": t.to_category, "updated": self.now}
-        update.update(self.post_functions.get(transition_id, {}))
+        update = {"status": t.to_status, "status_category": t.to_category, "updated": self.now,
+                  "status_id": self._fill_to(t).to_status_id}
+        post = self.post_functions.get(transition_id, {})
+        if "status" in post and "status_id" not in post:
+            update["status_id"] = self._sid(post["status"])
+        update.update(post)
         self.issues[idx] = issue.model_copy(update=update)
         self.transitioned.append((key, transition_id, dict(fields)))
         if outcome == "lost_after":

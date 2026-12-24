@@ -26,6 +26,7 @@ class Issue(_Frozen):
     summary: str
     status: str
     status_category: Literal["new", "indeterminate", "done", "unknown"]
+    status_id: str | None = None  # Jira's status id: what "the same status" means for transitions
     issue_type: str
     hierarchy_level: int | None
     project: Project
@@ -82,4 +83,5 @@ class TransitionMeta(_Frozen):
     name: str
     to_status: str
     to_category: Literal["new", "indeterminate", "done", "unknown"]
+    to_status_id: str | None = None
     fields: list[FieldMeta] = []

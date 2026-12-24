@@ -157,3 +157,22 @@ def test_created_parsed_and_malformed_created_is_none():
     d["fields"]["created"] = "not a date"
     i = issue_from_json(d)
     assert i.created is None and i.key == "DEMO-1"
+
+
+def test_status_ids_are_parsed_from_issue_and_transitions():
+    from jbench.jira.rest import transition_from_json
+    assert issue_from_json(load("issue_full.json")).status_id == "3"
+    t = transition_from_json(load("transitions.json")["transitions"][0])
+    assert (t.to_status, t.to_status_id) == ("Done", "5")
+
+
+def test_missing_or_odd_status_ids_are_none():
+    from jbench.jira.rest import transition_from_json
+    d = load("issue_full.json")
+    del d["fields"]["status"]["id"]
+    assert issue_from_json(d).status_id is None
+    d["fields"]["status"]["id"] = 3  # not a string: unknown, never guessed
+    assert issue_from_json(d).status_id is None
+    tr = load("transitions.json")["transitions"][0]
+    del tr["to"]["id"]
+    assert transition_from_json(tr).to_status_id is None

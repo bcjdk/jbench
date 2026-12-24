@@ -31,11 +31,23 @@ def snap(*issues):
 
 
 def test_snapshot_roundtrip():
-    i = mk(1, assignee=ME).model_copy(update={"priority": "High", "parent": IssueRef(key="DEMO-9", summary="p")})
+    # status_id added to the round-trip: cached cards keep the status identity (never used to send)
+    i = mk(1, assignee=ME).model_copy(update={"priority": "High", "status_id": "3",
+                                              "parent": IssueRef(key="DEMO-9", summary="p")})
     save_snapshot(ID, snap(i))
     got = load_snapshot(ID)
-    assert got == snap(i)
+    assert got == snap(i) and got.issues[0].status_id == "3"
     assert json.loads(snapshot_path(ID).read_text())["version"] == 1
+
+
+def test_entry_without_status_id_loads_with_none():
+    save_snapshot(ID, snap(mk(1, assignee=ME)))
+    d = json.loads(snapshot_path(ID).read_text())
+    for row in d["issues"]:
+        row.pop("status_id", None)
+    snapshot_path(ID).write_text(json.dumps(d))
+    got = load_snapshot(ID)
+    assert got is not None and got.issues[0].status_id is None
 
 
 def test_missing_snapshot_is_none():

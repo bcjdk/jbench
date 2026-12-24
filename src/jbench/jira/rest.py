@@ -68,6 +68,12 @@ def _s(v: Any) -> str:
     return sanitize(v) if isinstance(v, str) else ""
 
 
+def _status_id(d: Any) -> str | None:
+    """A status id only if Jira sent a non-empty string; anything else is unknown, never guessed."""
+    v = d.get("id") if isinstance(d, dict) else None
+    return _s(v) or None if isinstance(v, str) else None
+
+
 def _bad_response() -> JbenchError:
     return JbenchError(ExitCode.NETWORK, "bad_response", "Jira returned an unreadable response")
 
@@ -137,6 +143,7 @@ def issue_from_json(d: dict) -> Issue:
             links.append(_ref(lk["inwardIssue"], _s(lk["type"].get("inward"))))
     return Issue(
         id=_s(str(d["id"])), key=_s(d["key"]), summary=_s(f["summary"]), status=_s(f["status"]["name"]),
+        status_id=_status_id(f["status"]),
         status_category=cat if cat in ("new", "indeterminate", "done") else "unknown",
         issue_type=_s(f["issuetype"]["name"]), hierarchy_level=f["issuetype"].get("hierarchyLevel"),
         project=project_from_json(f["project"]),
@@ -238,6 +245,7 @@ def transition_from_json(d: dict) -> TransitionMeta:
     return TransitionMeta(
         id=_s(d["id"]), name=_s(d["name"]), to_status=_s(to["name"]),
         to_category=cat if cat in ("new", "indeterminate", "done") else "unknown",
+        to_status_id=_status_id(to),
         fields=[field_from_json({**v, "fieldId": k}) for k, v in fields.items()],
     )
 
