@@ -27,7 +27,7 @@ from ..history import History
 from ..links import sanitize
 from ..models import Issue
 from ..outcome import REPORT, ExecReport
-from ..requests import AddRequest, FieldsRequest, HistoryClearRequest
+from ..requests import AddRequest, FieldsRequest, HistoryClearRequest, ReconcileRequest, SubRequest
 from ..results import FieldList, IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete
@@ -51,6 +51,35 @@ class Execution:
     typed: bool
     report: ExecReport = field(default_factory=ExecReport)
     settled: bool = False  # its completion has been delivered (once)
+    kind: str | None = None  # add/sub/reconcile/fields as parsed (see `command_kind`), else None
+
+    def __post_init__(self) -> None:
+        if self.kind is None:
+            self.kind = command_kind(self.line)
+
+
+def command_kind(line: str) -> str | None:
+    """Which result hook a line belongs to, from the same `split_line` + `parse_line` that decide
+    what runs (so `"reconcile" OP` is a reconcile). None: not a hooked command, or unparseable."""
+    words: list[str] = []
+    try:
+        words = split_line("help" if line == "?" else line)
+        request = parse_line(words).request
+        if request is None:  # `add --help`: nothing runs, but the run still settles as that verb
+            raise ValueError(line)
+    except Exception:  # noqa: BLE001 - malformed input never reaches routing
+        # Nothing ran, so no report exists: a board-submitted line still has to be settled as
+        # not created. Its intended verb is its first parsed word (never the raw text).
+        return words[0] if words and words[0] in RESULT_HOOKS else None
+    if isinstance(request, ReconcileRequest):
+        return "reconcile"
+    if isinstance(request, SubRequest):
+        return "sub"
+    if isinstance(request, AddRequest):
+        return "add"
+    if isinstance(request, FieldsRequest):
+        return "fields"
+    return None
 
 
 class ConsoleInput(Input):
@@ -326,7 +355,7 @@ class Console(Widget):
             return  # a completion is delivered once, whichever path settles it first
         ex.settled = True
         line = ex.line
-        verb = (line.split() or [''])[0]
+        verb = ex.kind
         if verb not in RESULT_HOOKS:
             return
         if verb in WRITES and self.on_write_done is not None:

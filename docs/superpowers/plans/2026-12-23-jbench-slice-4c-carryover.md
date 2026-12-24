@@ -111,6 +111,25 @@ Jira only; register rows V14 and V32–V37 are still `assumed`.
 - A stale pending card across the preview's off-loop action-log read
   (`app.py`).
 
+## Final whole-branch review (2026-12-23)
+
+Verdict: **with fixes**. Three findings, all fixed on the branch:
+
+1. *Important — quoted commands bypassed board settlement.* Completion routing
+   re-split the raw line, so `"reconcile" OP` ran but was not delivered as a
+   reconcile. Routing now uses the command the console parsed (`command_kind`,
+   the same `split_line` + `parse_line` that decide what runs; malformed input
+   yields no kind instead of crashing). Regression: quoted and plain
+   `reconcile` settle identically with `echo_commands` off; quoted `add` leaves
+   the board alone; an unbalanced line does not crash routing.
+2. *Minor — recreate notes omitted the replacement operation.* Notes for
+   create-again now name both operations (`op A, B`); `again_rejected` takes
+   `new_op` from the replacement's last attempt. Public output, JSON, exit codes
+   and the action log are unchanged.
+3. *Minor — the privacy test checked formatted notes only.* It now enters a
+   distinctive text-field value and asserts its raw bytes appear in no file
+   under the data, cache or config directories (non-vacuous checks kept).
+
 ## What the FUT must cover (Part D of the acceptance test)
 
 The FUT is kept outside the repository (maintainer's decision, 2026-12-23) and

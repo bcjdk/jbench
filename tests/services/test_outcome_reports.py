@@ -246,7 +246,8 @@ async def test_reconcile_again_rejected(r, rep):
     r.fake.fail_next("create_issue", JbenchError(ExitCode.PERMISSION, "permission_denied", "no"))
     with pytest.raises(JbenchError):
         await rec.run(OP_X, r.ctx, ScriptedUi(choices=[0]))
-    assert rep.reconcile.kind == "again_rejected"
+    new_op = next(o for o in r.log.operations() if o != OP_X)  # the replacement's operation
+    assert (rep.reconcile.kind, rep.reconcile.new_op) == ("again_rejected", new_op)
 
 
 async def test_reconcile_again_cancelled_before_send(r, rep):

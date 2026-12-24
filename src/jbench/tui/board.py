@@ -922,16 +922,17 @@ class Board(VerticalScroll, can_focus=True):
     def _apply_reconcile(self, op: str, rep: ReconcileReport, snap: Snapshot) -> bool:
         """The design's reconcile table for one snapshot; True: keep it. Notes name the operation(s)."""
         kind = rep.kind
+        both = (op, rep.new_op) if rep.new_op else (op,)
         if kind in (None, "unresolved", "again_not_sent"):
             return True
         if kind == "again_created":
-            self._note(f"not carried over automatically to {rep.new_key}", snap, (op,))
+            self._note(f"not carried over automatically to {rep.new_key}", snap, both)
         elif kind == "again_uncertain":
             self._note(f"not carried over automatically (replacement {rep.new_op}: outcome unknown)",
-                       snap, (op, rep.new_op) if rep.new_op else (op,))
+                       snap, both)
         elif kind == "again_rejected":
             self._note("the replacement was rejected; nothing was created by that attempt — "
-                       "what you entered", snap, (op,))
+                       "what you entered", snap, both)
         elif kind == "already_failed":
             self._note("what you entered", snap, (op,))
         return False  # found, already_created: nothing to show

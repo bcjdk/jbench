@@ -18,12 +18,23 @@ from tests.cli.test_fields_command import fm
 from tests.tui.test_app_layout import settle
 from tests.tui.test_board_render import wait_for, wait_for_screen
 from tests.tui.test_capture_detach import select_demo1, submit
-from tests.tui.test_capture_fields import board, editor, log_text, make
+from tests.tui.test_capture_fields import (
+    add_field,
+    board,
+    creates,
+    editor,
+    log_text,
+    make,
+    open_card,
+    set_region,
+    set_text,
+)
 from tests.tui.test_console_history import disk
 
 _ids = itertools.count(5000)
 UNKNOWN = JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome", "?")
 HEAD = "DEMO · Task · op opA"
+SECRET = "zq-unique-7731"  # a distinctive synthetic field value: must never reach a file
 
 
 def unknown_report(op: str = "opA") -> ExecReport:
@@ -101,7 +112,7 @@ async def test_reconcile_again_created_notes_then_drops():
         b, _ = await keep(pilot, app)
         text = await reconciled(pilot, app, b, rexec("opA", "again_created", "opB", "DEMO-101"))
         assert b._kept == {}
-        assert f"not carried over automatically to DEMO-101 — {HEAD}" in text and shown(text)
+        assert f"not carried over automatically to DEMO-101 — {HEAD}, opB" in text and shown(text)
 
 
 async def test_reconcile_again_uncertain_notes_once_at_a():
@@ -124,7 +135,7 @@ async def test_reconcile_again_rejected_notes():
         text = await reconciled(pilot, app, b, rexec("opA", "again_rejected", "opB"))
         assert b._kept == {} and shown(text)
         assert ("the replacement was rejected; nothing was created by that attempt — "
-                f"what you entered — {HEAD}") in text
+                f"what you entered — {HEAD}, opB") in text
 
 
 async def test_reconcile_already_created_drops_silently():
@@ -229,6 +240,58 @@ async def test_typed_reconcile_same_as_r():
         text = await reconciled(pilot, app, b, rexec("opA", "again_created", "opB", "DEMO-101",
                                                      typed=True))
         assert b._kept == {} and "not carried over automatically to DEMO-101" in text
+
+
+async def _typed(pilot, app, line):
+    inp = app.query_one("#console-input")
+    inp.value = line
+    inp.focus()
+    await pilot.press("enter")
+
+
+@pytest.mark.parametrize("word", ["reconcile", '"reconcile"', "'reconcile'"])
+async def test_quoted_reconcile_settles_like_plain(word, monkeypatch):
+    """Routing follows the parsed command, not the raw first word (echo off: no echoed line)."""
+    monkeypatch.setattr("jbench.services.reconcile.DELAYS", (0,))
+    app, _ctx, fake, store = make(cfg=_echo_off())
+    fake.create_outcome = "lost_before_create"
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await submit(pilot, app, stub=False)
+        b, console = board(app), app.query_one(Console)
+        await wait_for(pilot, lambda: b._kept and not b._submitted)
+        (op,) = b._kept
+        fake.create_outcome = "ok"
+        await _typed(pilot, app, f"{word} {op}")
+        await wait_for_screen(pilot, app, PromptScreen)
+        app.screen.query_one(OptionList).highlighted = 0
+        await pilot.press("enter")
+        await wait_for(pilot, lambda: not b._kept and not console.busy)
+        await settle(pilot)
+        text = log_text(app)
+        assert text.count("not carried over automatically to DEMO-") == 1 and shown(text)
+        assert b._kept == {} and b._early == {}
+
+
+async def test_quoted_add_runs_and_leaves_the_board_alone():
+    app, _ctx, fake, store = make(cfg=_echo_off())
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await _typed(pilot, app, '"add" -p DEMO -- Quoted')
+        console, b = app.query_one(Console), board(app)
+        await wait_for(pilot, lambda: creates(fake) and not console.busy)
+        await settle(pilot)
+        assert len(creates(fake)) == 1 and b._kept == {} and b._submitted == {} and b.drafts == {}
+
+
+async def test_malformed_line_never_crashes_routing():
+    app, *_ = make(cfg=_echo_off())
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await _typed(pilot, app, 'add "unbalanced')
+        console = app.query_one(Console)
+        await wait_for(pilot, lambda: "unbalanced quotes" in log_text(app) and not console.busy)
+        assert board(app)._kept == {}
 
 
 async def test_typed_reconcile_after_x():
@@ -572,11 +635,16 @@ async def test_notes_never_persisted(tmp_path, monkeypatch):
     fake.create_outcome = "lost_after_create"
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        await submit(pilot, app, stub=False)
+        await open_card(pilot, app, "DEMO-1", "n")
+        await pilot.press(*"First")
+        await add_field(pilot, app, "Region", set_region)
+        await add_field(pilot, app, "Description", set_text(SECRET))  # a text-field value
+        await pilot.press("enter")
         b = board(app)
         console = app.query_one(Console)
         await wait_for(pilot, lambda: b._kept and not b._submitted)
         (op,) = b._kept
+        assert SECRET in b._kept[op].fields.values()
         await select_demo1(pilot, app)
         await pilot.press("up", "x")
         await wait_for(pilot, lambda: store.pending() == [])
@@ -584,7 +652,7 @@ async def test_notes_never_persisted(tmp_path, monkeypatch):
         await wait_for(pilot, lambda: not console.busy and "reconcile" in " ".join(disk()))
         await settle(pilot)
         text = log_text(app)
-        assert "what you entered" in text and shown(text)
+        assert "what you entered" in text and shown(text) and SECRET in text
         entries = app.query_one("#console-input").entries
         assert entries == [f"reconcile {op}"] and disk() == entries
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
@@ -594,7 +662,7 @@ async def test_notes_never_persisted(tmp_path, monkeypatch):
     assert op in by_name["actions.log"] and "summary" in by_name["actions.log"]
     assert f"reconcile {op}" in by_name["history"]
     note_only = (b"what you entered", b"summary: First", b"Region: North, South",
-                 b"control characters shown escaped")
+                 b"control characters shown escaped", SECRET.encode())
     for path in files:
         data = path.read_bytes()
         for needle in note_only:

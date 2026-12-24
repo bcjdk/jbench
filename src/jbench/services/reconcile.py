@@ -246,4 +246,4 @@ def _mark_again(child: ExecReport) -> None:
     elif not c.attempts:
         _mark("again_not_sent")
     elif c.failure in ("rejected", "cancelled"):
-        _mark("again_rejected")
+        _mark("again_rejected", new_op=next(reversed(c.attempts)))  # the replacement's last attempt
