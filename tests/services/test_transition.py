@@ -187,11 +187,14 @@ async def test_no_such_transition_lists_available_exit_6(w):
 
 
 async def test_no_transitions_available_exit_6(w):
+    # Design note 2026-12-24: TARGET Done / `done` on a Done issue is "already there" (exit 6,
+    # its own message) before the empty list is considered; only the bare picker request says so.
     w = w(status="Done", cat="done")
     for kw in ({"target": "Done"}, {"done": True}, {}):
         e = await w.fail(**kw)
         assert (e.code, e.category) == (ExitCode.NOT_FOUND, "no_such_transition")
-        assert "permission" in e.message
+        assert ("permission" in e.message) == (kw == {})
+        assert ("already" in e.message) == (kw != {})
     assert w.lines() == [] and w.posts() == []
 
 

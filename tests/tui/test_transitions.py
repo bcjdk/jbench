@@ -438,3 +438,21 @@ def test_recovery_hint_on_child_card_is_not_a_parent_link(width):
     plain, links = clicks({"DEMO-5": mark})
     assert "r reconcile" in plain and "Sub-task of" not in plain
     assert not any("DEMO-9" in str(c) for c in links)
+
+
+async def test_s_picker_does_not_offer_the_current_status():
+    # Design note 2026-12-24: a team-managed workflow lets every status go to itself; not offered.
+    app, _, fake, _ = make()
+    fake.workflow = {**WORKFLOW, "In Progress": [
+        TransitionMeta(id="22", name="In Progress", to_status="In Progress",
+                       to_category="indeterminate"), *WORKFLOW["In Progress"]]}
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(pilot)
+        await select(pilot, app, "DEMO-1")
+        await pilot.press("s")
+        await wait_for_screen(pilot, app, PromptScreen)
+        assert picker_labels(app) == ["Resolve → Done (needs: Resolution)", "Close → Done",
+                                      "Back to To Do → To Do"]
+        await pilot.press("escape")
+        await settle(pilot)
+        assert posts(fake) == []

@@ -461,3 +461,44 @@ def test_help_and_completion_offer_status_and_done():
     assert "Usage: jbench done" in parse_line(["help", "done"]).help.text
     assert complete("status ", 7, ["DEMO-1"], []) == ["DEMO-1"]
     assert complete("done ", 5, ["DEMO-1"], []) == ["DEMO-1"]
+
+
+SELF_WORKFLOW = {
+    "Done": [TransitionMeta(id="43", name="Done", to_status="Done", to_category="done"),
+             TransitionMeta(id="44", name="Closed", to_status="Closed", to_category="done")],
+    "In Progress": [TransitionMeta(id="41", name="Done", to_status="Done", to_category="done"),
+                    TransitionMeta(id="42", name="In Progress", to_status="In Progress",
+                                   to_category="indeterminate")]}
+
+
+def test_done_on_done_issue_json_exit_6_empty_stdout_no_operation(capsys):
+    f = fake(SELF_WORKFLOW, status="Done", category="done")
+    assert main(["done", "DEMO-1", "--json"], mkctx(f)) == 6
+    out = capsys.readouterr()
+    assert out.out == ""
+    err = json.loads(out.err)["error"]
+    assert err["category"] == "no_such_transition" and "already Done" in err["message"]
+    assert log().lines(10) == [] and f.transitioned == []
+
+
+def test_status_to_current_status_human_exit_6(capsys):
+    f = fake(SELF_WORKFLOW)
+    assert main(["status", "DEMO-1", "in progress"], mkctx(f), False, False) == 6
+    out = capsys.readouterr()
+    assert out.out == "" and "already in In Progress" in out.err
+    assert log().lines(10) == [] and f.transitioned == []
+
+
+def test_status_to_other_status_no_input_still_exit_0(capsys):
+    f = fake(SELF_WORKFLOW)
+    assert main(["status", "DEMO-1", "Done", "--no-input"], mkctx(f), True, True) == 0
+    assert f.transitioned == [("DEMO-1", "41", {})]
+
+
+def test_show_and_list_json_keys_unchanged_by_status_ids(capsys):
+    f = fake(SELF_WORKFLOW)
+    assert main(["list", "--json"], mkctx(f), True, True) == 0
+    row = json.loads(capsys.readouterr().out)["issues"][0]
+    assert "status_id" not in row and "status_id" not in json.dumps(row)
+    assert main(["show", "DEMO-1", "--json"], mkctx(f), True, True) == 0
+    assert "status_id" not in capsys.readouterr().out
