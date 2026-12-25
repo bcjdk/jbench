@@ -7,11 +7,13 @@ from jbench.context import AppContext
 from jbench.errors import ExitCode, JbenchError
 from jbench.jira.fake import FakeJira
 from jbench.models import Project
+from jbench.outcome import CreateReport, ExecReport
 from jbench.store import BoardStore
 from jbench.tui.app import JbenchApp
 from jbench.tui.board import Board
 from jbench.tui.board_model import reselect
 from jbench.tui.capture import HINT, CaptureEditor
+from jbench.tui.console import Console, Execution
 from jbench.tui.tui_ui import FieldsScreen, PromptScreen
 from tests.cli.test_fields_command import (
     OPS_FIELDS,
@@ -25,6 +27,26 @@ from tests.services.test_destination import OPS, STD, hier
 from tests.tui.test_app_layout import log_text as _log_text
 from tests.tui.test_app_layout import settle
 from tests.tui.test_board_render import wait_for, wait_for_screen
+
+
+def execution(line: str) -> Execution:
+    return Execution(0, line, False, ExecReport())
+
+
+_ids = iter(range(1, 10_000))
+
+
+def with_report(ex: Execution, state: str) -> Execution:
+    """The execution as the services would leave it: one attempt in `state`."""
+    cr = CreateReport()
+    cr.sent("op1")
+    if state == "unknown":
+        cr.unknown("op1")
+    elif state == "rejected":
+        cr.rejected("op1")
+    ex.report = ExecReport(create=cr)
+    return ex
+
 
 BUSY_NOTE = "console busy — try again when the current command finishes"
 LOW = {"PRIORITY": None}
@@ -296,7 +318,7 @@ async def test_tab_when_console_busy_shows_busy_note():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await open_card(pilot, app, "DEMO-1", "n")
-        board(app).run_line = lambda line: False
+        board(app).run_line = lambda line: None
         await pilot.press("tab")
         await wait_for(pilot, lambda: editor(app).border_subtitle == BUSY_NOTE)
         assert app.focused is editor(app)
@@ -388,7 +410,11 @@ async def submit_first(pilot, app):
     await pilot.press(*"First")
     await add_field(pilot, app, "Region", set_region)
     sent = []
-    board(app).run_line = lambda line: sent.append(line) or True
+
+    def run(line):
+        sent.append(Execution(next(_ids), line, False, ExecReport()))
+        return sent[-1]
+    board(app).run_line = run
     await pilot.press("enter")
     await wait_for(pilot, lambda: sent and editor(app) is None)
     return sent[0]
@@ -413,10 +439,10 @@ async def test_late_completion_with_open_newer_draft_keeps_fields_off(make_error
     app, _ctx, _fake, _ = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        line = await submit_first(pilot, app)
+        ex = await submit_first(pilot, app)
         await open_card(pilot, app, "DEMO-1", "n")
         await pilot.press("ctrl+u", *"Second")
-        board(app).write_done(line, None, make_error())
+        board(app).write_done(with_report(ex, make_error.__name__), None, make_error())
         await settle(pilot)
         assert editor(app).value == "Second"
         assert board(app).card_line("lane:DEMO") == ""
@@ -428,26 +454,26 @@ async def test_late_completion_with_closed_newer_draft_keeps_fields_off(make_err
     app, _ctx, _fake, _ = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        line = await submit_first(pilot, app)
+        ex = await submit_first(pilot, app)
         await open_card(pilot, app, "DEMO-1", "n")
         await pilot.press("ctrl+u", *"Second", "escape")
         await wait_for(pilot, lambda: editor(app) is None)
-        board(app).write_done(line, None, make_error())
+        board(app).write_done(with_report(ex, make_error.__name__), None, make_error())
         await settle(pilot)
         assert board(app).drafts["lane:DEMO"] == "Second"
         no_fields(app)
 
 
-async def test_late_unknown_outcome_with_same_draft_restores_fields_quietly():
+async def test_late_unknown_outcome_keeps_the_snapshot_and_leaves_the_card_empty():
     app, _ctx, _fake, _ = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        line = await submit_first(pilot, app)
-        board(app).write_done(line, None, unknown())
+        ex = await submit_first(pilot, app)
+        board(app).write_done(with_report(ex, "unknown"), None, unknown())
         await settle(pilot)
         assert editor(app) is None  # exit 10 never reopens
-        assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
-        assert board(app).draft_meta["lane:DEMO"].type == "Task"
+        assert board(app).draft_fields == {} and board(app).draft_meta == {}
+        assert board(app)._kept["op1"].fields == {"customfield_10010": "1"}
 
 
 @pytest.mark.parametrize("close", [False, True])
@@ -457,13 +483,13 @@ async def test_retyped_identical_text_is_a_new_draft_and_gets_no_fields(make_err
     app, _ctx, _fake, _ = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        line = await submit_first(pilot, app)
+        ex = await submit_first(pilot, app)
         await open_card(pilot, app, "DEMO-1", "n")
         await pilot.press("ctrl+u", *"First")
         if close:
             await pilot.press("escape")
             await wait_for(pilot, lambda: editor(app) is None)
-        board(app).write_done(line, None, make_error())
+        board(app).write_done(with_report(ex, make_error.__name__), None, make_error())
         await settle(pilot)
         assert board(app).card_line("lane:DEMO") == ""
         b = board(app)
@@ -475,8 +501,8 @@ async def test_failure_reopen_of_the_same_draft_keeps_its_fields():
     app, _ctx, _fake, _ = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        line = await submit_first(pilot, app)
-        board(app).write_done(line, None, rejected())
+        ex = await submit_first(pilot, app)
+        board(app).write_done(with_report(ex, "rejected"), None, rejected())
         await wait_for(pilot, lambda: editor(app) is not None)
         assert editor(app).value == "First"
         assert board(app).card_line("lane:DEMO") == "Task · + Region"
@@ -492,11 +518,11 @@ async def lose_first(pilot, app, fake, store, outcome="lost_after_create"):
     await add_field(pilot, app, "Region", set_region)
     await pilot.press("enter")
     await wait_for(pilot, lambda: [p.state for p in store.pending()] == ["unknown"])
-    # The store turns `unknown` inside the create; the board restores the fields only when
+    # The store turns `unknown` inside the create; the board keeps the snapshot only when
     # the console reports the finished command, which can come later on a slow runner.
-    await wait_for(pilot, lambda: "lane:DEMO" in board(app).draft_fields)
+    await wait_for(pilot, lambda: board(app)._kept)
     await settle(pilot)
-    assert board(app).draft_fields["lane:DEMO"] == {"customfield_10010": "1"}
+    assert board(app).draft_fields == {} and board(app).draft_meta == {}  # the card stays empty
 
 
 async def select_pending(pilot, app):
@@ -527,7 +553,7 @@ async def test_reconcile_by_marker_clears_the_draft_fields(monkeypatch):
         await select_pending(pilot, app)
         await pilot.press("r")
         await wait_for(pilot, lambda: store.pending() == [])
-        await wait_for(pilot, lambda: not board(app)._inflight)  # the board saw the outcome
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)  # the console finished
         await settle(pilot)
         b = board(app)
         assert b.draft_fields == {} and b.draft_meta == {} and b.drafts == {}
@@ -545,7 +571,7 @@ async def test_create_again_clears_the_draft_fields(monkeypatch):
         await wait_for(pilot, lambda: len(app.screen_stack) > 1)
         await pilot.press("enter")
         await wait_for(pilot, lambda: len(creates(fake)) == 2 and store.pending() == [])
-        await wait_for(pilot, lambda: not board(app)._inflight)  # the board saw the outcome
+        await wait_for(pilot, lambda: not app.query_one(Console).busy)  # the console finished
         await settle(pilot)
         b = board(app)
         assert b.draft_fields == {} and b.draft_meta == {} and b.drafts == {}
@@ -561,14 +587,14 @@ async def test_newer_draft_keeps_its_fields_when_reconcile_completes(monkeypatch
         await select_pending(pilot, app)
         sent = []
         real = board(app).run_line
-        board(app).run_line = lambda line: sent.append(line) or True  # reconcile "in flight"
+        board(app).run_line = lambda line: sent.append(line) or execution(line)  # reconcile "in flight"
         await pilot.press("r")
         await wait_for(pilot, lambda: sent)
         board(app).run_line = real
         await open_card(pilot, app, "DEMO-1", "n")  # a newer draft starts meanwhile
         await pilot.press("ctrl+u", *"Second")
         await add_field(pilot, app, "Region", set_region)
-        board(app).write_done(sent[0], None, None)  # the reconcile finishes: First was created
+        board(app).write_done(execution(sent[0]), None, None)  # the reconcile finishes: First was created
         await settle(pilot)
         b = board(app)
         assert b.draft_fields["lane:DEMO"] == {"customfield_10010": "1"}

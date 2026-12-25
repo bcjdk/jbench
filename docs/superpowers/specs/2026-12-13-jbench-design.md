@@ -200,6 +200,8 @@ Parsing, execution, prompting and rendering are separated:
 ### 4.2 MVP command set (illustrative names, final names [builder])
 `init`, `logout [--purge]`, `doctor`, `list [--created] [-p KEY]... [--json|--csv]`, `projects [--all]`, `search TEXT`, `show KEY`, `open KEY|PROJECT`, `add [-p KEY] [--type T] [--assignee me|default|none] SUMMARY`, `sub PARENT SUMMARY`, `status KEY [TARGET]`, `done KEY`, `context [KEY|--clear]`, `pin/unpin PROJECT`, `alias NAME PROJECT`, `refresh`, `log [pending]`, `reconcile OP`, `log clear`, `cache clear`, `history clear`, `config …`, `shell install|uninstall`.
 
+Note (2026-12-23): the `jb` shorthand was dropped by the maintainer, so `shell install|uninstall` (above and in §4.1) is no longer part of the command set; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.
+
 ### 4.3 Selection, filter, context [decided]
 - **Selection**: transient highlighted card; drives `o`, `N`, `s`, preview. Never affects console writes.
 - **Filter**: view-only. Never affects writes.
@@ -441,7 +443,7 @@ Required scopes for scoped tokens: read issues/projects/users/issue properties, 
 3. Auth: email + API token; classic or scoped. Authenticated requests are sent **only** to the site origin (classic) or `https://api.atlassian.com/ex/jira/{cloudId}` (scoped), with redirects disabled on the authenticated client — any redirect is an error, credentials are never forwarded.
 4. Token storage: OS keychain (default) or env var `JBENCH_API_TOKEN` (for CI/runtime injection). Token commands are **not supported in MVP**. Token input hidden, never echoed, logged or added to history. The token is held in memory until step 5 succeeds.
 5. Verify: `GET /myself` (accountId, display name shown back), capability probe (search/jql, createmeta for one discovered project, create-properties support is only learned on first create — read-only probes only). Then commit config + keychain (staged, §6.3). Logged as an identity event.
-6. Optional: discover relevant projects (`assignee = currentUser() OR creator = currentUser()`, recent) and offer pins/aliases; optional inbox project (create permission verified via createmeta); explain default workflow mapping; optional `jb` shorthand.
+6. Optional: discover relevant projects (`assignee = currentUser() OR creator = currentUser()`, recent) and offer pins/aliases; optional inbox project (create permission verified via createmeta); explain default workflow mapping; optional `jb` shorthand. (Note, 2026-12-23: `jb` was dropped by the maintainer; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.)
 7. Optional import from jira-cli config (`~/.config/.jira/.config.yml` or `JIRA_CONFIG_FILE`): **only** server URL (subject to step 2 trust checks), login and auth type. No token, no executable settings are imported or referenced; the user enters the token or sets the env var.
 - No default project at any step. Non-interactive: `jbench init --site URL --email E --token-env JBENCH_API_TOKEN [--scoped] --yes`. `jbench doctor` reports config, identity, connectivity, auth, keychain, capabilities, link support, file locations (never secrets).
 
@@ -450,7 +452,9 @@ Required scopes for scoped tokens: read issues/projects/users/issue properties, 
 - Platforms: macOS and Linux tested in CI; Windows CI for CLI, TUI best-effort until manually verified. Support matrix lists only verified rows (§7.1).
 - License: MIT.
 
-### 8.3 `jb` shorthand [decided; bounded per review R21]
+### 8.3 `jb` shorthand [decided; bounded per review R21] — dropped 2026-12-23
+
+**Dropped 2026-12-23 by the maintainer; never implemented. Kept as history.** See `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.
 - Opt-in only (`init` offer or `jbench shell install [--shell zsh|bash|fish|pwsh]`). Target shell explicit (defaults to `$SHELL`, confirmed with the user).
 - Detection: `command -v jb` / `type jb` via `<shell> -ic` (zsh/bash), `type -q` (fish), `Get-Command` (PowerShell). **Boundary (documented)**: detects executables on PATH and aliases/functions/builtins defined by startup files; cannot see aliases defined only in an already-running session — the installer asks the user to confirm `jb` is unused in their open sessions. Conflict or low confidence → skip, offer an alternative name.
 - Install: shows the exact block and target file, asks for confirmation, backs up the file, writes a marked block (`# >>> jbench >>>` … `# <<< jbench <<<`); idempotent.
@@ -514,10 +518,10 @@ Board (post-it + compact, grouping rule §3.1), console with executor dispatch, 
 - AC8: Missing required single-select and text fields → one dialog for both, summary preserved; unsupported field → values preserved, field named, Jira path offered; repeated rejection stops after the loop guard. Permission error → visible, input preserved.
 - AC9: Uncertain create cases (fake adapter): (a) server-side created, marker present → exact match, no duplicate; (b) pre-existing issue with identical summary from 30 s earlier → not confirmed (different/no marker); (c) marker unsupported, multiple candidates → shown, user decides; (d) nothing created → stays `unknown`, explicit "create again" required; (e) process killed after `sent` → next start surfaces the op; (f) acknowledged create followed by failed retrieval → `acked`, no resubmit offered.
 
-**Slice 4 — Transitions + project selection improvements + `jb`**
-`status`/`done`, transition picker with required fields, transition reconciliation, pins/aliases/recents ranking, `shell install/uninstall`.
+**Slice 4 — Transitions + project selection improvements + `jb`** (the `jb` shorthand, `shell install/uninstall` and AC11 were dropped 2026-12-23; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`)
+`status`/`done`, transition picker with required fields, transition reconciliation, pins/aliases/recents ranking, `shell install/uninstall`. (Note, 2026-12-23: the `jb` shorthand and `shell install/uninstall` were dropped by the maintainer and slice 4c fixed the board's draft handling instead; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.)
 - AC10: Only Jira-available transitions offered; invalid target → error listing valid ones; changed-in-Jira → rejected, refresh, re-offer; uncertain transition → `observed` or `unknown` per §6.5, never auto-retried.
-- AC11: An existing `jb` executable, or an alias/function defined in startup files, is left untouched and an alternative is offered; install shows the change first; install/uninstall idempotent; modified block not removed without `--force`. (Session-only aliases are outside detection; documented.)
+- AC11 (**dropped** 2026-12-23 — the maintainer dropped the `jb` shorthand; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`): An existing `jb` executable, or an alias/function defined in startup files, is left untouched and an alternative is offered; install shows the change first; install/uninstall idempotent; modified block not removed without `--force`. (Session-only aliases are outside detection; documented.)
 
 Deferred: drag/drop, project move/re-file, offline drafts, personal focus, Data Center, workflow-mapping UI, token commands, profiles, standalone binaries.
 
@@ -529,11 +533,11 @@ Deferred: drag/drop, project move/re-file, offline drafts, personal focus, Data 
 - **Adapter contract**: behavioural guarantees, not just shapes — pagination incl. failure mid-way, delayed search visibility, ambiguous outcomes (response lost after server-side effect), 401/403/404/429/5xx, redirects. REST adapter tested against synthetic fixtures shaped from Atlassian docs via `respx`; the fake adapter is controllable (latency, reordering, failure injection) and passes the same suite. Each contract item references its verification-register entry.
 - **CLI**: Click/executor tests; golden outputs (OSC 8 on/off, JSON/CSV); no `\x1b` in structured/piped output; exit codes and stdout/stderr separation per §4.7; non-interactive never blocks on input.
 - **TUI**: Textual Pilot interaction tests (focus layers, shortcut isolation, inline capture, context menu, failure/recovery flows, mode switching state preservation, keyboard link reach) at fixed sizes 120×40, 100×24, 80×24, 60×15 asserting widget state and rendered text (no screenshot-comparison library — product owner decision 2026-12-14); visual review is a human gate.
-- **Onboarding/security**: init with fake HTTP — classic vs scoped, bad token, non-atlassian host, redirect during auth, wrong-account token, staged reconfiguration aborted midway, keychain unavailable, non-interactive, jira-cli import (synthetic config, no token/exec import), `jb` detection with fake shells.
+- **Onboarding/security**: init with fake HTTP — classic vs scoped, bad token, non-atlassian host, redirect during auth, wrong-account token, staged reconfiguration aborted midway, keychain unavailable, non-interactive, jira-cli import (synthetic config, no token/exec import), `jb` detection with fake shells (dropped 2026-12-23 with the `jb` shorthand; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`).
 - **Crash recovery**: kill between `sent` and response; restart surfaces op; reconcile.
 - **Performance**: §9 protocol on datasets S/M/L.
 - **No live Jira calls** in development or automated tests until a target and operations are explicitly approved.
-- **Manual matrix** (`docs/support-matrix.md`): OSC 8 and mouse in iTerm2, Terminal.app, WezTerm, kitty, Ghostty, GNOME Terminal, Windows Terminal; inside tmux; shells zsh, bash, fish, PowerShell for `jb`.
+- **Manual matrix** (`docs/support-matrix.md`): OSC 8 and mouse in iTerm2, Terminal.app, WezTerm, kitty, Ghostty, GNOME Terminal, Windows Terminal; inside tmux; shells zsh, bash, fish, PowerShell for `jb` (the `jb` shell matrix was dropped 2026-12-23; see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`).
 
 ---
 

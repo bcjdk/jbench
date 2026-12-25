@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import os
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import partial
 from typing import ClassVar
 
@@ -25,7 +26,14 @@ from ..executor import Executor
 from ..history import History
 from ..links import sanitize
 from ..models import Issue
-from ..requests import AddRequest, FieldsRequest, HistoryClearRequest
+from ..outcome import REPORT, ExecReport
+from ..requests import (
+    AddRequest,
+    FieldsRequest,
+    HistoryClearRequest,
+    ReconcileRequest,
+    SubRequest,
+)
 from ..results import FieldList, IssueDetail, Message, Opened, WriteResult
 from .board import RefLinks
 from .complete import complete
@@ -38,6 +46,46 @@ BUSY = "busy: a command is running (ctrl+c to cancel)"
 WRITES = {"add", "sub", "reconcile"}
 RESULT_HOOKS = WRITES | {"fields"}
 NEVER_REFILL = {ExitCode.UNKNOWN_OUTCOME, ExitCode.ACKED_DETAILS_UNAVAILABLE}
+
+
+@dataclass(eq=False)
+class Execution:
+    """One console run. Identity, not the line text, tells two identical lines apart; the
+    report is filled by the services while it runs (see jbench.outcome)."""
+    id: int
+    line: str
+    typed: bool
+    report: ExecReport = field(default_factory=ExecReport)
+    settled: bool = False  # its completion has been delivered (once)
+    kind: str | None = None  # add/sub/reconcile/fields as parsed (see `command_kind`), else None
+
+    def __post_init__(self) -> None:
+        if self.kind is None:
+            self.kind = command_kind(self.line)
+
+
+def command_kind(line: str) -> str | None:
+    """Which result hook a line belongs to, from the same `split_line` + `parse_line` that decide
+    what runs (so `"reconcile" OP` is a reconcile). None: not a hooked command, or unparseable."""
+    words: list[str] = []
+    try:
+        words = split_line("help" if line == "?" else line)
+        request = parse_line(words).request
+        if request is None:  # `add --help`: nothing runs, but the run still settles as that verb
+            raise ValueError(line)
+    except Exception:  # noqa: BLE001 - malformed input never reaches routing
+        # Nothing ran, so no report exists: a board-submitted line still has to be settled as
+        # not created. Its intended verb is its first parsed word (never the raw text).
+        return words[0] if words and words[0] in RESULT_HOOKS else None
+    if isinstance(request, ReconcileRequest):
+        return "reconcile"
+    if isinstance(request, SubRequest):
+        return "sub"
+    if isinstance(request, AddRequest):
+        return "add"
+    if isinstance(request, FieldsRequest):
+        return "fields"
+    return None
 
 
 class ConsoleInput(Input):
@@ -132,10 +180,12 @@ class ConsoleLog(RefLinks, RichLog):
         if sel is not None and (span := sel.get_span(y)) is not None:
             # ponytail: character offsets used as cells, like Textual's Log; wide glyphs skew it
             start, end = span
-            end = strip.cell_length if end == -1 else end
-            head, mid, tail = strip.divide([start, end, strip.cell_length])
-            style = self.screen.get_component_rich_style("screen--selection")
-            strip = Strip.join([head, mid.apply_style(style), tail])
+            size = strip.cell_length
+            start, end = min(max(start, 0), size), size if end == -1 else min(max(end, 0), size)
+            if start < end:  # a span wholly past the line's end highlights nothing
+                head, mid, tail = strip.divide([start, end, size])
+                style = self.screen.get_component_rich_style("screen--selection")
+                strip = Strip.join([head, mid.apply_style(style), tail])
         # max_lines is never set here, so _start_line stays 0 and (y, scroll_x, width) is unique.
         elif (y, scroll_x, width) in self._line_cache:
             return self._line_cache[(y, scroll_x, width)]
@@ -161,15 +211,15 @@ class Console(Widget):
         self.executor = executor
         self._worker: Worker | None = None
         self._started: Worker | None = None  # last worker whose _run began
-        self._line = ""
-        self._typed = False
+        self._execution: Execution | None = None
+        self._counter = 0
         self.history: History | None = None
         self._hist_lock = asyncio.Lock()  # one load-then-rewrite at a time
         # Set by the app: lets `show KEY` refresh a board card (token taken before the call).
         self.on_issue: Callable[[float, Issue], None] | None = None
         self.token: Callable[[], float] | None = None
         # Set by the app: told about every finished add/sub/reconcile line (typed or not).
-        self.on_write_done: Callable[[str, WriteResult | None, JbenchError | None], None] | None = None
+        self.on_write_done: Callable[[Execution, WriteResult | None, JbenchError | None], None] | None = None
         # Same for `fields` lines (the board's `tab`): told the FieldList or the error.
         self.on_fields_done: Callable[[str, FieldList | None, JbenchError | None], None] | None = None
         # The workspace clears under the append lock and forgets the in-memory entries too.
@@ -253,25 +303,29 @@ class Console(Widget):
         self._record(line)
         self.start(line, typed=True)
 
-    def start(self, line: str, typed: bool = False, exact_project: bool = False) -> bool:
-        """Run `line` as a command (typed, or issued by a board action); False when busy.
+    def start(self, line: str, typed: bool = False, exact_project: bool = False) -> Execution | None:
+        """Run `line` as a command (typed, or issued by a board action); None when busy.
         `exact_project`: the caller built `-p` from a Jira key (board lane), so no name lookup."""
         if self.busy:
             self.log_line(BUSY)
-            return False
-        self._line, self._typed = line, typed
+            return None
+        self._counter += 1
+        self._execution = ex = Execution(self._counter, line, typed)
         # A callable, not a coroutine object: a worker cancelled before its first step
         # would otherwise leave an un-awaited coroutine behind.
-        self._worker = self.run_worker(partial(self._run, line, typed, exact_project), group="command",
+        self._worker = self.run_worker(partial(self._run, ex, exact_project), group="command",
                                        exit_on_error=False)
-        return True
+        return ex
 
-    async def _run(self, line: str, typed: bool = False, exact_project: bool = False) -> None:
+    async def _run(self, ex: Execution, exact_project: bool = False) -> None:
+        line = ex.line
         self._started = worker = self._worker  # busy-gating: only the latest worker can start
+        token = REPORT.set(ex.report)  # per execution: the worker's task runs this directly
         try:
             parsed = parse_line(split_line("help" if line == "?" else line))
             if parsed.help is not None:
                 self.log_line(parsed.help.text)
+                self._write_done(ex, None, None)  # a help run settles like any other
                 return
             check_scope(parsed.request, "workspace")  # before the executor: init must never run here
             if exact_project and isinstance(parsed.request, AddRequest | FieldsRequest):
@@ -288,37 +342,43 @@ class Console(Widget):
                 self.log_line(w)
             if isinstance(result, Opened) and not result.launched:  # console may be hidden
                 self.notify(render(result, "human", site, links=False), markup=False)
-            self._write_done(line, result, None)
+            self._write_done(ex, result, None)
         except asyncio.CancelledError:
             # App shutting down: widgets/screens already gone.
             with contextlib.suppress(NoMatches, NoScreen, ScreenStackError):
-                self._fail("cancelled", line, worker, typed)  # after the command has unwound
+                self._fail("cancelled", ex, worker)  # after the command has unwound
             raise
         except Cancelled as e:
-            self._fail("cancelled", line, worker, typed, e)
+            self._fail("cancelled", ex, worker, e)
         except JbenchError as e:
-            self._fail(render_error(e, as_json=False), line, worker, typed, e)
+            self._fail(render_error(e, as_json=False), ex, worker, e)
         except Exception as e:  # noqa: BLE001 - a command must never take down the TUI
             msg = f"error: {sanitize(str(e))}"
-            self._fail(msg, line, worker, typed, JbenchError(ExitCode.INTERNAL, "internal", msg))
+            self._fail(msg, ex, worker, JbenchError(ExitCode.INTERNAL, "internal", msg))
+        finally:
+            REPORT.reset(token)
 
-    def _write_done(self, line: str, result: object, error: JbenchError | None) -> None:
-        verb = (line.split() or [''])[0]
+    def _write_done(self, ex: Execution, result: object, error: JbenchError | None) -> None:
+        if ex.settled:
+            return  # a completion is delivered once, whichever path settles it first
+        ex.settled = True
+        line = ex.line
+        verb = ex.kind
         if verb not in RESULT_HOOKS:
             return
         if verb in WRITES and self.on_write_done is not None:
-            self.on_write_done(line, result if isinstance(result, WriteResult) else None, error)
+            self.on_write_done(ex, result if isinstance(result, WriteResult) else None, error)
         elif verb == "fields" and self.on_fields_done is not None:
             self.on_fields_done(line, result if isinstance(result, FieldList) else None, error)
 
-    def _fail(self, message: str, line: str, worker: Worker | None, typed: bool,
+    def _fail(self, message: str, ex: Execution, worker: Worker | None,
               error: JbenchError | None = None) -> None:
         """Log a failure and give the user back the line they typed, unless a newer
         submission has replaced this worker (a late unwind must not resurrect an old line).
         Board-started commands never fill the input; hidden or covered, they toast."""
         self.log_line(message)
-        self._write_done(line, None, error or Cancelled())
-        if not typed:
+        self._write_done(ex, None, error or Cancelled())
+        if not ex.typed:
             if not self.display or self.screen is not self.app.screen:
                 self.notify(message, severity="error", markup=False)  # message is sanitized
             return
@@ -326,11 +386,11 @@ class Console(Widget):
             return  # the write may have happened (10) or did (12): offering it again invites a repeat
         inp = self.query_one("#console-input", Input)
         if self._worker is worker and not inp.value:  # never clobber text typed while it ran
-            inp.value = line
+            inp.value = ex.line
 
     def cancel(self) -> None:
         w = self._worker
         if self.busy:
             w.cancel()  # TuiUi.choose dismisses any open prompt
             if self._started is not w:  # cancelled before its first step: _run never runs
-                self._fail("cancelled", self._line, w, self._typed)
+                self._fail("cancelled", self._execution, w)

@@ -11,6 +11,13 @@ maintainer session ran task capture against one live Jira Cloud site (macOS):
 and recovery after a create was killed mid-flight (`log pending`, the duplicate
 guard, `reconcile` with "create again"). `reconcile` finding a lost issue by
 its marker has only been exercised against the mock.
+On 2026-12-24/25 a third session (macOS) ran the 0.2.0 acceptance test on
+one team-managed project: capture again, required-field prompts, status
+changes (`status`, `done`, board `s` and the menu, "changed in Jira", an
+interrupted change and its reconcile), and pins. It found three faults, fixed
+before release (a missing `[+]` on the top lane; transitions to the current
+status offered and sent; ambiguous picker labels). Not run live: `--field`,
+board `tab`, and 4c's board drafts (automated tests only).
 
 ## Terminals (OSC 8 links, mouse)
 
@@ -35,20 +42,17 @@ its marker has only been exercised against the mock.
 | F1-F8 keys inside tmux and in each terminal above | not yet verified |
 | Windows Terminal / Windows console | not yet verified |
 
-## Shells (`jb` shorthand, not yet implemented)
+## Shells
 
-| Shell | Detection and install |
-|---|---|
-| zsh | not yet verified |
-| bash | not yet verified |
-| fish | not yet verified |
-| PowerShell | not yet verified |
+The optional `jb` shorthand and its shell matrix were dropped by the maintainer on
+2026-12-23 (see `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`);
+users who want `jb` set their own alias. No shell row is claimed.
 
 ## Jira
 
 | Target | Status |
 |---|---|
-| Jira Cloud (`*.atlassian.net`) | read-only smoke test by the maintainer on one site (2026-12-15); task capture checked by hand on one site (2026-12-16; scope above, open items in the [verification register](verification-register.md)); status transitions work against a mock Jira only (not yet used live) |
+| Jira Cloud (`*.atlassian.net`) | read-only smoke test by the maintainer on one site (2026-12-15); task capture checked by hand on one site (2026-12-16; scope above, open items in the [verification register](verification-register.md)); status transitions checked by hand on one team-managed project (2026-12-24/25); `--field`/board `tab` (4b) and board drafts (4c) against a mock Jira only |
 | Custom-domain Cloud sites | unsupported |
 | Data Center | unsupported / deferred |
 

@@ -1,7 +1,17 @@
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+_STATUS_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def valid_status_id(v: Any) -> str | None:
+    """A status id is trusted only if it is a string token (Jira documents ids as strings): 1-64 of
+    letters, digits, `_`, `-`. Anything else — integers included — is unknown (None): validated,
+    never repaired, so a damaged id can't match another."""
+    return v if isinstance(v, str) and _STATUS_ID.fullmatch(v) else None
 
 
 class _Frozen(BaseModel):
@@ -26,6 +36,12 @@ class Issue(_Frozen):
     summary: str
     status: str
     status_category: Literal["new", "indeterminate", "done", "unknown"]
+    status_id: str | None = None  # Jira's status id: what "the same status" means for transitions
+
+    @field_validator("status_id", mode="before")
+    @classmethod
+    def _trusted_status_id(cls, v: Any) -> str | None:
+        return valid_status_id(v)
     issue_type: str
     hierarchy_level: int | None
     project: Project
@@ -82,4 +98,10 @@ class TransitionMeta(_Frozen):
     name: str
     to_status: str
     to_category: Literal["new", "indeterminate", "done", "unknown"]
+    to_status_id: str | None = None
+
+    @field_validator("to_status_id", mode="before")
+    @classmethod
+    def _trusted_to_status_id(cls, v: Any) -> str | None:
+        return valid_status_id(v)
     fields: list[FieldMeta] = []

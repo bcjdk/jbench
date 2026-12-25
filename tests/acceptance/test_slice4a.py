@@ -125,7 +125,8 @@ async def test_ac10_invalid_target_lists_valid_ones(capsys):
     err = capsys.readouterr().err
     assert "no transitions are available to you for DEMO-3" in err and "permission" in err
     assert await asyncio.to_thread(main, ["done", "DEMO-3", "--no-input"], mkctx(done), True, True) == 6
-    assert "no transitions are available to you for DEMO-3" in capsys.readouterr().err
+    # design note 2026-12-24: `done` on an already-Done issue is "already there" (exit 6), not "none available"
+    assert "DEMO-3 is already Done (Done); nothing was changed" in capsys.readouterr().err
     assert posts(done) == [] and log().lines(10) == []
 
     app, _, fake, store = make([issue(1, "In Progress")])

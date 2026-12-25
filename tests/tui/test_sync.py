@@ -175,6 +175,7 @@ async def test_identity_mismatch_in_app_blocks_console():
     async with app.run_test(size=(120, 40)) as pilot:
         await wait_for(pilot, lambda: store.state == "blocked")
         await wait_for(pilot, lambda: MISMATCH in header(app))
+        app.query_one("#console-input").focus()
         app.query_one("#console-input").value = "list"
         await pilot.press("enter")
         await wait_for(pilot, lambda: "error: token belongs to a different account" in log_text(app))
@@ -387,6 +388,7 @@ async def _refresh_output(syncer_setup, before=None) -> str:
         await wait_for(pilot, lambda: store.state in ("complete", "blocked"))
         if before:
             before(fake)
+        app.query_one("#console-input").focus()
         app.query_one("#console-input").value = "refresh"
         await pilot.press("enter")
         await wait_for(pilot, lambda: "> refresh" in log_text(app)

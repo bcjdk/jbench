@@ -41,6 +41,7 @@ async def test_tab_completes_unique_and_lists_ambiguous():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await app.run_action("focus_console")
+        await settle(pilot)
         inp = app.query_one("#console-input")
         inp.value = "proj"
         inp.cursor_position = 4
@@ -62,6 +63,7 @@ async def test_tab_without_candidates_moves_focus():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await app.run_action("focus_console")
+        await settle(pilot)
         inp = app.query_one("#console-input")
         inp.value = "zzz"
         inp.cursor_position = 3
@@ -80,6 +82,7 @@ async def test_completion_offers_alias_names():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await app.run_action("focus_console")
+        await settle(pilot)
         inp = app.query_one("#console-input")
         inp.value = "add -p f"
         inp.cursor_position = 8
@@ -113,6 +116,7 @@ async def test_tab_midline_keeps_tail_and_hostile_keys_never_surface():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         await app.run_action("focus_console")
+        await settle(pilot)
         inp = app.query_one("#console-input")
         inp.value = "proj --json"
         inp.cursor_position = 4

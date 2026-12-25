@@ -9,7 +9,7 @@ from typing import Any
 
 from .config import identity_dir
 from .links import sanitize
-from .models import Identity, Issue
+from .models import Identity, Issue, valid_status_id
 
 
 @dataclass(frozen=True)
@@ -33,13 +33,22 @@ def _clean(v: Any) -> Any:
     return v
 
 
+def _issue(row: Any) -> Issue:
+    """The id is checked on the raw value: `_clean` would repair a damaged one into a valid-looking one."""
+    sid = valid_status_id(row.get("status_id")) if isinstance(row, dict) else None
+    clean = _clean(row)
+    if isinstance(clean, dict):
+        clean["status_id"] = sid
+    return Issue.model_validate(clean)
+
+
 def load_snapshot(identity: Identity) -> Snapshot | None:
     try:
         d = json.loads(snapshot_path(identity).read_text(encoding="utf-8"))
         if (d["version"] != 1 or d["cloud_id"] != identity.cloud_id
                 or d["account_id"] != identity.account_id):
             return None
-        return Snapshot(issues=[Issue.model_validate(_clean(i)) for i in d["issues"]],
+        return Snapshot(issues=[_issue(i) for i in d["issues"]],
                         synced_at=datetime.fromisoformat(d["synced_at"]))
     except Exception:  # noqa: BLE001 - any unreadable cache is just a cold start
         return None

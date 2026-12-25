@@ -41,11 +41,12 @@ async def test_pin_by_alias_and_name_stores_key():
     _fake, ctx, svc = world(aliases={"front": "WEB"})
     r = await svc.pin(PinRequest(project="front"))
     assert r.pins == ["WEB"] and r.aliases == {"front": "WEB"}
+    assert r.confirmation == "Pinned WEB"
     assert load_config().projects.pins == ["WEB"]
     assert ctx.require_config().projects.pins == ["WEB"]
 
     r = await svc.pin(PinRequest(project="Operations"))
-    assert r.pins == ["WEB", "OPS"]
+    assert r.pins == ["WEB", "OPS"] and r.confirmation == "Pinned OPS"
     assert load_config().projects.pins == ["WEB", "OPS"]
 
 
@@ -53,6 +54,7 @@ async def test_duplicate_pin_is_noted_and_not_duplicated():
     _fake, _ctx, svc = world(pins=["OPS"])
     r = await svc.pin(PinRequest(project="ops"))
     assert r.pins == ["OPS"]
+    assert r.confirmation is None
     assert r.notes == ["OPS is already pinned"]
     assert load_config().projects.pins == ["OPS"]
 
@@ -76,7 +78,7 @@ async def test_unpin_of_deleted_project_is_local_first():
     fake, _ctx, svc = world(projects=(DEMO, OPS), pins=["GONE"])
     no_calls(fake)
     r = await svc.unpin(UnpinRequest(project="gone"))
-    assert r.pins == []
+    assert r.pins == [] and r.confirmation == "Unpinned GONE"
     assert fake.calls == []
     assert load_config().projects.pins == []
 
@@ -84,7 +86,7 @@ async def test_unpin_of_deleted_project_is_local_first():
 async def test_unpin_by_name_resolves_then_removes():
     fake, _ctx, svc = world(pins=["OPS"])
     r = await svc.unpin(UnpinRequest(project="Operations"))
-    assert r.pins == []
+    assert r.pins == [] and r.confirmation == "Unpinned OPS"
     assert load_config().projects.pins == []
     assert [c[0] for c in fake.calls]
 
@@ -247,7 +249,7 @@ async def test_alias_remove_is_local_first_case_insensitive():
     fake, _ctx, svc = world(aliases={"front": "WEB"})
     no_calls(fake)
     r = await svc.alias(AliasRequest(name="FRONT", remove=True))
-    assert r.aliases == {}
+    assert r.aliases == {} and r.confirmation == "Removed alias front"
     assert fake.calls == []
     assert load_config().projects.aliases == {}
 
@@ -258,6 +260,7 @@ async def test_alias_remove_unknown_notes_and_saves_nothing():
     before = config_path().read_bytes()
     r = await svc.alias(AliasRequest(name="x", remove=True))
     assert r.aliases == {"front": "WEB"}
+    assert r.confirmation is None
     assert r.notes == ['no alias "x"']
     assert fake.calls == []
     assert config_path().read_bytes() == before

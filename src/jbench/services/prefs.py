@@ -27,9 +27,11 @@ class PrefsService:
 
     @staticmethod
     def _result(cfg: Config, notes: Sequence[str] = (),
-                warnings: Sequence[str] = ()) -> ProjectPrefsResult:
+                warnings: Sequence[str] = (),
+                confirmation: str | None = None) -> ProjectPrefsResult:
         return ProjectPrefsResult(pins=list(cfg.projects.pins),
                                   aliases=dict(cfg.projects.aliases),
+                                  confirmation=confirmation,
                                   notes=list(notes), warnings=list(warnings))
 
     @staticmethod
@@ -67,15 +69,18 @@ class PrefsService:
                                        cfg.projects.aliases)
         key = self._key(resolved.project, req.project)
         notes: list[str] = []
+        confirmation: str | None = None
 
         def change(current: Config) -> Config:
+            nonlocal confirmation
             if key in current.projects.pins:
                 notes.append(f"{key} is already pinned")
                 return current
+            confirmation = f"Pinned {key}"
             return current.model_copy(update={"projects": current.projects.model_copy(
                 update={"pins": [*current.projects.pins, key]})})
         new = await self._save(change)
-        return self._result(new, notes, resolved.notes)
+        return self._result(new, notes, resolved.notes, confirmation)
 
     async def _on_disk(self) -> Config:
         """The preferences as they are now (this context's copy may be stale). Falls back to the
@@ -109,16 +114,19 @@ class PrefsService:
                 target = label = self._key(resolved.project, req.project)
         # Whether it is pinned is decided below, on the file as it is under the lock.
         notes: list[str] = []
+        confirmation: str | None = None
 
         def change(current: Config) -> Config:  # decided on the file as it is under the lock
+            nonlocal confirmation
             rest = [p for p in current.projects.pins if p.casefold() != target.casefold()]
             if len(rest) == len(current.projects.pins):
                 notes.append(f"{label} is not pinned")
                 return current
+            confirmation = f"Unpinned {label}"
             return current.model_copy(update={"projects": current.projects.model_copy(
                 update={"pins": rest})})
         new = await self._save(change)
-        return self._result(new, notes, warnings)
+        return self._result(new, notes, warnings, confirmation)
 
     async def alias(self, req: AliasRequest) -> ProjectPrefsResult:
         cfg = self.ctx.require_config()
@@ -126,17 +134,20 @@ class PrefsService:
         if req.remove:
             name = (req.name or "").lower()
             notes: list[str] = []
+            confirmation: str | None = None
 
             def remove(current: Config) -> Config:  # decided on the file as it is under the lock
+                nonlocal confirmation
                 aliases = {n: k for n, k in current.projects.aliases.items()
                            if n.lower() != name}
                 if len(aliases) == len(current.projects.aliases):
                     notes.append(f'no alias "{sanitize(name)}"')
                     return current
+                confirmation = f"Removed alias {name}"
                 return current.model_copy(update={"projects": current.projects.model_copy(
                     update={"aliases": aliases})})
             new = await self._save(remove)
-            return self._result(new, notes)
+            return self._result(new, notes, confirmation=confirmation)
 
         if req.name is None:
             return self._result(cfg)

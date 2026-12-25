@@ -33,7 +33,9 @@ def prompt(app) -> str:
 
 
 async def run(pilot, app, line):
-    app.query_one("#console-input").value = line
+    inp = app.query_one("#console-input")
+    inp.focus()
+    inp.value = line
     await pilot.press("enter")
 
 

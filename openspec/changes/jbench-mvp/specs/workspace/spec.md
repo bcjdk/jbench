@@ -20,7 +20,11 @@ The board SHALL switch to compact one-line cards when post-it cards do not fit, 
 - **THEN** one pane is shown with a status line and the user can switch panes
 
 ### Requirement: Focus model
-Focus SHALL be on the board, the console or a modal overlay. Single-key shortcuts SHALL act only when the board has focus; while the console has focus, printable keys SHALL go to the input. Escape SHALL close an overlay and return focus to its origin; Escape in the console SHALL return focus to the board without clearing input. Context-sensitive shortcut hints SHALL be visible and full help available.
+Focus SHALL be on the board, the console or a modal overlay. The workspace SHALL open with the board focused, unless it opens in the console-only layout. Single-key shortcuts SHALL act only when the board has focus; while the console has focus, printable keys SHALL go to the input. Escape SHALL close an overlay and return focus to its origin; Escape in the console SHALL return focus to the board without clearing input. Context-sensitive shortcut hints SHALL be visible and full help available.
+
+#### Scenario: Starting focus
+- **WHEN** the workspace opens in the split or board-only layout, or in the console-only layout
+- **THEN** the board has focus, except in the console-only layout where the console input has focus
 
 #### Scenario: Typing never triggers shortcuts
 - **WHEN** the console has focus and the user types `ns`

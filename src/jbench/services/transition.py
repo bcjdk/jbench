@@ -29,11 +29,36 @@ class Match(NamedTuple):
     auto: bool
 
 
-def match(transitions: list[TransitionMeta], target: str | None, done: bool) -> Match:
+def same_status(a_id: str | None, a_name: str, b_id: str | None, b_name: str) -> tuple[bool, bool]:
+    """The one rule for "same status": ids when both are known, else names. (same, certain)."""
+    if a_id is not None and b_id is not None:
+        return a_id == b_id, True
+    return normalise_target(a_name) == normalise_target(b_name), False
+
+
+def eligible(issue: Issue, ts: list[TransitionMeta]) -> tuple[list[TransitionMeta], bool]:
+    """Transitions that leave the issue's current status, and whether any comparison was uncertain
+    (a name-only comparison never permits an unattended send)."""
+    out: list[TransitionMeta] = []
+    uncertain = False
+    for t in ts:
+        same, certain = same_status(issue.status_id, issue.status, t.to_status_id, t.to_status)
+        uncertain = uncertain or not certain
+        if not same:
+            out.append(t)
+    return out, uncertain
+
+
+def match(transitions: list[TransitionMeta], target: str | None, done: bool,
+          veto: bool | None = None) -> Match:
+    """`veto` (done only): an unknown-category transition exists on Jira's full list; by default it
+    is computed from `transitions`."""
     if done:
         if target is not None:
             raise ValueError("target and done are mutually exclusive")
-        if any(t.to_category == "unknown" for t in transitions):
+        if veto is None:
+            veto = any(t.to_category == "unknown" for t in transitions)
+        if veto:
             return Match(list(transitions), False)
         cands = [t for t in transitions if t.to_category == "done"]
         return Match(cands, len(cands) == 1)
@@ -46,8 +71,15 @@ def match(transitions: list[TransitionMeta], target: str | None, done: bool) -> 
     return Match(cands, len(cands) == 1)
 
 
+def _line(t: TransitionMeta) -> str:
+    """The destination alone when the transition is named after it, else `name → destination`."""
+    if normalise_target(t.name) == normalise_target(t.to_status):
+        return sanitize(t.to_status)
+    return f"{sanitize(t.name)} → {sanitize(t.to_status)}"
+
+
 def label(t: TransitionMeta, specs: list[FieldSpec]) -> str:
-    out = f"{sanitize(t.name)} → {sanitize(t.to_status)}"
+    out = _line(t)
     if specs:
         out += f" (needs: {', '.join(sanitize(s.name) for s in specs)})"
     return out
@@ -56,7 +88,7 @@ def label(t: TransitionMeta, specs: list[FieldSpec]) -> str:
 def available_text(transitions: list[TransitionMeta]) -> str:
     if not transitions:
         return "none"
-    return ", ".join(f"{sanitize(t.name)} → {sanitize(t.to_status)}" for t in transitions)
+    return ", ".join(_line(t) for t in transitions)
 
 
 class _Last(NamedTuple):
@@ -186,6 +218,10 @@ def _warned(e: JbenchError, st: _Run) -> JbenchError:
     return e
 
 
+def _already(msg: str) -> JbenchError:
+    return JbenchError(ExitCode.NOT_FOUND, "no_such_transition", msg)
+
+
 def _no_such(key: str, req: StatusRequest, ts: list[TransitionMeta]) -> JbenchError:
     if not ts:
         msg = (f"no transitions are available to you for {key} (it may be at the end of its "
@@ -236,11 +272,32 @@ class TransitionService:
                 st.notes.append(f"{key} changed in Jira: now {sanitize(issue.status)}")
             superseded = await self._settle(st, log, issue, {req.key, key})
 
+            now = sanitize(issue.status)
+            if req.done and issue.status_category == "done":
+                raise _already(f"{key} is already Done ({now}); nothing was changed")
+            if req.target is not None and normalise_target(req.target) == normalise_target(issue.status):
+                raise _already(f"{key} is already in {now}; nothing was changed")
             if not ts:
                 raise _no_such(key, req, ts)
-            cands, auto = (ts, False) if force else match(ts, req.target, req.done)
+            veto = any(t.to_category == "unknown" for t in ts)  # on Jira's full list
+            es, uncertain = eligible(issue, ts)
+            if not es:
+                raise _already(f"{key} is already in {now}; no other transition is available")
+            if force:
+                cands, auto = es, False
+            else:
+                cands, auto = match(es, req.target, req.done, veto if req.done else None)
             if not cands:
-                raise _no_such(key, req, ts)
+                raise _no_such(key, req, es)
+            if auto and uncertain:  # a name-only comparison never decides an unattended send
+                if not ui.interactive:
+                    raise JbenchError(
+                        ExitCode.NEEDS_INPUT, "ambiguous_transition",
+                        f"jbench could not verify {key}'s status identity; choose the transition "
+                        f"interactively or in Jira (jbench open {key})",
+                        transitions=[{"id": c.id, "name": sanitize(c.name),
+                                      "to": sanitize(c.to_status)} for c in cands])
+                auto = False
             prompted = False
             if auto:
                 t = cands[0]
@@ -275,15 +332,17 @@ class TransitionService:
                 except ValueError as e:
                     raise JbenchError(ExitCode.USAGE, "invalid_field", str(e)) from None
 
-            if prompted:  # T7b: the prompts took time
-                tok = store.token() if store is not None else 0.0
-                cur = await adapter.get_issue(key)
-                if cur.status != issue.status:
-                    if store is not None:
-                        store.update_issue(tok, cur)
-                    await self._changed(st, ui, adapter, key, cur.status, rnd)
-                    force = True
-                    continue
+            # Before every send (T7b, generalized): the issue and its transitions came from two
+            # requests, and prompts take time. No operation exists yet, so a failure here is plain.
+            tok = store.token() if store is not None else 0.0
+            cur = await adapter.get_issue(key)
+            same, certain = same_status(issue.status_id, issue.status, cur.status_id, cur.status)
+            if not same or (not certain and not prompted):
+                if store is not None:
+                    store.update_issue(tok, cur)
+                await self._changed(st, ui, adapter, key, cur, rnd)
+                force = True
+                continue
 
             op = new_op_id()
             st.op = op
@@ -334,15 +393,15 @@ class TransitionService:
             except OSError:
                 st.warnings.append(f"could not mark {o} as superseded in the action log")
 
-    async def _changed(self, st: _Run, ui: Ui, adapter, key: str, now: str, rnd: int) -> None:
+    async def _changed(self, st: _Run, ui: Ui, adapter, key: str, cur: Issue, rnd: int) -> None:
         """Step 8: return to restart with the picker, or raise exit 7."""
-        now = sanitize(now)
+        now = sanitize(cur.status)
         if ui.interactive and rnd < _ROUNDS:
             st.notes.append(f"{key} changed in Jira: now {now}")
             return
         avail = ""
         try:
-            avail = f"; available: {available_text(await adapter.transitions(key))}"
+            avail = f"; available: {available_text(eligible(cur, await adapter.transitions(key))[0])}"
         except JbenchError:
             pass
         raise JbenchError(ExitCode.CONFLICT, "changed_in_jira",
@@ -361,7 +420,7 @@ class TransitionService:
                 e.code, e.category,
                 f"{sanitize(e.message)} (could not re-read {key} to check whether it changed: "
                 f"{sanitize(re.message)})") from None
-        if cur.status == issue.status:
+        if same_status(issue.status_id, issue.status, cur.status_id, cur.status)[0]:
             raise JbenchError(e.code, e.category, sanitize(e.message)) from None
         op = st.last.op if st.last else ""
         try:
@@ -374,7 +433,7 @@ class TransitionService:
         except OSError:
             pass  # the rejection is already durable; the last line stays `rejected`
         place(self.ctx, token, cur)
-        await self._changed(st, ui, adapter, key, cur.status, rnd)
+        await self._changed(st, ui, adapter, key, cur, rnd)
 
     def _mark(self, op: str, key: str, state: str, to: str) -> None:
         if self.ctx.store is not None:

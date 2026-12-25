@@ -124,7 +124,7 @@ def test_keyboard_interrupt_json_error(capsys):
 
 def test_version(capsys):
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == "jbench 0.1.0"
+    assert capsys.readouterr().out.strip() == "jbench 0.2.0"
 
 
 def test_help_to_stdout(capsys):

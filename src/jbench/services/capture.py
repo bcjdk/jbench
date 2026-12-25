@@ -8,6 +8,7 @@ from ..config import Config, update_config
 from ..context import AppContext
 from ..errors import Cancelled, ExitCode, JbenchError, unknown_outcome
 from ..links import issue_url, sanitize
+from ..outcome import CreateReport, current
 from ..requests import AddRequest, FieldsRequest, SubRequest
 from ..results import FieldList, WriteResult
 from ..store import PendingOp
@@ -164,6 +165,24 @@ class CaptureService:
         self.ctx = ctx
 
     async def create(self, req: AddRequest | SubRequest, ui: Ui) -> WriteResult:
+        report = CreateReport()  # facts as they happen; attached to the execution report if any
+        if (execution := current()) is not None:
+            execution.create = report
+        rejections: list[BaseException] = []  # the rejections of sent attempts, by identity
+        cancels: list[BaseException] = []  # errors made from a cancelled prompt
+        try:
+            return await self._create(req, ui, report, rejections, cancels)
+        except BaseException as e:
+            if isinstance(e, (Cancelled, asyncio.CancelledError)) or any(e is c for c in cancels):
+                report.failure = "cancelled"
+            elif any(e is x for x in rejections):
+                report.failure = "rejected"
+            else:
+                report.failure = "other"
+            raise
+
+    async def _create(self, req: AddRequest | SubRequest, ui: Ui, report: CreateReport,
+                      rejections: list[BaseException], cancels: list[BaseException]) -> WriteResult:
         ctx = self.ctx
         gen = ctx.generation  # D7: refuse to send across a reset
         cfg = ctx.require_config()
@@ -210,7 +229,7 @@ class CaptureService:
             op = new_op_id()
             try:
                 issue_id, key = await self._send(op, gen, dest, req.summary, mode, fields, marker,
-                                                 field_ids)
+                                                 field_ids, report, rejections)
             except JbenchError as e:
                 errs = e.extra.get("field_errors") or {}
                 if e.code != ExitCode.REJECTED or not errs:
@@ -218,14 +237,14 @@ class CaptureService:
                 # step 6/8: fix everything Jira named in one pass, then send one new operation
                 if "properties" in errs:
                     if not marker:
-                        raise _verbatim(e) from None
+                        raise _verbatim(e, rejections) from None
                     marker = False
                     warnings.append(MARKER_WARNING)
                     await self._save_no_properties()
                 if "assignee" in errs:
                     if mode != "me":
-                        raise _verbatim(e) from None
-                    mode = await _rejected_on_cancel(self._assignee_fallback(ui, e))
+                        raise _verbatim(e, rejections) from None
+                    mode = await _rejected_on_cancel(self._assignee_fallback(ui, e, rejections), cancels)
                 named = [k for k in errs if k not in ("properties", "assignee")]
                 if named:
                     supplied = set(extra) | {"summary", "project", "issuetype", "parent"}
@@ -233,7 +252,7 @@ class CaptureService:
                         if "issuetype" in named:  # the type may have gone: refetch for next time
                             await issue_types(adapter, ctx, proj, refresh=True)
                             await create_fields(adapter, ctx, proj, type_id, refresh=True)
-                        raise _verbatim(e) from None
+                        raise _verbatim(e, rejections) from None
                     known = {f.field_id: f for f in ctx.field_cache.get((proj, type_id), [])}
                     if any(k not in known for k in named):  # metadata may be stale: refetch once
                         known = {f.field_id: f for f in
@@ -245,7 +264,7 @@ class CaptureService:
                     bad_names = [known[k].name if k in known else k for k in named if k not in ok]
                     if bad_names:
                         raise _unsupported(proj, bad_names) from None
-                    extra.update(await _rejected_on_cancel(self._ask(ui, proj, type_id, more)))
+                    extra.update(await _rejected_on_cancel(self._ask(ui, proj, type_id, more), cancels))
                     extra_round = True
                 continue
             try:
@@ -279,14 +298,17 @@ class CaptureService:
         except ValueError as e:
             raise JbenchError(ExitCode.USAGE, "invalid_field", str(e)) from None
 
-    async def _assignee_fallback(self, ui: Ui, e: JbenchError) -> str:
+    async def _assignee_fallback(self, ui: Ui, e: JbenchError,
+                                 rejections: list[BaseException]) -> str:
         why = sanitize(e.extra["field_errors"]["assignee"])
         if not ui.interactive:
-            raise JbenchError(ExitCode.REJECTED, "assignee_rejected",
-                              f"{why} — retry with --assignee default or --assignee none")
+            hint = JbenchError(ExitCode.REJECTED, "assignee_rejected",
+                               f"{why} — retry with --assignee default or --assignee none")
+            rejections.append(hint)  # still Jira's rejection of the sent attempt
+            raise hint
         i = await ui.choose(f"Jira rejected assigning it to you: {why}", _ASSIGNEE_OPTIONS)
         if i == 2:
-            raise _verbatim(e)
+            raise _verbatim(e, rejections)
         return "default" if i == 0 else "none"
 
     async def _save_no_properties(self) -> None:
@@ -299,9 +321,13 @@ class CaptureService:
             await asyncio.to_thread(update_config, cfg, change)
 
     async def _send(self, op: str, gen: int, dest: Destination, summary: str, mode: str,
-                    fields: dict, marker: bool, field_ids: str = "") -> tuple[str, str]:
+                    fields: dict, marker: bool, field_ids: str = "",
+                    report: CreateReport | None = None,
+                    rejections: list[BaseException] | None = None) -> tuple[str, str]:
         """Lock held only from `sent` to the outcome line; no prompts in here."""
         ctx = self.ctx
+        report = report if report is not None else CreateReport()
+        rejections = rejections if rejections is not None else []
         async with ctx.write_lock:
             if ctx.generation != gen:
                 raise JbenchError(ExitCode.AUTH, "identity_changed",
@@ -316,8 +342,10 @@ class CaptureService:
                               parent=dest.parent_key, assignee=mode, summary=summary,
                               **({"fields": field_ids} if field_ids else {}))
             except asyncio.CancelledError:  # the line landed, the POST never started
+                # nothing reached Jira, so no attempt, even if the log cannot say so
                 await _append(log, op, "rejected", reason="not_sent")
                 raise
+            report.sent(op)
             ctx.sent_ops.append(op)
             _pending(ctx, op, dest, summary, "sent")
 
@@ -336,13 +364,17 @@ class CaptureService:
                     reason = _reject_reason(e) or reason
                 if state == "unknown":
                     _pending(ctx, op, dest, summary, "unknown", message="outcome unknown")
+                # Jira's answer is a fact even if the log line for it cannot be written
+                (report.unknown if state == "unknown" else report.rejected)(op)
                 await outcome(state, reason=reason)
                 if state == "unknown":
                     raise _unknown(op) from None
                 if ctx.store is not None:
                     ctx.store.drop_pending(op)
+                rejections.append(e)
                 raise
             issue_id, key = result
+            report.created(op, key)  # before confirming or logging, which may still raise
             try:
                 await outcome("acked", key=key)
             except asyncio.CancelledError:
@@ -359,17 +391,23 @@ def _acked_error(op: str, key: str) -> JbenchError:
                        op=op)
 
 
-async def _rejected_on_cancel(prompt):
+async def _rejected_on_cancel(prompt, cancels: list[BaseException] | None = None):
     """A prompt after a rejected send: cancelling it is the "Cancel" choice (exit 8), not 130."""
     try:
         return await prompt
     except Cancelled:
-        raise JbenchError(ExitCode.REJECTED, "rejected",
-                          "cancelled — the earlier create was rejected; nothing was created") from None
+        err = JbenchError(ExitCode.REJECTED, "rejected",
+                          "cancelled — the earlier create was rejected; nothing was created")
+        if cancels is not None:
+            cancels.append(err)
+        raise err from None
 
 
-def _verbatim(e: JbenchError) -> JbenchError:
-    return JbenchError(e.code, e.category, sanitize(e.message))
+def _verbatim(e: JbenchError, rejections: list[BaseException] | None = None) -> JbenchError:
+    out = JbenchError(e.code, e.category, sanitize(e.message))
+    if rejections is not None and any(e is x for x in rejections):
+        rejections.append(out)
+    return out
 
 
 def _unsupported(proj: str, names: list[str]) -> JbenchError:

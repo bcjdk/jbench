@@ -301,7 +301,8 @@ def render(result: Result, output: str, site: str | None, links: bool) -> str:
         name = f" {sanitize(result.project_name)}" if result.project_name else ""
         return f"Working context: {sanitize(result.key)}{name}"
     if isinstance(result, ProjectPrefsResult):
-        lines = [sanitize(p) for p in result.pins] or ["no pins"]
+        lines = ([sanitize(result.confirmation)] if result.confirmation else [])
+        lines += [f"pinned: {sanitize(p)}" for p in result.pins] or ["no pins"]
         lines += [f"{sanitize(n)} → {sanitize(k)}" for n, k in result.aliases.items()] or ["no aliases"]
         return "\n".join(lines)
     if isinstance(result, PendingList):

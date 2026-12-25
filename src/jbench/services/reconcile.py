@@ -10,6 +10,7 @@ from ..context import AppContext
 from ..errors import ExitCode, JbenchError
 from ..links import PROJECT_RE, sanitize
 from ..models import Issue
+from ..outcome import REPORT, ExecReport, ReconcileKind, ReconcileReport, current
 from ..requests import AddRequest, SubRequest
 from ..results import Message, Result, WriteResult
 from ..ui import Ui
@@ -42,6 +43,15 @@ def _again_label(op: OpRecord, ctx: AppContext) -> str | None:
     return f"Create again without {label}? Add them in Jira afterwards"
 
 
+def _mark(kind: ReconcileKind, **kw: str | None) -> None:
+    """Record the positive result on the execution's report, if there is one."""
+    ex = current()
+    if ex is not None and ex.reconcile is not None:
+        ex.reconcile.kind = kind
+        for k, v in kw.items():
+            setattr(ex.reconcile, k, v)
+
+
 def window_jql(project: str, sent_ts: str, now: datetime) -> str:
     """Relative window: an absolute date would be read in the user's Jira profile timezone."""
     sent = datetime.strptime(sent_ts, _TS).replace(tzinfo=UTC)
@@ -52,6 +62,8 @@ def window_jql(project: str, sent_ts: str, now: datetime) -> str:
 
 async def run(op_id: str, ctx: AppContext, ui: Ui) -> Result:
     """`reconcile OP`: look the op up in the action log and do what its state allows."""
+    if (ex := current()) is not None:
+        ex.reconcile = ReconcileReport(op=op_id)
     log = await asyncio.to_thread(ctx.actionlog)
     r = (await asyncio.to_thread(log.operations)).get(op_id)
     if r is None:
@@ -64,6 +76,11 @@ async def run(op_id: str, ctx: AppContext, ui: Ui) -> Result:
         if r.action == "transition":
             return await reconcile_transition(r, ctx=ctx, ui=ui)
         return await reconcile(r, ctx=ctx, ui=ui)
+    if r.action == "create":
+        if r.state in ("confirmed", "acked-inaccessible"):
+            _mark("already_created")
+        elif r.state in ("abandoned", "rejected"):
+            _mark("already_failed")
     return Message(text=f"operation {op_id} is already {sanitize(r.state)} "
                         f"({sanitize(r.fields.get('key', '-'))})")
 
@@ -77,7 +94,9 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
     assignee = assignee if assignee in ("me", "default", "none") else "me"
     if op.state == "acked":  # key known: retry retrieval only, never resubmit
         # ponytail: the log keeps the key, not the issue id; the key stands in for note_ack
-        return await confirm(ctx, op.op, f["key"], f["key"], assignee)
+        res = await confirm(ctx, op.op, f["key"], f["key"], assignee)
+        _mark("found", new_key=res.key)
+        return res
     project = f.get("project", "")
     if not PROJECT_RE.fullmatch(project):
         raise JbenchError(ExitCode.INTERNAL, "internal",
@@ -121,6 +140,7 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
         -(i.created.timestamp() if i.created else 0)))
     if cands:
         if not ui.interactive:
+            _mark("unresolved")
             raise JbenchError(
                 ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
                 f"no issue carries operation {op.op}'s marker; possible matches: "
@@ -135,11 +155,13 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
             return await _found(ctx, log, op, i, "user_confirmed", assignee)
         if pick == len(cands) and not truncated:
             return await _create_again(op, ctx, ui, assignee)
+        _mark("unresolved")
         raise _still_unknown(op.op)
     if truncated:
         if ui.interactive:
             await ui.choose(f"The search in {project} was truncated, so jbench cannot tell whether "
                             "it was created; its outcome stays unknown.", ["Decide later"])
+        _mark("unresolved")
         raise JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
                           f"the search in {project} was truncated (more than {_PAGES * 100} recent "
                           f"issues); the outcome of operation {op.op} stays unknown — check Jira, "
@@ -148,6 +170,7 @@ async def reconcile(op: OpRecord, *, ctx: AppContext, ui: Ui,
             f"Nothing matching was found in {project}. Jira search can lag; create it again?",
             [_again_label(op, ctx) or "Create it again", "Decide later"]) == 0:
         return await _create_again(op, ctx, ui, assignee)
+    _mark("unresolved")
     raise JbenchError(ExitCode.UNKNOWN_OUTCOME, "unknown_outcome",
                       f"Nothing matching was found in {project} for operation {op.op}. Jira search "
                       f"can lag — run `jbench reconcile {op.op}` again later",
@@ -162,6 +185,7 @@ async def _found(ctx: AppContext, log: ActionLog, op: OpRecord, i: Issue, reason
     except OSError:
         warning = f"{i.key} found; the action log could not be updated"
     res = await confirm(ctx, op.op, i.id, i.key, assignee)
+    _mark("found", new_key=i.key)
     if warning:
         res.warnings.append(warning)
     return res
@@ -190,9 +214,12 @@ async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) ->
            else AddRequest(project=f["project"], project_is_key=True, **common))
     sent_before = len(ctx.sent_ops)
     warning = None
+    child = ExecReport()  # the inner create reports apart from the reconcile it belongs to
+    token = REPORT.set(child)
     try:
         res = await CaptureService(ctx).create(req, ui)
     finally:
+        REPORT.reset(token)
         if len(ctx.sent_ops) > sent_before:
             log = await asyncio.to_thread(ctx.actionlog)
             try:
@@ -201,6 +228,22 @@ async def _create_again(op: OpRecord, ctx: AppContext, ui: Ui, assignee: str) ->
                     ctx.store.drop_pending(op.op)
             except OSError:  # the old op stays unresolved; never lose the new create's result
                 warning = f"could not mark {op.op} as abandoned in the action log"
+        if warning is None:  # an unresolved A keeps its snapshot: no positive kind then
+            _mark_again(child)
     if warning:
         res.warnings.append(warning)
     return res
+
+
+def _mark_again(child: ExecReport) -> None:
+    c = child.create
+    if c is None:
+        return
+    if c.kind == "created":
+        _mark("again_created", new_op=c.op, new_key=c.key)
+    elif c.kind == "uncertain":
+        _mark("again_uncertain", new_op=c.op)
+    elif not c.attempts:
+        _mark("again_not_sent")
+    elif c.failure in ("rejected", "cancelled"):
+        _mark("again_rejected", new_op=next(reversed(c.attempts)))  # the replacement's last attempt

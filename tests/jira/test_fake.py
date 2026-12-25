@@ -200,3 +200,53 @@ async def test_fake_transition_uses_enter_mechanics():
         await f.transition_issue("DEMO-1", "11", {})
     assert e.value is boom
     assert f.calls == [("transition_issue", "DEMO-1", "11", {})]
+
+
+async def test_fake_keeps_status_ids_coherent():
+    from jbench.models import TransitionMeta
+    wf = {"To Do": [TransitionMeta(id="1", name="Start", to_status="In Progress",
+                                   to_category="indeterminate")],
+          "In Progress": []}
+    f = FakeJira([mk(1)], [DEMO], workflow=wf)
+    i = await f.get_issue("DEMO-1")
+    (t,) = await f.transitions("DEMO-1")
+    assert i.status_id and t.to_status_id and i.status_id != t.to_status_id
+    await f.transition_issue("DEMO-1", "1", {})
+    j = await f.get_issue("DEMO-1")
+    assert j.status == "In Progress" and j.status_id == t.to_status_id
+    f.move("DEMO-1", "To Do", "new")
+    assert (await f.get_issue("DEMO-1")).status_id == i.status_id  # same name, same id
+    f.move("DEMO-1", "Review", "indeterminate")
+    assert (await f.get_issue("DEMO-1")).status_id not in (i.status_id, t.to_status_id)
+
+
+async def test_fake_without_ids_leaves_them_none():
+    from jbench.models import TransitionMeta
+    wf = {"To Do": [TransitionMeta(id="1", name="Start", to_status="In Progress",
+                                   to_category="indeterminate")]}
+    f = FakeJira([mk(1)], [DEMO], workflow=wf, status_ids=False)
+    assert (await f.get_issue("DEMO-1")).status_id is None
+    assert (await f.transitions("DEMO-1"))[0].to_status_id is None
+    await f.transition_issue("DEMO-1", "1", {})
+    assert (await f.get_issue("DEMO-1")).status_id is None
+
+
+async def test_fake_explicit_ids_win():
+    from jbench.models import TransitionMeta
+    i = mk(1).model_copy(update={"status": "In Progress", "status_id": "3"})
+    wf = {"In Progress": [TransitionMeta(id="1", name="Go", to_status="Doing", to_status_id="3",
+                                         to_category="indeterminate")]}
+    f = FakeJira([i], [DEMO], workflow=wf)
+    assert (await f.get_issue("DEMO-1")).status_id == "3"
+    assert (await f.transitions("DEMO-1"))[0].to_status_id == "3"
+
+
+async def test_fake_generated_ids_never_collide_with_explicit_ones():
+    from jbench.models import TransitionMeta
+    i = mk(1).model_copy(update={"status": "To Do", "status_id": "s2"})
+    wf = {"To Do": [TransitionMeta(id="1", name="Go", to_status="In Progress",
+                                   to_category="indeterminate")]}
+    f = FakeJira([i], [DEMO], workflow=wf)
+    (t,) = await f.transitions("DEMO-1")
+    assert (await f.get_issue("DEMO-1")).status_id == "s2"
+    assert t.to_status_id not in (None, "s2")

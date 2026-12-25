@@ -1,14 +1,16 @@
 """Text-rendered board: one `Lane` widget per project, each a single `rich.text.Text`."""
 import shlex
 from collections.abc import Callable
-from dataclasses import replace
-from typing import ClassVar, NamedTuple
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.cells import cell_len, chop_cells
 from rich.style import Style
 from rich.text import Text
+from textual.await_remove import AwaitRemove
 from textual.binding import Binding
 from textual.containers import VerticalScroll
+from textual.css.query import NoMatches
 from textual.events import Click, Resize
 from textual.geometry import Region
 from textual.message import Message
@@ -16,9 +18,18 @@ from textual.reactive import reactive
 from textual.timer import Timer
 from textual.widgets import Input, Static
 
-from jbench.errors import ExitCode, JbenchError
-from jbench.links import ISSUE_RE, PROJECT_RE, click_style, fit, is_ref, sanitize
+from jbench.errors import JbenchError
+from jbench.links import (
+    ISSUE_RE,
+    PROJECT_RE,
+    click_style,
+    fit,
+    is_ref,
+    sanitize,
+    visible,
+)
 from jbench.models import Issue
+from jbench.outcome import ReconcileReport
 from jbench.results import FieldList, WriteResult
 from jbench.services.fields import FieldSpec
 from jbench.store import BoardStore, PendingOp, StatusMark
@@ -43,17 +54,64 @@ from jbench.tui.capture import BUSY_NOTE, HINT, UNKNOWN_NOTE, CaptureEditor
 from jbench.tui.theme import role_styles
 from jbench.tui.tui_ui import FieldsScreen, PromptScreen
 
+if TYPE_CHECKING:
+    from jbench.tui.console import Execution
+
 FieldValues = dict[str, str | list[str]]
 
 
-class _Sent(NamedTuple):
-    """A line this board started: its draft, what was submitted, and what a failure restores."""
-    key: str
-    text: str
-    reopen: bool
-    fields: FieldValues | None = None
-    meta: FieldList | None = None
-    gen: int = 0  # the draft's identity (Board._draft_gen) when it was submitted
+@dataclass(frozen=True)
+class Snapshot:
+    """A submitted draft as it was accepted: what the card gave up, kept until the create settles."""
+    key: str  # the draft key (`lane:KEY` / `card:KEY`)
+    where: str  # `DEMO` or `under DEMO-1`
+    type: str | None  # the FieldList's type, if `tab` resolved one
+    summary: str
+    fields: FieldValues
+    meta: FieldList | None
+
+
+def _shown(lines: list[str]) -> str:
+    """Untrusted lines as plain text: control and bidi characters escaped visibly, `\\n` kept."""
+    out, escaped = [], False
+    for line in lines:
+        text, hit = visible(line)
+        out.append(text)
+        escaped = escaped or hit
+    if escaped:
+        out.append("(control characters shown escaped)")
+    return "\n".join(out)
+
+
+def describe(title: str, snap: Snapshot, ops: tuple[str, ...]) -> str:
+    """What the user entered, for a console note and the `?` preview (one rendering)."""
+    head = f"{title} — {snap.where}" + (f" · {snap.type}" if snap.type else "")
+    if ops:
+        head += " · op " + ", ".join(ops)
+    lines = [head, f"summary: {snap.summary}"]
+    specs = {f.field_id: f for f in snap.meta.fields} if snap.meta is not None else {}
+    order = {fid: n for n, fid in enumerate(specs)}
+    for fid in sorted(snap.fields, key=lambda f: order.get(f, len(order))):
+        raw = snap.fields[fid]
+        values = [raw] if isinstance(raw, str) else list(raw)
+        spec = specs.get(fid)
+        if spec is not None and spec.kind in ("option", "multi_option"):
+            names = {o.id: o.name for o in spec.options}
+            values = [names.get(x, x) for x in values]
+        lines.append(f"{spec.name if spec is not None else fid}: {', '.join(values)}")
+    return _shown(lines)
+
+
+def describe_log(p: PendingOp, logged: dict[str, str] | None) -> str:
+    """The `?` preview without a snapshot: the card's summary and the field ids of the `sent`
+    line (never values). `logged` None: the log could not be read."""
+    where = p.project_key + (f" under {p.parent_key}" if p.parent_key else "")
+    lines = [f"From the action log — {where} · op {p.op}", f"summary: {p.summary}"]
+    if logged is None:
+        lines.append("(the action log could not be read)")
+    elif logged.get("fields"):
+        lines.append(f"fields: {logged['fields']}")
+    return _shown(lines)
 
 
 def _wire(spec: FieldSpec, raw: str | list[str]) -> str:
@@ -457,6 +515,11 @@ class Board(VerticalScroll, can_focus=True):
             super().__init__()
             self.issue_id = issue_id
 
+    class PendingPreviewRequested(Message):
+        def __init__(self, op: str):
+            super().__init__()
+            self.op = op
+
     class OpenRequested(Message):
         def __init__(self, ref: str):
             super().__init__()
@@ -481,20 +544,23 @@ class Board(VerticalScroll, can_focus=True):
         self._width = _DEFAULT_WIDTH
         self._filter_timer: Timer | None = None
         # Capture (§3.6): session-only drafts keyed `lane:KEY` / `card:KEY`; lines this board
-        # started -> (draft key, submitted text, reopen the editor on failure).
+        # started.
         self.drafts: dict[str, str] = {}
-        self._inflight: dict[str, _Sent] = {}
+        # Accepted creates (execution id -> the execution and the draft it took), until they settle;
+        # `_kept`: snapshots of creates whose outcome is uncertain, by operation id.
+        self._submitted: dict[int, tuple[Execution, Snapshot]] = {}
+        self._kept: dict[str, Snapshot] = {}
+        self._dismissed: set[str] = set()  # `?` cards hidden with `x` (op ids)
+        self._early: dict[str, ReconcileReport] = {}  # reconcile results that beat the outcome
+        self._removals: list[AwaitRemove] = []  # a closed editor leaves the DOM a moment later
         # `tab` (slice 4b): optional fields added to a draft (field id -> raw value as the form
         # gives it, option ids), the FieldList they were picked from, and `fields` lines in flight.
         self.draft_fields: dict[str, FieldValues] = {}
         self.draft_meta: dict[str, FieldList] = {}
         self._fields_inflight: dict[str, str] = {}
-        # Draft identity per key: bumped when the user starts over on a key whose create is still
-        # in flight, so a late result can tell its own draft from a replacement.
-        self._draft_gen: dict[str, int] = {}
         self._info: Static | None = None
         self._editor: CaptureEditor | None = None
-        self.run_line: Callable[[str], bool] = lambda line: False  # set by the app
+        self.run_line: Callable[[str], Execution | None] = lambda line: None  # set by the app
 
     def on_mount(self) -> None:
         self.mount(self._header)
@@ -584,6 +650,13 @@ class Board(VerticalScroll, can_focus=True):
         self._sync_lanes()
         self.call_after_refresh(self._reveal)
         self.call_after_refresh(self._place_editor)
+        self.call_after_refresh(self._width_settled)
+
+    def _width_settled(self) -> None:
+        """A scrollbar that appears (or goes) after a draw changes the content width without a
+        Resize; lanes must render at the width they actually get, or `[+]` wraps off the header."""
+        if self.is_attached and (w := self.scrollable_content_region.width) and w != self._width:
+            self._draw()
 
     def _sync_lanes(self) -> None:
         """Mount/remove/update lanes; only lanes within one screen of the viewport render."""
@@ -643,6 +716,8 @@ class Board(VerticalScroll, can_focus=True):
     def action_preview(self) -> None:
         if self.selection and self.selection.row < 0:
             self.action_toggle_lane()
+        elif (p := self.selected_pending()) is not None:
+            self.post_message(self.PendingPreviewRequested(p.op))
         elif (i := self.selected_issue()):
             self.post_message(self.PreviewRequested(i.id))
 
@@ -717,10 +792,7 @@ class Board(VerticalScroll, can_focus=True):
         name = next((sanitize(la.project.name) for la in self._lanes if la.project.key == ref), ref)
         return f"NEW · Task in {ref}" + (f" {name}" if name != ref else "")
 
-    def _open(self, draft_key: str, resume: bool = False) -> None:
-        """`resume`: the automatic reopen of the same draft after a failed create (not a new one)."""
-        if not resume and any(sent.key == draft_key for sent in self._inflight.values()):
-            self._draft_gen[draft_key] = self._draft_gen.get(draft_key, 0) + 1
+    def _open(self, draft_key: str) -> None:
         kind, ref = draft_key.split(":", 1)
         lane_key = ref if kind == "lane" else (
             i.project.key if (i := self._issue_by_key(ref)) else ref.rsplit("-", 1)[0])
@@ -771,21 +843,22 @@ class Board(VerticalScroll, can_focus=True):
         if reveal:  # only on open: a store update must not fight the user's scrolling
             self.scroll_to_region(Region(0, y, 1, 3), animate=False, immediate=False)
 
-    def close_editor(self, focus: bool = True) -> None:
-        """Close and keep the text as the draft for its lane/card (empty text: no draft)."""
+    def close_editor(self, focus: bool = True, keep: bool = True) -> None:
+        """Close and keep the text as the draft for its lane/card (empty text: no draft);
+        `keep=False` closes without storing the text (a submit: the text left with the line)."""
         ed, self._editor = self._editor, None
         if ed is None:
             return
         if self._info is not None:
-            self._info.remove()
+            self._removals.append(self._info.remove())
             self._info = None
-        if ed.value:
+        if keep and ed.value:
             self.drafts[ed.draft_key] = ed.value
         else:
             self.drafts.pop(ed.draft_key, None)
         if focus:
             self.focus()
-        ed.remove()
+        self._removals.append(ed.remove())
 
     def on_capture_editor_closed(self, message: CaptureEditor.Closed) -> None:
         message.stop()
@@ -801,13 +874,88 @@ class Board(VerticalScroll, can_focus=True):
             return
         key = ed.draft_key
         line = shlex.join(self._command(key, text))
-        if not self.run_line(line):
-            ed.border_subtitle = BUSY_NOTE  # text and focus stay in the editor
+        meta = self.draft_meta.get(key)
+        execution = self.run_line(line)
+        if execution is None:
+            ed.border_subtitle = BUSY_NOTE  # text, fields and focus stay in the editor
             return
-        # The fields leave the draft with the line; a failed create puts them back.
-        self._inflight[line] = _Sent(key, text, True, self.draft_fields.pop(key, None),
-                                     self.draft_meta.pop(key, None), self._draft_gen.get(key, 0))
-        self.close_editor()
+        # Accepted: the draft leaves the card with the line. Nothing on the card can be mistaken
+        # for it afterwards, whatever the outcome; `write_done` settles from this snapshot.
+        _, ref = key.split(":", 1)
+        snapshot = Snapshot(key, ref if key.startswith("lane:") else f"under {ref}",
+                            meta.type if meta is not None else None, text,
+                            dict(self.draft_fields.get(key, {})), meta)
+        self._submitted[execution.id] = (execution, snapshot)
+        self.drafts.pop(key, None)
+        self.draft_fields.pop(key, None)
+        self.draft_meta.pop(key, None)
+        self.close_editor(keep=False)
+
+    def _card_empty(self, key: str) -> bool:
+        """Nothing on the card for `key`: no text, fields, type, `fields` request or open editor."""
+        return not (self.drafts.get(key) or key in self.draft_fields or key in self.draft_meta
+                    or key in self._fields_inflight.values()
+                    or (self._editor is not None and self._editor.draft_key == key))
+
+    def _returned(self, snapshot: Snapshot, ops: tuple[str, ...]) -> None:
+        """A not-created submission whose card is no longer empty: shown in the console."""
+        self._note("not restored — this card has a newer draft", snapshot, ops)
+
+    def _settle_uncertain(self, op: str, snapshot: Snapshot) -> None:
+        """An unknown outcome: keep the snapshot, unless a reconcile already settled `op` (its
+        buffered result is consumed here, once). A card dismissed meanwhile gets its note now."""
+        keep = True
+        if (early := self._early.pop(op, None)) is not None:
+            keep = self._apply_reconcile(op, early, snapshot)
+        if not keep:
+            return
+        self._kept[op] = snapshot
+        if op in self._dismissed:
+            self._note("what you entered", snapshot, (op,))
+
+    def _note(self, title: str, snap: Snapshot, ops: tuple[str, ...]) -> None:
+        """What the user entered, in the console scrollback only (never history, log or cache).
+        Plain `Text`; control and bidi characters shown escaped. Not gated by `echo_commands`."""
+        try:
+            self.app.query_one("#console").log_line(Text(describe(title, snap, ops)))
+        except NoMatches:
+            pass
+
+    def entered_text(self, op: str) -> Text | None:
+        """The `?` preview body for `op` when this session kept its snapshot, else None."""
+        snap = self._kept.get(op)
+        return Text(describe("What you entered (this session)", snap, (op,))) if snap else None
+
+    def _apply_reconcile(self, op: str, rep: ReconcileReport, snap: Snapshot) -> bool:
+        """The design's reconcile table for one snapshot; True: keep it. Notes name the operation(s)."""
+        kind = rep.kind
+        both = (op, rep.new_op) if rep.new_op else (op,)
+        if kind in (None, "unresolved", "again_not_sent"):
+            return True
+        if kind == "again_created":
+            self._note(f"not carried over automatically to {rep.new_key}", snap, both)
+        elif kind == "again_uncertain":
+            self._note(f"not carried over automatically (replacement {rep.new_op}: outcome unknown)",
+                       snap, both)
+        elif kind == "again_rejected":
+            self._note("the replacement was rejected; nothing was created by that attempt — "
+                       "what you entered", snap, both)
+        elif kind == "already_failed":
+            self._note("what you entered", snap, (op,))
+        return False  # found, already_created: nothing to show
+
+    def _on_reconcile(self, rep: ReconcileReport) -> None:
+        """A finished reconcile of `rep.op` (typed or board): settle its kept snapshot, or, while
+        the create that made it has not been delivered yet, remember the result for then."""
+        op = rep.op
+        if (snap := self._kept.get(op)) is not None:
+            if not self._apply_reconcile(op, rep, snap):
+                del self._kept[op]
+        elif any(op in ex.report.create.attempts for ex, _ in self._submitted.values()
+                 if ex.report.create is not None):
+            old = self._early.get(op)
+            if old is None or old.kind in (None, "unresolved", "again_not_sent"):
+                self._early[op] = rep  # a buffered drop is final; a keep is replaceable
 
     def _command(self, key: str, text: str) -> list[str]:
         """The console line for a draft: today's `add`/`sub` unless `tab` resolved a FieldList."""
@@ -822,39 +970,58 @@ class Board(VerticalScroll, can_focus=True):
         # `--`: a summary starting with `-` is never an option
         return [*argv, "--", text]
 
-    def write_done(self, line: str, result: WriteResult | None, error: JbenchError | None) -> None:
-        """Console callback for every finished add/sub/reconcile line; only ours matter."""
-        got = self._inflight.pop(line, None)
-        if got is None or not self.is_attached:
+    def write_done(self, execution: "Execution", result: WriteResult | None,
+                   error: JbenchError | None) -> None:
+        """Console callback for every finished add/sub/reconcile run. Only a create this board
+        submitted settles here, once, from its own execution's report (never from the draft that
+        is on the card now); a reconcile run (typed or not) settles the kept snapshot of its operation."""
+        got = self._submitted.pop(execution.id, None)
+        if not self.is_attached:
             return
-        key, text, reopen = got.key, got.text, got.reopen
-        created = error is None or error.code == ExitCode.ACKED_DETAILS_UNAVAILABLE
-        if created:
-            if self.drafts.get(key) == text:  # never drop text edited since the submit
-                del self.drafts[key]
+        if (rec := execution.report.reconcile) is not None:
+            self._on_reconcile(rec)
+        if got is None:
+            return
+        snapshot = got[1]
+        created = execution.report.create
+        if created is None:  # cancelled before it started, or refused before any capture
+            # A returned WriteResult proves an issue exists: restoring the draft would invite a
+            # duplicate in Jira. Only a missing report with no result is `not_created`.
+            kind = "created" if (result is not None and error is None) else "not_created"
         else:
-            restores_text = reopen and error.code != ExitCode.UNKNOWN_OUTCOME
-            # The fields belong to the submitted draft only. If the user started over on this key
-            # since (the generation moved on), they are dropped, even when the new text is
-            # identical: losing them is recoverable (`tab`); misattaching them is not.
-            if (got.gen == self._draft_gen.get(key, 0)
-                    and key not in self.draft_fields and key not in self.draft_meta):
-                if got.fields is not None:
-                    self.draft_fields[key] = got.fields
-                if got.meta is not None:
-                    self.draft_meta[key] = got.meta
-                if self._editor is not None and self._editor.draft_key == key:
-                    self._sync_info()
-            if restores_text:
-                self.drafts.setdefault(key, text)
-                # Reopen only where the user already is: never pull focus out of the console,
-                # the filter or a hidden board (keystrokes would land in an invisible editor).
-                if self._editor is None and self.display and self.app.focused in (None, self):
-                    self._open(key, resume=True)
-                else:
-                    kind, ref = key.split(":", 1)
-                    self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "
-                                "to edit", severity="warning")
+            kind = created.kind
+        if kind == "created":
+            return
+        if kind == "uncertain":
+            assert created is not None and created.op is not None
+            self._settle_uncertain(created.op, snapshot)
+            return
+        key = snapshot.key
+        if not self._card_empty(key):  # never overwrite what the user has on the card now
+            self._returned(snapshot, tuple(created.attempts) if created else ())
+            return
+        self.drafts[key] = snapshot.summary
+        if snapshot.fields:
+            self.draft_fields[key] = dict(snapshot.fields)
+        if snapshot.meta is not None:
+            self.draft_meta[key] = snapshot.meta
+        self.call_later(self._reopen, key)
+
+    async def _reopen(self, key: str) -> None:
+        """Show a restored draft again, once an editor closed a moment ago has left the DOM (the
+        widget ids are unique). Only where the user already is: never pull focus out of the
+        console, the filter or a hidden board (keystrokes would land in an invisible editor)."""
+        removals, self._removals = self._removals, []
+        for removal in removals:
+            await removal
+        if not self.is_attached:
+            return
+        if self._editor is None and self.display and self.app.focused in (None, self):
+            self._open(key)
+        else:
+            kind, ref = key.split(":", 1)
+            self.notify(f"{ref}: create failed — draft kept, press {'n' if kind == 'lane' else 'N'} "
+                        "to edit", severity="warning")
 
     # -- optional fields (slice 4b) ----------------------------------------------------
     def card_line(self, key: str) -> str:
@@ -1018,18 +1185,8 @@ class Board(VerticalScroll, can_focus=True):
         p = self.selected_pending()
         if p is None:
             return
-        key = self._draft_key(p)
         if p.state in ("unknown", "acked"):
-            line = shlex.join(["reconcile", p.op])
-            if self.run_line(line):
-                # Like a submit: the fields travel with the operation, so a confirmed or recreated
-                # create settles them with its summary; an unresolved one puts them back.
-                self._inflight[line] = _Sent(key, p.summary, False, self.draft_fields.pop(key, None),
-                                             self.draft_meta.pop(key, None),
-                                             self._draft_gen.get(key, 0))
-                if self._editor is not None and self._editor.draft_key == key:
-                    self._sync_info()
-            else:
+            if not self.run_line(shlex.join(["reconcile", p.op])):
                 self.notify(BUSY_NOTE, severity="warning")
         elif p.state == "sent":
             self.notify("still creating — wait for the outcome", severity="information")
@@ -1043,4 +1200,7 @@ class Board(VerticalScroll, can_focus=True):
             return
         p = self.selected_pending()
         if p is not None and p.state != "sent":
+            if (snap := self._kept.get(p.op)) is not None:
+                self._note("what you entered", snap, (p.op,))  # before the card goes
+            self._dismissed.add(p.op)  # an outcome still to come prints it then
             self.store.drop_pending(p.op)

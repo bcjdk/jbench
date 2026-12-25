@@ -6,7 +6,7 @@ People working across many Jira projects discover tasks and subtasks continuousl
 
 ## What Changes
 
-- New greenfield Python application `jbench` (optional `jb` shorthand) targeting Jira Cloud.
+- New greenfield Python application `jbench` targeting Jira Cloud.
 - Guided `jbench init` with destination trust checks, credential storage in the OS keychain or an environment variable, and identity-scoped local data; `jbench doctor`.
 - Read-only cross-project workload (`list`, `projects`, `search`, `show`, `open`) with clickable Jira references and escape-free structured output.
 - Split TUI workspace (board + console) sharing one command engine with the standalone CLI.
@@ -20,7 +20,7 @@ Authoritative design: `docs/superpowers/specs/2026-12-13-jbench-design.md` (revi
 ## Capabilities
 
 ### New Capabilities
-- `onboarding-identity`: initialization, credential handling, destination trust, identity-scoped local data, diagnostics, optional `jb` shorthand.
+- `onboarding-identity`: initialization, credential handling, destination trust, identity-scoped local data, diagnostics.
 - `workload-view`: cross-project assigned and created-by-me views, board columns, refresh/stale/partial semantics.
 - `jira-links-output`: hyperlinks to Jira for every resolvable reference, OSC 8 and fallbacks, structured output, untrusted-text handling.
 - `command-line-contract`: command parity between standalone CLI and console, non-interactive behaviour, output streams and exit codes.
@@ -37,4 +37,8 @@ Authoritative design: `docs/superpowers/specs/2026-12-13-jbench-design.md` (revi
 - New repository code under `src/jbench/`, tests under `tests/`, docs under `docs/`.
 - Dependencies: Textual, Click, httpx, Pydantic, platformdirs, keyring (runtime); pytest, respx, pytest-textual-snapshot, pytest-asyncio (dev); uv for development.
 - External system: Jira Cloud REST API v3 (read and write) — no live calls during development without explicit approval.
-- User machine: config, cache, history and action log in platform directories; optional shell startup-file block for `jb`.
+- User machine: config, cache, history and action log in platform directories.
+
+Note (2026-12-23): the `jb` shorthand and its optional shell startup-file block
+were dropped by the maintainer; see
+`docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.

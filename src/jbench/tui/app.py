@@ -23,11 +23,11 @@ from ..links import ISSUE_RE, PROJECT_RE, sanitize
 from ..requests import ContextRequest, ModeRequest, QuitRequest, RefreshRequest
 from ..results import ContextInfo, Message
 from ..store import BoardStore, PendingOp, StatusMark
-from .board import Board
+from .board import Board, describe_log
 from .board_model import ViewState
-from .console import BUSY, Console, ConsoleInput
+from .console import BUSY, Console, ConsoleInput, Execution
 from .help import HelpScreen
-from .preview import ContextMenu, PreviewScreen
+from .preview import ContextMenu, PendingPreviewScreen, PreviewScreen
 from .sync import IDENTITY_FAILED, Syncer
 from .theme import resolve, variables
 
@@ -98,7 +98,7 @@ class JbenchApp(App):
         self.set_reactive(JbenchApp.mode, self._ui0.mode)
         self.console_height = self._ui0.console_height
         self._small: bool | None = None  # board region below the compact threshold
-        self._want = "board" if self._ui0.mode == "board" else "console"  # preferred focus pane
+        self._want = "console" if self._ui0.mode == "console" else "board"  # preferred focus pane
         self._forcing = False
         self._tiny_pane: str | None = None  # ctrl+t's single-pane choice in a tiny terminal
         self._compact = self._ui0.compact
@@ -396,13 +396,13 @@ class JbenchApp(App):
         if event.input.id == "filter":
             self.query_one(Board).set_filter(event.value)
 
-    def _run_from_board(self, line: str) -> bool:
+    def _run_from_board(self, line: str) -> Execution | None:
         """Board capture runs the console command a user would type (D1); echoed if started.
         Board lines carry Jira keys (lane project, card, op), so `-p` skips the name lookup."""
-        if not self.query_one(Console).start(line, exact_project=True):
-            return False
-        self._echo(line)
-        return True
+        ex = self.query_one(Console).start(line, exact_project=True)
+        if ex is not None:
+            self._echo(line)
+        return ex
 
     async def _recover(self) -> None:
         """Operations left `sent`/`unknown` by an earlier run (e.g. quit mid-create or mid-status
@@ -456,6 +456,24 @@ class JbenchApp(App):
 
     def on_board_preview_requested(self, message: Board.PreviewRequested) -> None:
         self._preview(message.issue_id)
+
+    async def on_board_pending_preview_requested(self, message: Board.PendingPreviewRequested) -> None:
+        """Enter on a `?` card: this session's snapshot if the board kept one, else what the action
+        log says (summary and field ids only), read off the event loop."""
+        board, op = self.query_one(Board), message.op
+        body = board.entered_text(op)
+        if body is None:
+            p = next((p for p in self.store.pending() if p.op == op), None)
+            if p is None:
+                return
+            logged: dict[str, str] | None = None
+            if self.ctx.config_or_none() is not None:
+                with contextlib.suppress(Exception):
+                    log = await asyncio.to_thread(self.ctx.actionlog)
+                    rec = (await asyncio.to_thread(log.operations)).get(op)
+                    logged = rec.fields if rec is not None else {}
+            body = board.entered_text(op) or Text(describe_log(p, logged))  # the outcome may have come
+        self.push_screen(PendingPreviewScreen(f"Pending create · op {op}", body))
 
     def on_board_context_menu_requested(self, message: Board.ContextMenuRequested) -> None:
         iid = message.issue_id

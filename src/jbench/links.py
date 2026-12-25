@@ -34,6 +34,19 @@ def sanitize(text: str) -> str:
     return "".join(out)
 
 
+def visible(text: str) -> tuple[str, bool]:
+    """Text for a console note or preview: `\n` kept, every other control and bidi character
+    shown escaped (`\\x1b`, `\\u202e`) instead of dropped. The bool: anything was escaped."""
+    out, hit = [], False
+    for ch in text:
+        if ch != "\n" and (ch in _DROP or unicodedata.category(ch) == "Cc"):
+            out.append(f"\\x{ord(ch):02x}" if ord(ch) <= 0xFF else f"\\u{ord(ch):04x}")
+            hit = True
+        else:
+            out.append(ch)
+    return "".join(out), hit
+
+
 def _url(site: str, key: str, pattern: re.Pattern[str]) -> str | None:
     if SITE_RE.fullmatch(site) and pattern.fullmatch(key):
         return f"https://{site}/browse/{key}"

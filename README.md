@@ -46,7 +46,7 @@ to your Jira site.
 
 ## Status
 
-Early, and honest about it:
+Version **0.2.0**. Early, and honest about it:
 
 - **Works today:** the read side (workspace with board, console, issue
   preview, filters, layouts, background refresh, cached fast start; CLI
@@ -55,19 +55,22 @@ Early, and honest about it:
   on the board), project pins and aliases (`pin`, `unpin`, `alias`), optional
   fields at capture (`--field`, `fields`, and `tab` on the board's capture
   card) and status changes (`status`, `done`, `s` on the board,
-  `r`/`x` on marked cards). Capture has been used by hand against a live
-  Jira Cloud site, including recovery after an interrupted create; status
-  changes, pins, aliases and optional fields so far only against a mock Jira.
-- **Next:** the `jb` shorthand. See the [roadmap](#roadmap).
-- **Known issue:** on the board, if a create's outcome is unknown and you add
-  fields to a new draft on the same card before settling the old create with
-  `r`, settling it clears the new draft's fields (its summary stays; nothing
-  wrong is sent to Jira; `tab` adds them again).
-- **Tested:** over 1,300 automated tests against a mock Jira, on macOS, Linux
+  `r`/`x` on marked cards). Capture (including required fields and recovery
+  after an interrupted create), status changes, pins and aliases have been
+  used by hand against a live Jira Cloud site. Optional fields (`--field`,
+  `tab`) and board draft handling (a submitted draft leaves the card; see
+  [Capture](#capture)) are so far tested only against a mock Jira.
+- **Tested:** over 1,500 automated tests against a mock Jira, on macOS, Linux
   and Windows in CI; used by hand against a live Jira Cloud site. Details in
   the [verification register](docs/verification-register.md) and
   [support matrix](docs/support-matrix.md).
 - **Jira Cloud only** (`*.atlassian.net`). Data Center is not supported.
+- **Known limitation:** transitions that lead to the issue's current status
+  (Jira's team-managed projects allow them, as do some company-managed
+  "log work" loops) are never offered or sent, by `status`, `done` or the
+  board; `done` on an issue that is already Done and `status KEY <its status>`
+  exit 6 and change nothing. To make such a transition, use Jira
+  (`jbench open KEY`).
 
 | Issue preview | Same commands in the console |
 |---|---|
@@ -93,6 +96,17 @@ uv run python scripts/demo_workspace.py --interactive --readme
 ```
 
 For development: `uv sync --group dev && uv run pytest`.
+
+To type `jb` instead of `jbench`, add an alias to your own shell setup:
+
+```sh
+alias jb=jbench          # zsh, bash
+alias jb jbench          # fish
+Set-Alias jb jbench      # PowerShell
+```
+
+You manage any conflict with an existing `jb` yourself; nothing in jbench
+reads or writes shell startup files.
 
 ## Set up
 
@@ -194,10 +208,30 @@ assignee, `none` leaves it unassigned. If the project requires fields jbench
 can ask for, it asks once and keeps your summary; for fields it cannot fill it
 says so and points at `jbench open KEY`.
 
+On the board, pressing `enter` in the capture card takes the draft off the card:
+the card is empty afterwards and `n` opens an empty editor. If the create is
+definitely not created (a rejection, validation error, cancel before anything
+was sent, failed identity check or declined duplicate guard), what you entered
+comes back to the card only if it is empty — no text, fields, issue type, open
+editor or field form, and no fields request in flight; otherwise the card keeps
+its newer draft and the failed submission is printed in the console scrollback
+as a note. If the outcome is unknown, the card shows `?` and what you entered
+is kept for this session: `enter` on the `?` card previews it ("What you entered
+(this session)"); after a restart or before the outcome arrives the preview
+shows only the action log's summary and field ids, never values. `x` on a `?`
+card prints what you entered to the console scrollback before hiding the card.
+`r` (or `reconcile OP`) keeps it when the operation is unresolved or an error
+happened; a positive result drops it, with a note when what you entered was
+not carried over (a replacement was created, is unknown or was rejected) or
+the operation had already failed. Console notes appear only in scrollback,
+also with command echo off; control and bidi characters are shown escaped;
+nothing is written to history, the action log, the cache or any file.
+
 ### Pins, aliases and the picker
 
 `jbench pin OPS` keeps a project at the top of the picker; `jbench unpin OPS`
-removes it. `jbench alias front WEB` lets `-p front` (and `list -p front`,
+removes it. Both confirm the change (`Pinned OPS`, `Unpinned OPS`) and list
+your pins (`pinned: OPS`) and aliases (`front → WEB`). `jbench alias front WEB` lets `-p front` (and `list -p front`,
 `context front`, `open front`) mean WEB. A project argument is looked up as a key first, then as
 an alias, then as an exact name. An alias can't be the key of an existing
 project, even one you can't see (exit 2). The picker lists pinned projects,
@@ -329,7 +363,8 @@ Jira's status categories (To Do, In Progress, Done), so every project lines up;
 a card whose real status is something else (say `Review/QA` in IN PROGRESS)
 shows that status in its top right corner. Workspace-only
 commands: `refresh`, `mode board|split|console`, `quit`. `init` runs only
-outside the workspace. The console is not a shell.
+outside the workspace. The console is not a shell. The workspace opens with
+the board focused (in the console-only layout, the console).
 
 | Key | Action |
 |---|---|
@@ -338,7 +373,7 @@ outside the workspace. The console is not a shell.
 | `F7` / `F8` | shrink / grow the console |
 | `F1` | help for the focused pane, from any pane |
 | board: arrows or `h j k l` | move the selection |
-| board: `enter` / `o` | preview the issue / open it in Jira |
+| board: `enter` / `o` | preview the issue (on a `?` card: what you entered) / open it in Jira |
 | board: `m` | card menu (same as right-click) |
 | board: `z` / `v` / `R` | collapse lane / toggle compact cards / refresh now |
 | board: `n` / `N` | new task in the selected lane's project (also click `[+]` in the lane header) / new sub-task of the selected card (a child task under an epic) |
@@ -421,8 +456,22 @@ collected and nothing is sent anywhere except your Jira site.
 Not implemented yet; do not rely on any of these. Design:
 [docs/superpowers/specs/2026-12-13-jbench-design.md](docs/superpowers/specs/2026-12-13-jbench-design.md).
 
-- The optional `jb` shorthand and shell integration
-- Homebrew formula, Data Center support
+Next:
+
+- Packaging: PyPI (`uv tool install jbench`) and a Homebrew formula.
+- Live checks still open: optional fields (`--field`, `tab`) and board draft
+  handling (see the [verification register](docs/verification-register.md)).
+- Small improvements from the 0.2.0 acceptance test: `enter` to submit the
+  workspace field dialog; a clearer message when an issue changed in Jira
+  while the status picker was open; `unpin` with no argument to clear all pins
+  (with a confirmation).
+
+Later, possibly:
+
+- Same-lane drag and drop that opens the status picker; an explicit, validated
+  way to move an issue to another project (never a silent drag).
+- Several Jira sites or accounts (profiles).
+- Jira Data Center.
 
 ## More
 
