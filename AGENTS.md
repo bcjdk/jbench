@@ -5,21 +5,22 @@ it applies to every agent, not only Claude).
 
 ## Where things stand (2026-12-25)
 
-- Slices 0–4 are done on the branch `jbench-slice-4c` (slices 0–3 and 4a/4b
-  are on `main`): read-only CLI, the split board/console workspace, task
-  capture with safe recovery, `status`, `pin`/`unpin`/`alias`, `fields`, and
-  4c's board draft handling. The `jb` shorthand was dropped (2026-12-23).
-- The maintainer's acceptance test (FUT) ran on 2026-12-24/25; its faults
-  were fixed and re-tested (transitions to the current status are never
-  offered or sent, picker labels, the top lane's `[+]`, a console selection
-  crash). Results: `docs/verification-register.md` and the "Acceptance test
-  results" section of
-  `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md`. Not run
-  live: `--field`/board `tab` (V35–V37) and 4c's board drafts.
-- **Next step:** merge the 0.2.0 PR, then plan task 9 in
-  `docs/superpowers/plans/2026-12-23-jbench-slice-4c.md` (tag `v0.2.0` after
-  green CI incl. macOS on `main`, GitHub release, handover docs, ask about
-  archiving the OpenSpec change). Then the follow-ups in the 4c carry-over.
+- **jbench 0.2.0 is released** (tag `v0.2.0`, GitHub release; not on PyPI or
+  Homebrew). The MVP (slices 0–4) is complete: read-only CLI, the split
+  board/console workspace, task capture with safe recovery, `status`/`done`,
+  `pin`/`unpin`/`alias`, `fields`/`--field`, and board draft handling. The
+  `jb` shorthand was dropped (2026-12-23).
+- The OpenSpec change `jbench-mvp` is archived
+  (`openspec/changes/archive/2026-12-25-jbench-mvp/`); its requirements are
+  now the main specs in `openspec/specs/`. New work starts with a new change.
+- Still `assumed` (not checked on a live site): V10, V13, V22, V29, V33–V37
+  in `docs/verification-register.md` — notably optional fields (`--field`,
+  board `tab`) and 4c's board drafts, which the 0.2.0 acceptance test did not
+  run live.
+- **Next step:** none scheduled; the maintainer has paused the project. When
+  it resumes, start from the follow-ups and deferred items in
+  `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md` and the
+  README roadmap, each as a new OpenSpec change.
 
 ## Read in this order
 
@@ -29,8 +30,9 @@ it applies to every agent, not only Claude).
 3. `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md` — latest
    decisions, acceptance test results, deferred findings and follow-ups. Earlier
    carry-overs sit next to it.
-4. `openspec/changes/jbench-mvp/` — the change being built (specs per area,
-   `tasks.md` tracker).
+4. `openspec/specs/` — the current requirements per area (from the archived
+   `jbench-mvp` change; its design and tracker are in
+   `openspec/changes/archive/2026-12-25-jbench-mvp/`).
 5. `docs/verification-register.md`, `docs/support-matrix.md` — what is verified,
    and against what.
 
@@ -38,9 +40,9 @@ it applies to every agent, not only Claude).
 
 ```sh
 uv sync --group dev
-uv run pytest            # ~1,325 tests, ~3.5 min
+uv run pytest            # ~1,550 tests, ~6 min
 uv run ruff check
-openspec validate jbench-mvp
+openspec validate --all
 ```
 
 Run all three before saying anything is done, and report their actual output.
