@@ -114,6 +114,7 @@ class ContextInfo(BaseModel):
 class ProjectPrefsResult(BaseModel):
     pins: list[str]
     aliases: dict[str, str]
+    confirmation: str | None = Field(default=None, exclude=True)  # first stdout line, never --json
     notes: list[str] = Field(default=[], exclude=True)  # stderr / console, never --json stdout
     warnings: list[str] = Field(default=[], exclude=True)
 

@@ -33,12 +33,19 @@ def test_pin_json_is_exactly_pins_and_aliases(capsys):
 def test_pin_unpin_alias_json_shapes(capsys):
     _fake, make_ctx = world()
     assert main(["pin", "OPS", "--json"], make_ctx) == 0
-    assert json.loads(capsys.readouterr().out) == {"pins": ["OPS"], "aliases": {}}
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"pins": ["OPS"], "aliases": {}} and list(out) == ["pins", "aliases"]
     assert main(["alias", "front", "WEB", "--json"], make_ctx) == 0
-    assert json.loads(capsys.readouterr().out) == {
-        "pins": ["OPS"], "aliases": {"front": "WEB"}}
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"pins": ["OPS"], "aliases": {"front": "WEB"}}
+    assert list(out) == ["pins", "aliases"]
     assert main(["unpin", "ops", "--json"], make_ctx) == 0
-    assert json.loads(capsys.readouterr().out) == {"pins": [], "aliases": {"front": "WEB"}}
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"pins": [], "aliases": {"front": "WEB"}}
+    assert list(out) == ["pins", "aliases"]
+    assert main(["alias", "--remove", "front", "--json"], make_ctx) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"pins": [], "aliases": {}} and list(out) == ["pins", "aliases"]
 
 
 def test_alias_then_add_uses_it(capsys):
@@ -105,18 +112,43 @@ def test_human_output_and_notes_on_stderr(capsys):
     _fake, make_ctx = world(pins=["OPS"], aliases={"front": "WEB"})
     assert main(["pin", "OPS"], make_ctx) == 0
     cap = capsys.readouterr()
-    assert cap.out.splitlines() == ["OPS", "front → WEB"]
+    assert cap.out.splitlines() == ["pinned: OPS", "front → WEB"]
     assert "OPS is already pinned" in cap.err
 
     assert main(["alias", "front", "OPS"], make_ctx) == 0
     cap = capsys.readouterr()
-    assert cap.out.splitlines() == ["OPS", "front → OPS"]
+    assert cap.out.splitlines() == ["pinned: OPS", "front → OPS"]
     assert "front now points to OPS (was WEB)" in cap.err
 
     assert main(["alias", "--remove", "x"], make_ctx) == 0
     cap = capsys.readouterr()
-    assert cap.out.splitlines() == ["OPS", "front → OPS"]
+    assert cap.out.splitlines() == ["pinned: OPS", "front → OPS"]
     assert 'no alias "x"' in cap.err
+
+
+def test_human_output_confirms_changes(capsys):
+    _fake, make_ctx = world()
+    assert main(["pin", "OPS"], make_ctx) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Pinned OPS", "pinned: OPS", "no aliases"]
+    assert main(["alias", "front", "WEB"], make_ctx) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "pinned: OPS", "front → WEB"]
+    assert main(["unpin", "ops"], make_ctx) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Unpinned OPS", "no pins", "front → WEB"]
+    assert main(["alias", "--remove", "front"], make_ctx) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Removed alias front", "no pins", "no aliases"]
+
+
+def test_confirmation_is_sanitized(capsys):
+    from jbench.cli.render import render
+    from jbench.results import ProjectPrefsResult
+    out = render(ProjectPrefsResult(pins=["OPS"], aliases={},
+                                    confirmation="Pinned \x1b[31mOPS"),
+                 "human", None, False)
+    assert out.splitlines() == ["Pinned [31mOPS", "pinned: OPS", "no aliases"]
 
 
 def test_empty_human_lists(capsys):
