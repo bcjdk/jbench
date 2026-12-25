@@ -1,13 +1,15 @@
 # jbench slice 4c — carry-over
 
-Slice 4c (board-draft fix, acceptance test, 0.2.0) is in progress on branch
-`jbench-slice-4c`: plan tasks 1–6 (the code and these documents) are done and
-await the whole-branch review; the hands-on acceptance test (FUT), the
-recorded results and the release (plan tasks 7–9) remain. Design:
+Slice 4c (board-draft fix, acceptance test, 0.2.0) is complete on branch
+`jbench-slice-4c` and released as 0.2.0 once merged and tagged (plan task 9).
+Plan tasks 1–6 passed the whole-branch review; the maintainer's acceptance
+test (FUT, plan task 7) found faults that were fixed and re-tested (see
+"After the final review" and "Acceptance test results" below). Design:
 `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md` (approved
 revision 4); plan: `docs/superpowers/plans/2026-12-23-jbench-slice-4c.md`
-(review records are in those two files). Everything is tested against the mock
-Jira only; register rows V14 and V32–V37 are still `assumed`.
+(review records are in those two files). Live results are in
+`docs/verification-register.md` (V08, V12, V14, V26, V32, V38 changed);
+V10, V13, V22, V29 and V33–V37 are still `assumed`.
 
 ## What was built
 
@@ -119,7 +121,8 @@ Verdict: **with fixes**. Three findings, all fixed on the branch:
    re-split the raw line, so `"reconcile" OP` ran but was not delivered as a
    reconcile. Routing now uses the command the console parsed (`command_kind`,
    the same `split_line` + `parse_line` that decide what runs; malformed input
-   yields no kind instead of crashing). Regression: quoted and plain
+   yields no kind instead of crashing; a line that yields no request is routed
+by its first `split_line` word when that is a hooked verb). Regression: quoted and plain
    `reconcile` settle identically with `echo_commands` off; quoted `add` leaves
    the board alone; an unbalanced line does not crash routing.
 2. *Minor — recreate notes omitted the replacement operation.* Notes for
@@ -147,3 +150,64 @@ repository (design Part 2). Part D covers the 4c draft behaviour:
 
 Each step must name the verification-register claim it exercises, and the
 whole FUT (Parts A–D) runs on the final candidate before the version bump.
+
+## After the final review (2026-12-24/25)
+
+All reviewed by Sol (OpenAI); each fix written test-first.
+
+- **Console selection crash** (`f596971`): a mouse selection running past a
+  console line's end raised `ValueError` in `Strip.divide`
+  (`ConsoleLog._render_line`); predates 4c. Deferred minors (both predate
+  4c): highlight vs copy can differ for wide glyphs and for a negative offset.
+- **`[+]` missing on the top lane** (`36211b4`): lanes kept the width read
+  before the vertical scrollbar appeared (data arriving after the first draw),
+  so the header wrapped and `[+]` fell on a hidden line; the board now redraws
+  when the content width changes after a refresh. Deferred: permanent tests
+  for a selected collapsed header, scrollbar removal and a split-console
+  resize (the reviewer's probes passed them).
+- **Transitions to the current status** (design note
+  `docs/superpowers/specs/2026-12-24-jbench-transitions-current-status-design.md`,
+  revision 3, critical; maintainer approval 2026-12-24; `cd97c84`…`101bf3e`):
+  never offered or sent; decided by status id (`Issue.status_id`,
+  `TransitionMeta.to_status_id`; only `[A-Za-z0-9_-]{1,64}` strings are
+  trusted, the cache validates before sanitizing), names as an uncertain
+  fallback that never sends unattended; `done` on a Done issue and `status` to
+  the current status exit 6 and send nothing; the unknown-category veto is
+  evaluated on Jira's full list; the issue is re-read before every send.
+  Picker lines show the destination only when the transition is named after
+  it. Residual: a change between the last read and the POST (Jira has no
+  compare-and-set). Ruling: integer ids are rejected (Jira documents strings);
+  V38 confirmed live that the site sends string ids.
+- **Workspace opens with the board focused** unless it starts in the
+  console-only layout (`79c81a7`, maintainer's request).
+- **`pin`/`unpin`/`alias --remove` confirm a change** (`Pinned OPS`,
+  `Unpinned OPS`, `Removed alias my-demo`) and the listing shows
+  `pinned: OPS` (`e0a8274`, maintainer's request); `--json` unchanged. The 4b
+  plan (`2026-12-21-jbench-slice-4b-selection-fields.md`) still quotes the old
+  bare-key listing; it is a historical record and was not rewritten.
+
+## Acceptance test results (2026-12-24/25)
+
+One maintainer, macOS, one Jira Cloud site, a team-managed project (To Do / In
+Progress / In Review / Done) plus a second project; candidates `f596971`
+(round 1) → `e0a8274` (round 2). The script stays outside the repository.
+
+- **Passed:** capture (`add`, `sub`, context, console, board `n`/`N`/`[+]`),
+  required-field prompts (CLI and dialog), an interrupted create with
+  `log pending`, the duplicate guard and `reconcile` (not-found path, create
+  again), status changes (picker, direct target, invalid target, `done`, board
+  `s` and menu, "changed in Jira", an interrupted change and board `r`/`x`),
+  pins and aliases, the new pin messages.
+- **Not applicable:** a transition screen with a required field (the project
+  is team-managed).
+- **Not run** (the maintainer chose to release; covered by automated tests
+  only): `fields`, `--field`, board `tab`, the unassigned/default-assignee
+  note, and all of 4c's board-draft steps.
+
+## Follow-ups suggested by the maintainer (after 0.2.0)
+
+- The workspace field dialog: `enter` to submit as well as `ctrl+s`.
+- "Changed in Jira" while the CLI picker is open: print a line saying why the
+  choices were refreshed, not only a new picker.
+- `jbench unpin` with no argument: offer to unpin everything, with a Y/n
+  confirmation.

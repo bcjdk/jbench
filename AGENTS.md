@@ -3,31 +3,31 @@
 Read this first, then `CLAUDE.md` (the product requirements and non-negotiables;
 it applies to every agent, not only Claude).
 
-## Where things stand (2026-12-23)
+## Where things stand (2026-12-25)
 
 - Slices 0–4 are done on the branch `jbench-slice-4c` (slices 0–3 and 4a/4b
   are on `main`): read-only CLI, the split board/console workspace, task
   capture with safe recovery, `status`, `pin`/`unpin`/`alias`, `fields`, and
-  4c's board draft handling (a submitted draft leaves the card; a definite
-  failure returns it to an empty card or shows it in the console; an unknown
-  outcome stays viewable on its `?` card). The 4b known issue (board draft
-  fields when a card has a pending create) is resolved. The `jb` shorthand was
-  dropped by the maintainer on 2026-12-23; see
-  `docs/superpowers/specs/2026-12-23-jbench-slice-4c-design.md`.
-- Live Jira has not been used for 4a or 4b: V14 and V32–V37 in
-  `docs/verification-register.md` are still `assumed`.
-- **Next step:** the maintainer's hands-on acceptance test (FUT) on the
-  release candidate, then 0.2.0. See
-  `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md` and tracker
-  5.7 in `openspec/changes/jbench-mvp/tasks.md`.
+  4c's board draft handling. The `jb` shorthand was dropped (2026-12-23).
+- The maintainer's acceptance test (FUT) ran on 2026-12-24/25; its faults
+  were fixed and re-tested (transitions to the current status are never
+  offered or sent, picker labels, the top lane's `[+]`, a console selection
+  crash). Results: `docs/verification-register.md` and the "Acceptance test
+  results" section of
+  `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md`. Not run
+  live: `--field`/board `tab` (V35–V37) and 4c's board drafts.
+- **Next step:** merge the 0.2.0 PR, then plan task 9 in
+  `docs/superpowers/plans/2026-12-23-jbench-slice-4c.md` (tag `v0.2.0` after
+  green CI incl. macOS on `main`, GitHub release, handover docs, ask about
+  archiving the OpenSpec change). Then the follow-ups in the 4c carry-over.
 
 ## Read in this order
 
 1. `CLAUDE.md` — vision, principles, security and privacy rules.
 2. `docs/superpowers/specs/2026-12-13-jbench-design.md` — the approved design
    (section numbers like §6.5 refer to it). Acceptance criteria are in §10.
-3. `docs/superpowers/plans/2026-12-21-jbench-slice-4b-carryover.md` — latest
-   decisions, deferred findings and the 4c entry conditions. Earlier
+3. `docs/superpowers/plans/2026-12-23-jbench-slice-4c-carryover.md` — latest
+   decisions, acceptance test results, deferred findings and follow-ups. Earlier
    carry-overs sit next to it.
 4. `openspec/changes/jbench-mvp/` — the change being built (specs per area,
    `tasks.md` tracker).
