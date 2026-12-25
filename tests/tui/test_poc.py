@@ -46,7 +46,9 @@ def running(app) -> bool:
 
 
 async def submit(pilot, line: str) -> None:
-    pilot.app.query_one("#console-input").value = line
+    inp = pilot.app.query_one("#console-input")
+    inp.focus()
+    inp.value = line
     await pilot.press("enter")
 
 

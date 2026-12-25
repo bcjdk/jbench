@@ -69,7 +69,9 @@ def lane_clicks(app) -> set[str]:
 
 
 async def run_command(pilot, app, line):
-    app.query_one("#console-input").value = line
+    inp = app.query_one("#console-input")
+    inp.focus()
+    inp.value = line
     await pilot.press("enter")
     await wait_for(pilot, lambda: not app.query_one(Console).busy)
 

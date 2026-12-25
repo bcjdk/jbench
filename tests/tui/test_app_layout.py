@@ -94,6 +94,7 @@ async def test_shortcuts_never_fire_while_typing():
         board = app.query_one(Board)
         sel, view = board.selection, board.view
         mode = app.mode
+        await pilot.press("colon")
         await pilot.press(*"nsvzoRjk/?")
         await settle(pilot)
         assert app.query_one("#console-input", Input).value == "nsvzoRjk/?"
@@ -101,10 +102,21 @@ async def test_shortcuts_never_fire_while_typing():
         assert focus_pane(app) == "console" and len(app.screen_stack) == 1
 
 
+async def test_starting_focus():
+    for mode in ("split", "board", "console"):
+        app = make(UiSettings(mode=mode))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await settle(pilot)
+            expected = app.query_one("#console-input", Input) if mode == "console" else app.query_one(Board)
+            assert app.focused is expected
+
+
 async def test_ctrl_t_colon_escape_focus():
     app = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
+        assert focus_pane(app) == "board"
+        await pilot.press("colon")
         assert focus_pane(app) == "console"
         await pilot.press(*"abc")
         await pilot.press("escape")
@@ -151,7 +163,7 @@ async def test_small_terminal_compact():
         await settle(pilot)
         board = app.query_one(Board)
         assert board.view.compact
-        await pilot.press("ctrl+t", "v")  # manual override until threshold crossed again
+        await pilot.press("v")  # board focused at start; manual override until threshold crossed again
         assert not board.view.compact
         await pilot.resize_terminal(100, 40)
         await settle(pilot)
@@ -214,7 +226,7 @@ async def test_resize_roundtrip_preserves_state():
     app = make()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
-        await pilot.press(*"keep")
+        await pilot.press("colon", *"keep")
         app.query_one(Console).log_line("hello")
         board = app.query_one(Board)
         board.selection = board.selection  # selection object retained below

@@ -195,6 +195,7 @@ async def test_console_add_prompts_required_field_and_creates():
                     syncer_factory=lambda c, s: None)
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
+        app.query_one("#console-input").focus()
         app.query_one("#console-input").value = 'add -p DEMO "X"'
         await pilot.press("enter")
         await wait_for_screen(pilot, app, FieldsScreen)
@@ -217,6 +218,7 @@ async def test_console_esc_keeps_typed_value_for_next_add():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         for _ in range(2):
+            app.query_one("#console-input").focus()
             app.query_one("#console-input").value = 'add -p DEMO "X"'
             await pilot.press("enter")
             await wait_for_screen(pilot, app, FieldsScreen)
@@ -234,6 +236,7 @@ async def test_ctrl_c_in_fields_overlay_cancels_command_and_closes_modal():
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(pilot)
         base = len(app.screen_stack)
+        app.query_one("#console-input").focus()
         app.query_one("#console-input").value = 'add -p DEMO "X"'
         await pilot.press("enter")
         await wait_for_screen(pilot, app, FieldsScreen)

@@ -98,7 +98,7 @@ class JbenchApp(App):
         self.set_reactive(JbenchApp.mode, self._ui0.mode)
         self.console_height = self._ui0.console_height
         self._small: bool | None = None  # board region below the compact threshold
-        self._want = "board" if self._ui0.mode == "board" else "console"  # preferred focus pane
+        self._want = "console" if self._ui0.mode == "console" else "board"  # preferred focus pane
         self._forcing = False
         self._tiny_pane: str | None = None  # ctrl+t's single-pane choice in a tiny terminal
         self._compact = self._ui0.compact
