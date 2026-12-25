@@ -48,4 +48,4 @@ Split into three plans, each reviewed, approved and merged on its own (decided b
 - [x] 5.4 Execute slice 4b
 - [x] 5.5 Write the slice 4c plan (board-draft fix, acceptance test, 0.2.0; `jb` dropped 2026-12-23) — `docs/superpowers/plans/2026-12-23-jbench-slice-4c.md`; verify it is reviewed and approved by the human
 - [x] 5.6 Execute slice 4c plan tasks 1–6 (board draft handling, `jb` withdrawal, carry-over) — verify tests, ruff and `openspec validate jbench-mvp` pass
-- [ ] 5.7 Run the maintainer's acceptance test (FUT) on the release candidate, record the results in `docs/verification-register.md` and `docs/support-matrix.md`, and release 0.2.0 (version bump, tag, GitHub release) — FUT run 2026-12-24/25 and recorded; version bumped; tag and release after merge
+- [x] 5.7 Run the maintainer's acceptance test (FUT) on the release candidate, record the results in `docs/verification-register.md` and `docs/support-matrix.md`, and release 0.2.0 (version bump, tag, GitHub release) — FUT run 2026-12-24/25 and recorded; released as v0.2.0 on 2026-12-25

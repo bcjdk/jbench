@@ -1,7 +1,9 @@
 # jbench slice 4c — carry-over
 
-Slice 4c (board-draft fix, acceptance test, 0.2.0) is complete on branch
-`jbench-slice-4c` and released as 0.2.0 once merged and tagged (plan task 9).
+Slice 4c (board-draft fix, acceptance test, 0.2.0) is complete and released:
+merged in PR #10 (`d31587c`), tagged `v0.2.0` and published as a GitHub release
+on 2026-12-25 after CI passed on Linux, Windows and macOS. The OpenSpec change
+`jbench-mvp` was archived the same day (main specs in `openspec/specs/`).
 Plan tasks 1–6 passed the whole-branch review; the maintainer's acceptance
 test (FUT, plan task 7) found faults that were fixed and re-tested (see
 "After the final review" and "Acceptance test results" below). Design:
@@ -121,8 +123,10 @@ Verdict: **with fixes**. Three findings, all fixed on the branch:
    re-split the raw line, so `"reconcile" OP` ran but was not delivered as a
    reconcile. Routing now uses the command the console parsed (`command_kind`,
    the same `split_line` + `parse_line` that decide what runs; malformed input
-   yields no kind instead of crashing; a line that yields no request is routed
-by its first `split_line` word when that is a hooked verb). Regression: quoted and plain
+   yields no kind instead of crashing). Only a line that cannot be split into
+words yields no kind; a line that splits but fails validation yields no
+request and is routed by its first word when that is a hooked verb.
+Regression: quoted and plain
    `reconcile` settle identically with `echo_commands` off; quoted `add` leaves
    the board alone; an unbalanced line does not crash routing.
 2. *Minor — recreate notes omitted the replacement operation.* Notes for
